@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/postalsys/imapkit-desktop/compare/v0.4.0...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* mailboxes per test account with ImapKit 6 ([#5](https://github.com/postalsys/imapkit-desktop/issues/5)) ([ae957e6](https://github.com/postalsys/imapkit-desktop/commit/ae957e6c09604006317565c133d598c61ee1acbe))
+
 ## [0.4.0](https://github.com/postalsys/imapkit-desktop/compare/v0.3.0...v0.4.0) (2026-11-03)
 
 
