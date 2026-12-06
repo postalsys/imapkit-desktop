@@ -7,9 +7,16 @@
 #   select <id> <n>     selects item n of a combo box, as the user would
 #   keys <id> <vk,...>  presses keys (virtual key codes) in a control, e.g. 39 is Right in a tab control
 #   wait <ms>           waits
+#   expect <id> <text>  fails unless the text of a control (the chosen item of a drop-down list) contains the text,
+#                       retried for up to 3 seconds, the app updates some controls a moment after a change
+#   smtp <port> <to> <subject>
+#                       sends a plain message to the SMTP server of the app on 127.0.0.1, without a login
 #
-#   powershell -File ui-steps.ps1 <steps file>
-param([Parameter(Mandatory)][string]$StepsFile)
+#   powershell -File ui-steps.ps1 <steps file> [-Log <file>]
+#
+# With -Log the result goes to that file, PASS or FAIL with the step that failed (scripts/win-ui-test.sh reads it,
+# a scheduled task has no exit code to hand over)
+param([Parameter(Mandatory)][string]$StepsFile, [string]$Log)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace Native -Name Win -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
@@ -19,9 +26,17 @@ Add-Type -Namespace Native -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, string lParam);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, System.Text.StringBuilder lParam);
 '@
 $WM_SETTEXT = 0x000C; $WM_KEYDOWN = 0x0100; $WM_KEYUP = 0x0101; $WM_COMMAND = 0x0111; $BM_CLICK = 0x00F5
-$CB_SETCURSEL = 0x014E; $CBN_SELCHANGE = 1
+$CB_SETCURSEL = 0x014E; $CBN_SELCHANGE = 1; $WM_GETTEXT = 0x000D
+
+# the text of a control, a drop-down list answers with its chosen item
+function TextOf([int]$id) {
+    $buffer = New-Object System.Text.StringBuilder 1024
+    [Native.Win]::SendMessage((Control $id), $WM_GETTEXT, [IntPtr]1024, $buffer) | Out-Null
+    return $buffer.ToString()
+}
 
 $main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value)
 if ($main -eq [IntPtr]::Zero) { throw 'ImapKit Desktop is not running' }
@@ -38,9 +53,12 @@ function Control([int]$id) {
     return $control
 }
 
+$current = ''
+try {
 foreach ($line in Get-Content $StepsFile) {
     $line = $line.Trim()
     if (-not $line -or $line.StartsWith('#')) { continue }
+    $current = $line
     $step, $rest = $line -split '\s+', 2
     switch ($step) {
         'page' { [Native.Win]::SendMessage($main, $WM_COMMAND, [IntPtr](101 + [int]$rest), [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 300 }
@@ -62,6 +80,24 @@ foreach ($line in Get-Content $StepsFile) {
             }
         }
         'wait' { Start-Sleep -Milliseconds ([int]$rest) }
+        'expect' {
+            $id, $text = $rest -split '\s+', 2
+            $deadline = (Get-Date).AddSeconds(3)
+            while (-not (TextOf $id).Contains($text)) {
+                if ((Get-Date) -gt $deadline) { throw "control $id has '$(TextOf $id)'" }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        'smtp' {
+            $port, $to, $subject = $rest -split '\s+', 3
+            $client = New-Object System.Net.Mail.SmtpClient('127.0.0.1', [int]$port)
+            $client.Send('tester@example.com', $to, $subject, 'Sent by scripts/ui-steps.ps1')
+            $client.Dispose()
+        }
         default { throw "Unknown step: $line" }
     }
+}
+if ($Log) { Set-Content -Path $Log -Value 'PASS' }
+} catch {
+    if ($Log) { Set-Content -Path $Log -Value "FAIL at '$current': $($_.Exception.Message)" } else { throw }
 }

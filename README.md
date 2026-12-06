@@ -64,6 +64,14 @@ cd sidecar && npm install && npm test
 
 The tests run the sidecar over stdio and talk to it with Nodemailer and ImapFlow. `scripts/smoke-client.mjs` does the same against a running app.
 
+GUI tests drive the built app on the Windows build machine (`scripts/win-build.sh` first, a logged in and unlocked desktop session there):
+
+```
+scripts/win-ui-test.sh accounts
+```
+
+A test is a pair of files in `scripts/ui-tests`: `<name>.json`, the settings the app starts with in a throwaway data directory (the user's own data on that machine is not touched), and `<name>.steps`, the steps of `scripts/ui-steps.ps1` (`page`, `select`, `click`, `text`, `keys`, `smtp`, `wait` and `expect <control id> <text>`, which fails unless the text of the control contains the text). The script prints `PASS` or the step that failed, with the text the control had, and exits non-zero on a failure. `accounts` checks the mailboxes per test account: the Account box, incoming mail for one account, the IMAP counters.
+
 ## License
 
 MIT
