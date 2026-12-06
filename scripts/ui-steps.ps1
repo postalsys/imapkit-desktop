@@ -18,6 +18,8 @@
 # a scheduled task has no exit code to hand over)
 param([Parameter(Mandatory)][string]$StepsFile, [string]$Log)
 $ErrorActionPreference = 'Stop'
+$current = 'start'
+try {
 Add-Type -Namespace Native -Name Win -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint command);
@@ -38,8 +40,16 @@ function TextOf([int]$id) {
     return $buffer.ToString()
 }
 
-$main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value)
-if ($main -eq [IntPtr]::Zero) { throw 'ImapKit Desktop is not running' }
+# the app may still be starting, its window is waited for
+$main = [IntPtr]::Zero
+$deadline = (Get-Date).AddSeconds(15)
+while ($main -eq [IntPtr]::Zero) {
+    $main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value)
+    if ($main -eq [IntPtr]::Zero) {
+        if ((Get-Date) -gt $deadline) { throw 'ImapKit Desktop is not running' }
+        Start-Sleep -Milliseconds 200
+    }
+}
 
 # the pages are children of the main window, the visible one takes the steps
 function VisiblePage {
@@ -53,8 +63,6 @@ function Control([int]$id) {
     return $control
 }
 
-$current = ''
-try {
 foreach ($line in Get-Content $StepsFile) {
     $line = $line.Trim()
     if (-not $line -or $line.StartsWith('#')) { continue }
@@ -82,17 +90,19 @@ foreach ($line in Get-Content $StepsFile) {
         'wait' { Start-Sleep -Milliseconds ([int]$rest) }
         'expect' {
             $id, $text = $rest -split '\s+', 2
+            if (-not $text) { throw 'expect needs a control id and a text' }
             $deadline = (Get-Date).AddSeconds(3)
-            while (-not (TextOf $id).Contains($text)) {
-                if ((Get-Date) -gt $deadline) { throw "control $id has '$(TextOf $id)'" }
+            $seen = TextOf $id
+            while (-not $seen.Contains($text)) {
+                if ((Get-Date) -gt $deadline) { throw "control $id has '$seen'" }
                 Start-Sleep -Milliseconds 100
+                $seen = TextOf $id
             }
         }
         'smtp' {
             $port, $to, $subject = $rest -split '\s+', 3
             $client = New-Object System.Net.Mail.SmtpClient('127.0.0.1', [int]$port)
-            $client.Send('tester@example.com', $to, $subject, 'Sent by scripts/ui-steps.ps1')
-            $client.Dispose()
+            try { $client.Send('tester@example.com', $to, $subject, 'Sent by scripts/ui-steps.ps1') } finally { $client.Dispose() }
         }
         default { throw "Unknown step: $line" }
     }

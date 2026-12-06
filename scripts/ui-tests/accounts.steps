@@ -1,5 +1,4 @@
 # Mailboxes per test account (ImapKit Desktop 0.5): the config of scripts/ui-tests/accounts.json has testuser and alice
-wait 1500
 page 2
 # the Account box starts on the first account, with the welcome message of the default mailboxes
 expect 405 testuser  (1 message)
