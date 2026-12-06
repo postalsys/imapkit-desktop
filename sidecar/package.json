@@ -10,12 +10,12 @@
         "test": "node --test"
     },
     "engines": {
-        "node": ">=20.0.0"
+        "node": ">=22.0.0"
     },
     "license": "MIT",
     "dependencies": {
         "@postalsys/email-content": "0.1.17",
-        "imapkit": "5.3.1",
+        "imapkit": "6.0.0",
         "libmime": "5.6.1",
         "mailparser": "3.12.2",
         "node-html-parser": "9.0.5",

@@ -5,6 +5,32 @@ import { EventEmitter } from 'node:events';
 import imapkit from 'imapkit';
 import { SMTPServer } from 'smtp-server';
 import { serverId, limitOptions, recipientRules, oauthOptions, pluginList, oauthLogText } from './options.js';
+import { defaultStorage } from './defaults.js';
+
+/**
+ * Turns the saved mailboxes into `{ accounts: { user: storage } }`. Before ImapKit 6 every test account shared one
+ * mailbox tree, saved as a plain storage object: it becomes the mailboxes of the first account
+ *
+ * @param {Object} storage Saved mailboxes
+ * @param {Array} users The test accounts of the settings
+ * @return {Object} `{ accounts }`
+ */
+export function accountStorage(storage, users) {
+    if (storage && storage.accounts && typeof storage.accounts === 'object' && !Array.isArray(storage.accounts)) {
+        return { accounts: Object.assign({}, storage.accounts) };
+    }
+    return { accounts: storage ? { [firstAccount(users)]: storage } : {} };
+}
+
+/**
+ * The first test account of the settings, the one that incoming mail and requests without an account go to
+ *
+ * @param {Array} users The test accounts of the settings
+ * @return {String} user name
+ */
+export function firstAccount(users) {
+    return users && users[0] ? users[0].username : 'testuser';
+}
 
 // longer chunks of protocol traffic are cut in the log, a FETCH of a large message would flood it
 const TRACE_LIMIT = 8 * 1024;
@@ -47,13 +73,16 @@ function listen(server, port, host) {
 export class MailServer extends EventEmitter {
     /**
      * @param {Object} config Settings, see DEFAULT_CONFIG
-     * @param {Object} storage The mailboxes to start with, in the shape of the imapkit storage option
+     * @param {Object} storage The mailboxes to start with, `{ accounts: { user: storage } }` (or the plain storage of
+     *   ImapKit Desktop before 0.5, which becomes the mailboxes of the first account)
      * @param {Outbox} outbox Keeps the mail that clients send after logging in
      */
     constructor(config, storage, outbox) {
         super();
         this.config = config;
-        this.storage = storage;
+        this.storage = accountStorage(storage, config.users);
+        // the account that the mailbox methods work on, set for every request, see index.js
+        this.account = null;
         // where authenticated SMTP mail goes, see outbox.js
         this.outbox = outbox;
         this.imap = null;
@@ -72,13 +101,15 @@ export class MailServer extends EventEmitter {
      */
     build() {
         const config = this.config;
+        // every test account has mailboxes of its own: the saved ones, or a copy of the default mailboxes
         const users = Object.create(null);
         for (const user of config.users) {
-            users[user.username] = { password: user.password };
+            const saved = this.storage.accounts[user.username];
+            users[user.username] = saved ? { password: user.password, storage: saved } : { password: user.password };
         }
         const rest = config.rest || {};
         const server = imapkit({
-            storage: this.snapshot(),
+            storage: defaultStorage(),
             users,
             // the OAuth provider brings the extensions that take its tokens
             plugins: pluginList(config),
@@ -101,18 +132,24 @@ export class MailServer extends EventEmitter {
             }
             this.emit('oauth', event);
         });
-        server.on('mailbox', event => this.emit('store', { type: 'mailbox', path: event.path, oldPath: event.oldPath || null }));
-        server.on('append', mailbox => this.emit('store', { type: 'append', path: mailbox.path }));
-        server.on('expunge', mailbox => this.emit('store', { type: 'expunge', path: mailbox.path }));
+        // every change names its account, the GUI shows the mailboxes of one account at a time
+        server.on('mailbox', event => this.emit('store', { type: 'mailbox', account: event.account, path: event.path, oldPath: event.oldPath || null }));
+        server.on('append', mailbox => this.emit('store', { type: 'append', account: mailbox.store.user, path: mailbox.path }));
+        server.on('expunge', mailbox => this.emit('store', { type: 'expunge', account: mailbox.store.user, path: mailbox.path }));
         // flag changes of the control API come with the messages, the GUI updates its rows without a reload
         server.on('flags', (mailbox, messages) =>
-            this.emit('store', { type: 'flags', path: mailbox.path, messages: messages.map(message => ({ uid: message.uid, flags: message.flags.slice() })) })
+            this.emit('store', {
+                type: 'flags',
+                account: mailbox.store.user,
+                path: mailbox.path,
+                messages: messages.map(message => ({ uid: message.uid, flags: message.flags.slice() }))
+            })
         );
         // STORE of a session has no flags event, the command event tells that flags may have changed
         server.on('command', event => {
             if (/STORE$/.test(event.command) && event.status === 'OK') {
                 const info = this.sessionInfo.get('imap-' + event.session);
-                this.emit('store', { type: 'flags', path: info ? info.mailbox : null });
+                this.emit('store', { type: 'flags', account: info ? info.store : null, path: info ? info.mailbox : null });
             }
         });
 
@@ -231,24 +268,83 @@ export class MailServer extends EventEmitter {
         if (!this.imap) {
             this.build();
         }
-        return this.imap.control;
+        return this.imap.control.account(this.currentAccount());
     }
 
     /**
-     * @return {Object} the mailboxes in the shape of the imapkit storage option
+     * The account the mailbox methods work on: the one of the request, or the first test account
+     *
+     * @return {String} user name
+     */
+    currentAccount() {
+        const users = this.config.users || [];
+        return users.some(user => user.username === this.account) ? this.account : firstAccount(users);
+    }
+
+    /**
+     * The test accounts with their sessions and counters
+     *
+     * @return {Array} `[{ user, sessions, messages }]` in the order of the settings
+     */
+    accounts() {
+        if (!this.imap) {
+            this.build();
+        }
+        const count = mailboxes => Object.values(mailboxes || {}).reduce((sum, mailbox) => sum + (mailbox.messages || []).length + count(mailbox.folders), 0);
+        return (this.config.users || []).map(user => {
+            // an account nobody used yet is counted from its saved mailboxes, without building its store
+            const store = this.imap.stores.get(user.username);
+            const saved = this.storage.accounts[user.username];
+            const messages = store
+                ? Object.values(store.folderCache).reduce((sum, mailbox) => sum + mailbox.messages.length, 0)
+                : count(saved || defaultStorage());
+            return { user: user.username, sessions: store ? store.sessions.size : 0, messages };
+        });
+    }
+
+    /**
+     * @return {Object} the mailboxes of every account, `{ accounts: { user: storage } }`
      */
     snapshot() {
-        return this.imap ? this.imap.control.snapshot() : this.storage;
+        if (!this.imap) {
+            return this.storage;
+        }
+        const accounts = {};
+        for (const user of this.config.users || []) {
+            accounts[user.username] = this.imap.control.account(user.username).snapshot();
+        }
+        return { accounts };
     }
 
     /**
-     * Replaces every mailbox. The next start, or browsing, builds a server from them
+     * Replaces the mailboxes. The next start, or browsing, builds a server from them
      *
-     * @param {Object} storage Mailboxes in the shape of the imapkit storage option
+     * @param {Object} storage `{ accounts }`, or the storage of one account when `account` is given
+     * @param {String} [account] Replaces only the mailboxes of this account
      */
-    setStorage(storage) {
+    setStorage(storage, account) {
+        const next = account ? { accounts: Object.assign({}, this.snapshot().accounts, { [account]: storage }) } : accountStorage(storage, this.config.users);
         this.imap = null;
-        this.storage = storage;
+        this.storage = next;
+    }
+
+    /**
+     * The test account incoming mail goes to: the first one a recipient names, by its user name or the part of the
+     * address before @, else the first account
+     *
+     * @param {Array} recipients Recipient addresses
+     * @return {String} user name
+     */
+    recipientAccount(recipients) {
+        const users = (this.config.users || []).map(user => user.username);
+        for (const address of recipients) {
+            const lower = String(address).toLowerCase();
+            const found = users.find(user => user.toLowerCase() === lower || user.toLowerCase() === lower.split('@')[0]);
+            if (found) {
+                return found;
+            }
+        }
+        return firstAccount(this.config.users);
     }
 
     /**
@@ -314,6 +410,8 @@ export class MailServer extends EventEmitter {
             number,
             kind: 'imap',
             user: event.session.user,
+            // the test account whose mailboxes the session works on
+            store: event.session.store || null,
             state: event.session.state,
             mailbox: event.session.mailbox,
             secure: event.session.secure,
@@ -448,9 +546,11 @@ export class MailServer extends EventEmitter {
                             const { uid } = this.outbox.add(raw, envelope, (typeof session.user === 'string' ? session.user : session.user.user) || null);
                             done(null, 'Message kept in the Outbox as message ' + uid + ', not delivered');
                         } else {
-                            // without a login it is incoming mail from another server
-                            const { uid } = this.imap.control.addMessage('INBOX', { raw });
-                            done(null, 'Message delivered to INBOX as UID ' + uid);
+                            // without a login it is incoming mail from another server, for the test account a recipient
+                            // names (the user name, or the part before @), else the first account
+                            const account = this.recipientAccount(session.envelope.rcptTo.map(recipient => recipient.address));
+                            const { uid } = this.imap.control.account(account).addMessage('INBOX', { raw });
+                            done(null, 'Message delivered to INBOX of ' + account + ' as UID ' + uid);
                         }
                     } catch (err) {
                         done(err);

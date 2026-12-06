@@ -26,6 +26,7 @@ enum ControlId {
     IDC_MESSAGES,
     IDC_FOLDER_BAR,
     IDC_PREVIEW_HOST,
+    IDC_ACCOUNT,
     IDC_INFO_BAR,
     IDC_NEW_MAIL = 450,
     IDC_IMPORT,
@@ -88,15 +89,19 @@ class MessagesPage : public Page {
 public:
     void OnEvent(const std::string& name, const json& data) override {
         if (name == "ready") {
+            LoadAccounts();
             LoadFolders();
         } else if (name == "store") {
             OnStore(data);
+        } else if (name == "status") {
+            // a restart can come with other test accounts
+            LoadAccounts();
         }
     }
 
     void OnShow() override {
         preview_.SetVisible(true);
-        if (foldersDirty_ || folders_.empty()) {
+        if (foldersDirty_ || accountsDirty_ || folders_.empty()) {
             Refresh();
         }
     }
@@ -105,6 +110,8 @@ protected:
     void OnCreate() override {
         CreateToolbar();
 
+        // every test account has mailboxes of its own, the combo box picks the one to show
+        account_ = AddControl(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, IDC_ACCOUNT);
         tree_ = AddControl(WC_TREEVIEWW, L"", WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
                            IDC_FOLDERS, WS_EX_CLIENTEDGE);
         folderBar_ = AddControl(L"STATIC", L"  Inbox", SS_LEFT | SS_CENTERIMAGE, IDC_FOLDER_BAR);
@@ -149,7 +156,10 @@ protected:
             treeWidth_ = Scale(190);
         }
         treeWidth_ = std::clamp(treeWidth_, Scale(100), std::max(Scale(100), width - Scale(300)));
-        MoveWindow(tree_, 0, top, treeWidth_, height - top, TRUE);
+        // the account above the folders, the height of a drop-down list is the height with the list open
+        int comboHeight = Scale(24);
+        MoveWindow(account_, 0, top, treeWidth_, Scale(200), TRUE);
+        MoveWindow(tree_, 0, top + comboHeight + Scale(2), treeWidth_, height - top - comboHeight - Scale(2), TRUE);
         splitters_[0].area = {treeWidth_, top, treeWidth_ + pad, height};
 
         int left = treeWidth_ + pad;
@@ -182,6 +192,13 @@ protected:
     void OnCommand(int id, int code, HWND) override {
         if (id == IDC_INFO_BAR && code == STN_CLICKED) {
             ShowRemoteImages();
+            return;
+        }
+        if (id == IDC_ACCOUNT && code == CBN_SELCHANGE) {
+            int index = static_cast<int>(SendMessageW(account_, CB_GETCURSEL, 0, 0));
+            if (index >= 0 && index < static_cast<int>(accounts_.size())) {
+                SelectAccount(accounts_[index]);
+            }
             return;
         }
         if (id >= IDM_MOVE_FIRST && id < IDM_MOVE_FIRST + static_cast<int>(folders_.size())) {
@@ -452,6 +469,16 @@ private:
     void OnStore(const json& data) {
         std::string type = JsonString(data, "type");
         std::string path = JsonString(data, "path");
+        std::string account = JsonString(data, "account");
+        // the message counts in the combo box change with almost everything
+        accountsDirty_ = true;
+        if (!account.empty() && !TheSidecar().account.empty() && account != TheSidecar().account) {
+            // a change in the mailboxes of another account, only its message count in the combo box changes
+            if (IsWindowVisible(hwnd_)) {
+                SetTimer(hwnd_, kRefreshTimer, 250, nullptr);
+            }
+            return;
+        }
         if (type == "mailbox" && !current_.empty() && JsonString(data, "oldPath") == current_) {
             // the open folder was renamed, by a client or here
             current_ = path;
@@ -471,8 +498,15 @@ private:
     }
 
     void Refresh() {
-        foldersDirty_ = false;
-        LoadFolders();
+        if (accountsDirty_) {
+            accountsDirty_ = false;
+            LoadAccounts();
+        }
+        // a change in another account only changes the combo box
+        if (foldersDirty_ || folders_.empty()) {
+            foldersDirty_ = false;
+            LoadFolders();
+        }
         if (listDirty_) {
             LoadMessages();
         }
@@ -491,6 +525,46 @@ private:
             message.flagged = std::find(flags.begin(), flags.end(), "\\Flagged") != flags.end();
         }
         InvalidateRect(list_, nullptr, FALSE);
+    }
+
+    // ---- accounts ----
+
+    // fills the combo box with the test accounts, the chosen one stays chosen while it exists
+    void LoadAccounts() {
+        TheSidecar().Call("accounts", json::object(), [this](const json& result, const std::string& error) {
+            if (!error.empty() || !result.is_array()) {
+                return;
+            }
+            accounts_.clear();
+            SendMessageW(account_, CB_RESETCONTENT, 0, 0);
+            int chosen = 0;
+            for (const auto& item : result) {
+                std::string user = JsonString(item, "user");
+                if (user == TheSidecar().account) {
+                    chosen = static_cast<int>(accounts_.size());
+                }
+                accounts_.push_back(user);
+                int count = item.value("messages", 0);
+                std::wstring label = Widen(user) + L"  (" + std::to_wstring(count) + (count == 1 ? L" message)" : L" messages)");
+                SendMessageW(account_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            if (!accounts_.empty()) {
+                SendMessageW(account_, CB_SETCURSEL, chosen, 0);
+                SelectAccount(accounts_[chosen]);
+            }
+        });
+    }
+
+    // shows the mailboxes of another account, from its Inbox
+    void SelectAccount(const std::string& account) {
+        if (account == TheSidecar().account) {
+            return;
+        }
+        TheSidecar().account = account;
+        current_ = "INBOX";
+        listDirty_ = true;
+        foldersDirty_ = true;
+        Refresh();
     }
 
     // ---- folders ----
@@ -1157,6 +1231,10 @@ private:
 
     HWND toolbar_ = nullptr, tree_ = nullptr, folderBar_ = nullptr, list_ = nullptr, previewHost_ = nullptr;
     HWND infoBar_ = nullptr;
+    // the test account combo box and the accounts in its order
+    HWND account_ = nullptr;
+    std::vector<std::string> accounts_;
+    bool accountsDirty_ = false;
     RECT header_ = {};
     std::array<std::wstring, 4> headerValues_;
     int treeWidth_ = 0, listHeight_ = 0, listTop_ = 0;

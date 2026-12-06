@@ -158,7 +158,13 @@ void Sidecar::Stop() {
 
 void Sidecar::Call(const std::string& method, const json& params, Callback callback) {
     int id = ++nextId_;
-    std::string line = json{{"id", id}, {"method", method}, {"params", params}}.dump() + "\n";
+    json message = {{"id", id}, {"method", method}, {"params", params}};
+    // the mailbox methods work on the chosen account, the others ignore it
+    json& sent = message["params"];
+    if (!account.empty() && sent.is_object() && !sent.contains("account")) {
+        sent["account"] = account;
+    }
+    std::string line = message.dump() + "\n";
     DWORD written = 0;
     if (!stdinWrite_ || !WriteFile(stdinWrite_, line.data(), static_cast<DWORD>(line.size()), &written, nullptr)) {
         if (callback) {

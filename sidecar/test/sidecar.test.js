@@ -113,7 +113,7 @@ describe('sidecar', () => {
     it('keeps the mailboxes on disk after stop', async () => {
         await sidecar.call('stop');
         const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'storage.json'), 'utf8'));
-        assert.strictEqual(saved.INBOX.messages.length, 1);
+        assert.strictEqual(saved.accounts.testuser.INBOX.messages.length, 1);
         // a stopped server can still be browsed
         assert.strictEqual((await sidecar.call('mailboxes')).length, 5);
         await assert.rejects(sidecar.call('nope'), /Unknown method nope/);

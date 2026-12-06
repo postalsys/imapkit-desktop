@@ -13,6 +13,7 @@ enum ControlId {
     IDC_SESSIONS = 300,
     IDC_LOG,
     IDC_SESSIONS_LABEL,
+    IDC_STATS,
     IDC_DISCONNECT,
     IDC_INJECT,
     IDC_CLEAR_CLOSED,
@@ -34,6 +35,8 @@ enum TimerId {
     TIMER_LOG = 1,
     // the filter applies a moment after the last keystroke
     TIMER_FILTER,
+    // the counters of imapkit are asked for a moment after traffic
+    TIMER_STATS,
 };
 
 // the log keeps this many lines, older ones go first
@@ -79,10 +82,20 @@ public:
     void OnEvent(const std::string& name, const json& data) override {
         if (name == "session") {
             OnSession(data);
+            ScheduleStats();
         } else if (name == "trace") {
             OnTrace(data);
+            ScheduleStats();
         } else if (name == "status") {
             UpdateEmptyText(data);
+            ScheduleStats();
+        }
+    }
+
+    void OnShow() override {
+        if (statsDirty_) {
+            statsDirty_ = false;
+            UpdateStats();
         }
     }
 
@@ -90,6 +103,8 @@ protected:
     void OnCreate() override {
         sessionsLabel_ = AddControl(L"STATIC", L"Sessions", SS_LEFT | SS_CENTERIMAGE, IDC_SESSIONS_LABEL);
         SendMessageW(sessionsLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(BoldFont()), TRUE);
+        // the load counters of imapkit: commands by result, command latency and traffic, see UpdateStats
+        stats_ = AddControl(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, IDC_STATS);
         disconnect_ = AddControl(L"BUTTON", L"&Disconnect", WS_TABSTOP, IDC_DISCONNECT);
         inject_ = AddControl(L"BUTTON", L"Send &Raw Data...", WS_TABSTOP, IDC_INJECT);
         clearClosed_ = AddControl(L"BUTTON", L"Clear Cl&osed", WS_TABSTOP, IDC_CLEAR_CLOSED);
@@ -138,7 +153,10 @@ protected:
 
         // sessions: a header row with its actions, then the list
         int y = pad;
-        MoveWindow(sessionsLabel_, pad, y, Scale(200), bar, TRUE);
+        // room for "Sessions (999 connected)" in bold, the counters follow it
+        int labelWidth = Scale(170);
+        MoveWindow(sessionsLabel_, pad, y, labelWidth, bar, TRUE);
+        MoveWindow(stats_, pad + labelWidth, y, std::max(0, width - 3 * (pad + button) - labelWidth - 2 * pad), bar, TRUE);
         MoveWindow(clearClosed_, width - pad - button, y, button, bar, TRUE);
         MoveWindow(inject_, width - 2 * (pad + button), y, button, bar, TRUE);
         MoveWindow(disconnect_, width - 3 * (pad + button), y, button, bar, TRUE);
@@ -279,6 +297,39 @@ protected:
         return 0;
     }
 
+    // asks for the counters at most twice a second while the page is visible, a busy client sends many trace events
+    // per second. A hidden page asks when it is shown again
+    void ScheduleStats() {
+        if (!IsWindowVisible(hwnd_)) {
+            statsDirty_ = true;
+            return;
+        }
+        if (!statsPending_) {
+            statsPending_ = true;
+            SetTimer(hwnd_, TIMER_STATS, 500, nullptr);
+        }
+    }
+
+    // shows the counters of imapkit: sessions, commands by result, the command latency and the traffic
+    void UpdateStats() {
+        TheSidecar().Call("stats", json::object(), [this](const json& result, const std::string& error) {
+            if (!error.empty() || !result.is_object()) {
+                SetWindowTextW(stats_, L"");
+                return;
+            }
+            const json& commands = result.value("commands", json::object());
+            const json& latency = result.value("latency", json::object());
+            const json& bytes = result.value("bytes", json::object());
+            auto kb = [](double value) { return std::to_wstring(static_cast<long long>(value / 1024 + 0.5)) + L" KB"; };
+            int logins = result.value("logins", 0);
+            wchar_t p95[32];
+            swprintf(p95, 32, L"%.2f ms", latency.value("p95", 0.0));
+            std::wstring text = L"IMAP: " + std::to_wstring(commands.value("total", 0)) + L" commands (" + std::to_wstring(commands.value("NO", 0)) +
+                                L" NO, " + std::to_wstring(commands.value("BAD", 0)) + L" BAD), p95 " + p95 + L", " + std::to_wstring(logins) + (logins == 1 ? L" login" : L" logins") + L", in " + kb(bytes.value("in", 0.0)) + L", out " + kb(bytes.value("out", 0.0));
+            SetWindowTextW(stats_, text.c_str());
+        });
+    }
+
     LRESULT OnMessage(UINT message, WPARAM wParam, LPARAM lParam, bool& handled) override {
         if (message == WM_TIMER) {
             KillTimer(hwnd_, wParam);
@@ -287,6 +338,9 @@ protected:
             } else if (wParam == TIMER_FILTER) {
                 textFilter_ = GetWindowString(filter_);
                 RebuildLog();
+            } else if (wParam == TIMER_STATS) {
+                statsPending_ = false;
+                UpdateStats();
             }
             return 0;
         }
@@ -585,6 +639,8 @@ private:
         }
     }
 
+    HWND stats_ = nullptr;
+    bool statsPending_ = false, statsDirty_ = true;
     HWND sessionsLabel_ = nullptr, disconnect_ = nullptr, inject_ = nullptr, clearClosed_ = nullptr, sessions_ = nullptr;
     HWND logLabel_ = nullptr, filterLabel_ = nullptr, filter_ = nullptr, copy_ = nullptr, save_ = nullptr, clearLog_ = nullptr, log_ = nullptr;
     int listHeight_ = 0, listTop_ = 0;
