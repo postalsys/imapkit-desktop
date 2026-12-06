@@ -115,6 +115,9 @@ public:
     // the data directory of the sidecar instead of %APPDATA%\ImapKitDesktop (the --data-dir of the app), e.g. for
     // screenshots with demo mailboxes
     std::wstring dataDir;
+    // the test account whose mailboxes the GUI shows, every request names it (the sidecar takes the first account
+    // when it is empty). Every test account has mailboxes of its own
+    std::string account;
 
 private:
     void ReadLoop(HANDLE pipe, UINT message);

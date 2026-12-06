@@ -113,12 +113,13 @@ function messageOf(mailbox, uid) {
  * Replaces every mailbox, restarting the servers when they run (their sessions see a new server)
  *
  * @param {Object} storage Mailboxes in the shape of the imapkit storage option
+ * @param {String} [account] Replaces the mailboxes of this test account only, every account's without it
  * @return {Promise<Object>} status
  */
-async function replaceStorage(storage) {
+async function replaceStorage(storage, account) {
     const wasRunning = server.running;
     await server.stop();
-    server.setStorage(storage);
+    server.setStorage(storage, account);
     saveNow();
     if (wasRunning) {
         await server.start(server.config);
@@ -249,6 +250,12 @@ const methods = {
 
     mailboxes: () => sortFolders(server.control.listMailboxes().map(folderInfo)),
 
+    // the test accounts, each with mailboxes of its own
+    accounts: () => server.accounts(),
+
+    // the load counters of imapkit: sessions, commands, bytes and latency, also per account
+    stats: () => (server.imap ? server.imap.control.stats({ accounts: false }) : null),
+
     createMailbox: params => server.control.createMailbox(params.path || childPath(params.parent, params.name), { subscribed: true }),
 
     renameMailbox: params => {
@@ -361,8 +368,9 @@ const methods = {
         return written;
     },
 
+    // the mailboxes of the account of the request, in the shape of the imapkit storage option
     exportStorage: params => {
-        fs.writeFileSync(params.file, JSON.stringify(server.snapshot(), null, 2));
+        fs.writeFileSync(params.file, JSON.stringify(server.control.snapshot(), null, 2));
         return true;
     },
 
@@ -370,7 +378,7 @@ const methods = {
         const storage = JSON.parse(fs.readFileSync(params.file, 'utf8'));
         // a broken file fails here with the path of the problem, before the current mailboxes are replaced
         validateStorage(storage);
-        return replaceStorage(storage);
+        return replaceStorage(storage, server.currentAccount());
     },
 
     // reads script rules from a JSON file (a rule or a list of rules), the GUI keeps them in the settings
@@ -492,6 +500,8 @@ async function handle(line) {
             throw new Error('Unknown method ' + request.method);
         }
         const params = request.params || {};
+        // the mailbox methods work on the account the request names, or on the first test account
+        server.account = typeof params.account === 'string' ? params.account : null;
         const count = request.method === 'emptyOutbox' ? outbox.messages.length : 0;
         const result = (await method(params)) ?? null;
         const describe = Object.hasOwn(ACTIONS, request.method) ? ACTIONS[request.method] : null;
