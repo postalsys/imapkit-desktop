@@ -1,0 +1,11 @@
+{
+    "host": "127.0.0.1",
+    "imapPort": 21543,
+    "imapsPort": 0,
+    "smtpPort": 21525,
+    "users": [
+        { "username": "testuser", "password": "testpass" },
+        { "username": "alice", "password": "alicepass" }
+    ],
+    "plugins": ["IDLE", "UIDPLUS", "SPECIAL-USE"]
+}

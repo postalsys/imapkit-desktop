@@ -1,0 +1,13 @@
+# Mailboxes per test account (ImapKit Desktop 0.5): the config of scripts/ui-tests/accounts.json has testuser and alice
+page 2
+# the Account box starts on the first account, with the welcome message of the default mailboxes
+expect 405 testuser  (1 message)
+expect 403 Inbox
+# incoming mail for alice lands in her Inbox only, the box counts it at once
+smtp 21525 alice@example.com Only for Alice
+expect 405 testuser  (1 message)
+select 405 1
+expect 405 alice  (2 messages)
+# the Connections page shows the IMAP counters of ImapKit
+page 1
+expect 303 IMAP: 0 commands (0 NO, 0 BAD)
