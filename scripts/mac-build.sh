@@ -49,7 +49,7 @@ done
 iconutil -c icns "$ICONSET" -o "$RES/AppIcon.icns"
 cp LICENSE "$RES/LICENSE.txt"
 # the license texts of Node.js and the npm packages, for Help > Third-party notices
-node scripts/notices.mjs --mac "$RES" "$(tr -d '[:space:]' <scripts/node-version)" "build/node/$(tr -d '[:space:]' <scripts/node-version)-darwin-arm64/LICENSE" >/dev/null
+node scripts/notices.mjs "$RES" "$(tr -d '[:space:]' <scripts/node-version)" "build/node/$(tr -d '[:space:]' <scripts/node-version)-darwin-arm64/LICENSE" mac >/dev/null
 
 # ad hoc, to run on this Mac; node first, the bundle's seal covers it
 codesign --force -s - "$RES/node/node"

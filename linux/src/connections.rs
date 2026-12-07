@@ -273,7 +273,7 @@ fn icon(name: &str, words: &str) -> gtk::Button {
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
+    crate::a11y::name(&button, words.trim_end_matches('\u{2026}'));
     button
 }
 
@@ -294,7 +294,7 @@ impl ConnectionsView {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["dim-label", "numeric", "caption"])
             .build();
-        counters.update_property(&[gtk::accessible::Property::Label("IMAP counters")]);
+        crate::a11y::name(&counters, "IMAP counters");
         let clear_closed = icon("edit-clear-all-symbolic", "Clear closed sessions");
         let inject = icon("mail-send-symbolic", "Send raw data\u{2026}");
         let disconnect = icon("network-offline-symbolic", "Disconnect");
@@ -316,7 +316,7 @@ impl ConnectionsView {
             .reorderable(false)
             .css_classes(["data-table"])
             .build();
-        table.update_property(&[gtk::accessible::Property::Label("Sessions")]);
+        crate::a11y::name(&table, "Sessions");
         for (index, (title, text)) in COLUMNS.iter().enumerate() {
             let text = *text;
             let factory = gtk::SignalListItemFactory::new();
@@ -398,6 +398,7 @@ impl ConnectionsView {
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
+        crate::a11y::name(&more, "More");
         let log_bar = gtk::Box::builder().spacing(4).build();
         log_bar.append(&scope);
         log_bar.append(&filter);
@@ -415,7 +416,7 @@ impl ConnectionsView {
             .right_margin(10)
             .css_classes(["protocol-log"])
             .build();
-        log.update_property(&[gtk::accessible::Property::Label("Protocol log")]);
+        crate::a11y::name(&log, "Protocol log");
         let log_scroll = gtk::ScrolledWindow::builder()
             .child(&log)
             .vexpand(true)
