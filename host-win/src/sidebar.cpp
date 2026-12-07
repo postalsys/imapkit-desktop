@@ -404,6 +404,9 @@ LRESULT CALLBACK Sidebar::ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
 LRESULT CALLBACK Sidebar::ButtonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self) {
     auto* sidebar = reinterpret_cast<Sidebar*>(self);
     switch (message) {
+        case WM_LBUTTONDBLCLK:
+            // a quick second click is a click (Stop, then Start), as push buttons take it
+            return DefSubclassProc(hwnd, WM_LBUTTONDOWN, wParam, lParam);
         case WM_MOUSEMOVE:
             if (!sidebar->buttonHot_) {
                 sidebar->buttonHot_ = true;

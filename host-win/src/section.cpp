@@ -61,6 +61,7 @@ void SectionView::Create(HWND parent) {
 
 void SectionView::SetFonts(const Fonts& fonts) {
     fonts_ = fonts;
+    heights_.clear();
     if (!hwnd_) {
         return;
     }
@@ -117,15 +118,12 @@ void SectionView::Clear() {
         }
     }
     groups_.clear();
+    heights_.clear();
     handlers_.clear();
     widths_.clear();
     fields_.clear();
     for (auto it = inks_.begin(); it != inks_.end();) {
         it = IsWindow(it->first) ? std::next(it) : inks_.erase(it);
-    }
-    if (body_) {
-        DestroyWindow(body_);
-        body_ = nullptr;
     }
     cache = json::object();
     nextId_ = IDC_FIRST_DYNAMIC;
@@ -171,10 +169,8 @@ void SectionView::Show(gen::Section section) {
         full_ = std::make_unique<ClientView>(hwnd_, fonts_);
     } else if (section == gen::Section::Messages) {
         full_ = std::make_unique<MessagesView>(hwnd_, fonts_);
-    } else if (!BuildSection(*this, section)) {
-        body_ = ui::Label(hwnd_, gen::words::ComingSoon, IDC_BODY);
-        SetInk(body_, look::Role::GrayText);
-        SendMessageW(body_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+    } else {
+        BuildSection(*this, section);
     }
     SetFonts(fonts_);
     Refresh();
@@ -242,6 +238,13 @@ void SectionView::SetInk(HWND label, look::Role role) {
     inks_[label] = role;
 }
 
+void SectionView::DropHeading(Group& group) {
+    if (group.heading) {
+        DestroyWindow(group.heading);
+        group.heading = nullptr;
+    }
+}
+
 void SectionView::SetCode(Row& row, const std::wstring& code) {
     row.code = ui::Label(hwnd_, code, 0, SS_LEFTNOWORDWRAP);
     SendMessageW(row.code, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.mono), FALSE);
@@ -288,6 +291,183 @@ void SectionView::Layout(const RECT& area) {
     LayoutChildren();
 }
 
+// the moves of one layout, done together
+struct SectionView::Placer {
+    HDWP moves = nullptr;
+    void Place(HWND window, int x, int y, int w, int h) {
+        if (window) {
+            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+};
+
+int SectionView::TextHeightOf(HWND label, int width) {
+    std::wstring words = GetWindowString(label);
+    auto& known = heights_[{label, width}];
+    if (known.second == 0 || known.first != words) {
+        known = {words, look::TextHeight(label, reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0)), words, width)};
+    }
+    return known.second;
+}
+
+// the restart bar over the content while the settings differ from the running ones, as Windows 11's InfoBar
+int SectionView::LayoutRestartBar(Placer& placer, int left, int width) {
+    bool changed = TheState().Changed();
+    barShown_ = changed;
+    for (HWND window : {barText_, discard_, restart_}) {
+        ShowWindow(window, changed ? SW_SHOWNA : SW_HIDE);
+    }
+    if (!changed) {
+        bar_ = {};
+        return 0;
+    }
+    bar_ = {left - Px(8), Px(12), left - Px(8) + width + Px(16), Px(12) + Px(kBarHeight)};
+    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+    int middle = (bar_.top + bar_.bottom) / 2;
+    int right = bar_.right - Px(10);
+    int restartWidth = ui::ButtonWidth(restart_), discardWidth = ui::ButtonWidth(discard_);
+    placer.Place(restart_, right - restartWidth, middle - buttonHeight / 2, restartWidth, buttonHeight);
+    placer.Place(discard_, right - restartWidth - discardWidth, middle - buttonHeight / 2, discardWidth, buttonHeight);
+    int textLeft = bar_.left + Px(44);
+    placer.Place(barText_, textLeft, middle - Px(9), right - restartWidth - discardWidth - Px(8) - textLeft, Px(18));
+    return bar_.bottom;
+}
+
+// the heading and the buttons beside it on one line, the buttons under it when the window is too narrow for both;
+// then the group's description
+int SectionView::LayoutGroupHeading(Placer& placer, Group& group, int left, int width, int y) {
+    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+    int accessoryWidth = 0, accessoryHeight = 0;
+    HWND fill = nullptr;
+    for (HWND control : group.accessory) {
+        auto known = widths_.find(control);
+        if (known != widths_.end() && known->second == kFill) {
+            fill = control;
+        } else {
+            accessoryWidth += WidthOf(control);
+        }
+        accessoryWidth += Px(kGap / 2);
+        accessoryHeight = std::max(accessoryHeight, IsClass(control, L"Edit") ? Px(32) : buttonHeight);
+    }
+    // a filling field takes what the heading and the others leave, at least 160 pixels
+    int fillWidth = 0;
+    if (fill) {
+        int headingRoom = group.heading ? WidthOf(group.heading) + Px(16) : 0;
+        fillWidth = std::max(Px(160), width - headingRoom - accessoryWidth);
+        accessoryWidth += fillWidth;
+    }
+    int headingHeight = group.heading ? TextHeightOf(group.heading, width) : 0;
+    int headingWidth = group.heading ? WidthOf(group.heading) : 0;
+    bool below = accessoryWidth > 0 && headingWidth + Px(16) + accessoryWidth > width;
+    int lineHeight = below ? headingHeight : std::max(headingHeight, accessoryHeight);
+    if (group.heading) {
+        placer.Place(group.heading, left, y + (lineHeight - headingHeight) / 2, below ? width : width - accessoryWidth, headingHeight);
+    }
+    if (below) {
+        y += lineHeight + Px(8);
+        lineHeight = accessoryHeight;
+    }
+    int x = left + width + ui::RingSpace(fonts_.dpi);
+    for (auto it = group.accessory.rbegin(); it != group.accessory.rend(); ++it) {
+        int w = *it == fill ? fillWidth : WidthOf(*it);
+        x -= w;
+        PlaceControl(placer, *it, x, y + lineHeight / 2, w);
+        x -= Px(kGap / 2);
+    }
+    y += lineHeight + Px(4);
+    if (group.description) {
+        int h = TextHeightOf(group.description, width);
+        placer.Place(group.description, left, y, width, h);
+        y += h;
+    }
+    return y + Px(8);
+}
+
+// a control of a row or a heading line, at `x`, centered on `middle`, `width` wide
+void SectionView::PlaceControl(Placer& placer, HWND control, int x, int middle, int width) {
+    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+    if (IsClass(control, L"Edit")) {
+        // the field's frame lies 8 pixels around its words (ui::FieldFrame)
+        placer.Place(control, x + Px(8), middle - Px(10), width - Px(16), Px(20));
+    } else if (IsClass(control, L"ComboBox")) {
+        // a drop-down's box is 32 pixels high like a button's face, its list drops below it (the height is the list's)
+        placer.Place(control, x, middle - Px(16), width, Px(300));
+    } else if (ui::IsButton(control)) {
+        placer.Place(control, x, middle - buttonHeight / 2, width, buttonHeight);
+    } else if (IsClass(control, L"Button")) {
+        placer.Place(control, x, middle - Px(16), width, Px(32));
+    } else {
+        int h = TextHeightOf(control, width);
+        placer.Place(control, x, middle - h / 2, width, h);
+    }
+}
+
+// a row: its title (a name in monospace after it), its description, its controls at the right
+int SectionView::LayoutRow(Placer& placer, Row& row, int left, int width, int y) {
+    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+    row.top = y;
+    // the controls' widths; a title keeps at least 120 pixels, the widest label or drop-down gives them up
+    std::vector<int> widths;
+    int controlsWidth = 0, controlsHeight = 0;
+    for (HWND control : row.controls) {
+        widths.push_back(WidthOf(control));
+        controlsWidth += widths.back() + Px(kGap);
+    }
+    int short_ = Px(kTitleMinimum) - (width - 2 * Px(kRowPadding) - controlsWidth);
+    for (size_t i = 0; short_ > 0 && i < row.controls.size(); i++) {
+        HWND control = row.controls[i];
+        if (ui::IsButton(control) || IsClass(control, L"Button") || IsClass(control, L"Edit")) {
+            continue;
+        }
+        int give = std::min(short_, widths[i] - Px(60));
+        if (give > 0) {
+            widths[i] -= give;
+            controlsWidth -= give;
+            short_ -= give;
+        }
+    }
+    for (size_t i = 0; i < row.controls.size(); i++) {
+        HWND control = row.controls[i];
+        bool label = !ui::IsButton(control) && IsClass(control, L"Static");
+        controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : label ? std::max(Px(34), TextHeightOf(control, widths[i]) + Px(8)) : Px(34));
+    }
+    int textLeft = left + Px(kRowPadding);
+    int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
+    int titleH = TextHeightOf(row.title, textWidth);
+    // the code after the title when both fit on the line, else under it
+    int codeWidth = 0, codeH = 0, titleWidth = 0;
+    if (row.code) {
+        codeWidth = WidthOf(row.code);
+        titleWidth = WidthOf(row.title);
+        if (titleWidth + Px(10) + codeWidth > textWidth) {
+            codeH = TextHeightOf(row.code, textWidth);
+        }
+    }
+    int descriptionH = row.description ? TextHeightOf(row.description, textWidth) : 0;
+    int minimum = Px(row.kind == RowKind::Heading ? kHeadingRowHeight : kRowHeight);
+    int height = std::max({minimum, titleH + codeH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
+    int textTop = y + (height - titleH - codeH - descriptionH) / 2;
+    if (row.kind == RowKind::Heading) {
+        // a heading inside a card sits low, over the rows it names
+        textTop = y + height - titleH - descriptionH - Px(6);
+    }
+    placer.Place(row.title, textLeft, textTop, textWidth, titleH);
+    if (row.code && codeH) {
+        placer.Place(row.code, textLeft, textTop + titleH, textWidth, codeH);
+    } else if (row.code) {
+        int h = TextHeightOf(row.code, codeWidth);
+        placer.Place(row.code, textLeft + titleWidth + Px(10), textTop + (titleH - h) / 2, codeWidth, h);
+    }
+    placer.Place(row.description, textLeft, textTop + titleH + codeH, textWidth, descriptionH);
+    int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
+    for (size_t index = row.controls.size(); index-- > 0;) {
+        right -= widths[index];
+        PlaceControl(placer, row.controls[index], right, y + height / 2, widths[index]);
+        right -= Px(kGap);
+    }
+    return y + height;
+}
+
 void SectionView::LayoutChildren() {
     if (!hwnd_) {
         return;
@@ -296,95 +476,28 @@ void SectionView::LayoutChildren() {
     GetClientRect(hwnd_, &client);
     int left = Px(kLeft);
     int width = std::max(Px(240), std::min<int>(Px(kTextWidth), client.right - left - Px(kRight)));
-    HDWP moves = BeginDeferWindowPos(64);
-    auto place = [&](HWND window, int x, int y, int w, int h) {
-        if (window) {
-            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    };
-    auto textHeight = [&](HWND label, int w) {
-        return look::TextHeight(label, reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0)), GetWindowString(label), w);
-    };
-
-    // the restart bar over the content while the settings differ from the running ones, as Windows 11's InfoBar
-    bool changed = TheState().Changed();
-    int top = 0;
-    for (HWND window : {barText_, discard_, restart_}) {
-        ShowWindow(window, changed ? SW_SHOWNA : SW_HIDE);
-    }
-    if (changed) {
-        bar_ = {left - Px(8), Px(12), left - Px(8) + width + Px(16), Px(12) + Px(kBarHeight)};
-        int buttonHeight = ui::ButtonHeight(fonts_.dpi);
-        int middle = (bar_.top + bar_.bottom) / 2;
-        int right = bar_.right - Px(10);
-        int restartWidth = ui::ButtonWidth(restart_), discardWidth = ui::ButtonWidth(discard_);
-        place(restart_, right - restartWidth, middle - buttonHeight / 2, restartWidth, buttonHeight);
-        place(discard_, right - restartWidth - discardWidth, middle - buttonHeight / 2, discardWidth, buttonHeight);
-        int textLeft = bar_.left + Px(44);
-        place(barText_, textLeft, middle - Px(9), right - restartWidth - discardWidth - Px(8) - textLeft, Px(18));
-        top = bar_.bottom;
-    } else {
-        bar_ = {};
-    }
+    Placer placer = {BeginDeferWindowPos(64)};
+    int top = LayoutRestartBar(placer, left, width);
 
     // Connections and Client fill the section under its title
     int y = top + Px(20) - (full_ ? 0 : scroll_);
-    int titleHeight = textHeight(title_, width);
-    place(title_, left, y, width, titleHeight);
+    int titleHeight = TextHeightOf(title_, width);
+    placer.Place(title_, left, y, width, titleHeight);
     y += titleHeight + Px(4);
-    int subtitleHeight = textHeight(subtitle_, width);
-    place(subtitle_, left, y, width, subtitleHeight);
+    int subtitleHeight = TextHeightOf(subtitle_, width);
+    placer.Place(subtitle_, left, y, width, subtitleHeight);
     y += subtitleHeight + Px(24);
     if (full_) {
-        EndDeferWindowPos(moves);
+        EndDeferWindowPos(placer.moves);
         full_->Layout({left, y, client.right - Px(kRight) + Px(8), client.bottom - Px(16)});
         contentHeight_ = 0;
         SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
-    if (body_) {
-        place(body_, left, y, width, textHeight(body_, width));
-    }
 
-    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
     for (auto& group : groups_) {
-        // the heading and the buttons beside it on one line; the buttons under it when the window is too narrow for both
-        int accessoryWidth = 0, accessoryHeight = 0;
-        for (HWND control : group->accessory) {
-            accessoryWidth += WidthOf(control) + Px(kGap / 2);
-            accessoryHeight = std::max(accessoryHeight, IsClass(control, L"Edit") ? Px(32) : buttonHeight);
-        }
-        int headingHeight = group->heading ? textHeight(group->heading, width) : 0;
-        int headingWidth = group->heading ? WidthOf(group->heading) : 0;
-        bool below = accessoryWidth > 0 && headingWidth + Px(16) + accessoryWidth > width;
-        int lineHeight = below ? headingHeight : std::max(headingHeight, accessoryHeight);
-        if (group->heading) {
-            place(group->heading, left, y + (lineHeight - headingHeight) / 2, below ? width : width - accessoryWidth, headingHeight);
-        }
-        if (below) {
-            y += lineHeight + Px(8);
-            lineHeight = accessoryHeight;
-        }
-        int x = left + width + ui::RingSpace(fonts_.dpi);
-        for (auto it = group->accessory.rbegin(); it != group->accessory.rend(); ++it) {
-            int w = WidthOf(*it);
-            x -= w;
-            bool field = IsClass(*it, L"Edit");
-            bool choice = IsClass(*it, L"ComboBox");
-            int h = field ? Px(20) : choice ? Px(300) : buttonHeight;
-            // a drop-down's box is 32 pixels high like a button's face, its list drops below it
-            int controlTop = field ? y + (lineHeight - h) / 2 : choice ? y + (lineHeight - Px(32)) / 2 : y + (lineHeight - std::min(h, buttonHeight)) / 2;
-            place(*it, field ? x + Px(8) : x, controlTop, field ? w - Px(16) : w, h);
-            x -= Px(kGap / 2);
-        }
-        y += lineHeight + Px(4);
-        if (group->description) {
-            int h = textHeight(group->description, width);
-            place(group->description, left, y, width, h);
-            y += h;
-        }
-        y += Px(8);
+        y = LayoutGroupHeading(placer, *group, left, width, y);
         group->cards = {{left - Px(1), y, left + width + Px(1), y}};
         for (Row& row : group->rows) {
             if (row.kind == RowKind::Category) {
@@ -394,92 +507,14 @@ void SectionView::LayoutChildren() {
                 } else {
                     group->cards.pop_back();
                 }
-                int h = textHeight(row.title, width);
+                int h = TextHeightOf(row.title, width);
                 row.top = y;
-                place(row.title, left, y, width, h);
+                placer.Place(row.title, left, y, width, h);
                 y += h + Px(8);
                 group->cards.push_back({left - Px(1), y, left + width + Px(1), y});
                 continue;
             }
-            row.top = y;
-            // the controls' widths; a title keeps at least 120 pixels, the widest label or drop-down gives them up
-            std::vector<int> widths;
-            int controlsWidth = 0, controlsHeight = 0;
-            for (HWND control : row.controls) {
-                widths.push_back(WidthOf(control));
-                controlsWidth += widths.back() + Px(kGap);
-            }
-            int short_ = Px(kTitleMinimum) - (width - 2 * Px(kRowPadding) - controlsWidth);
-            for (size_t i = 0; short_ > 0 && i < row.controls.size(); i++) {
-                HWND control = row.controls[i];
-                if (ui::IsButton(control) || IsClass(control, L"Button") || IsClass(control, L"Edit")) {
-                    continue;
-                }
-                int give = std::min(short_, widths[i] - Px(60));
-                if (give > 0) {
-                    widths[i] -= give;
-                    controlsWidth -= give;
-                    short_ -= give;
-                }
-            }
-            for (size_t i = 0; i < row.controls.size(); i++) {
-                HWND control = row.controls[i];
-                bool label = !ui::IsButton(control) && IsClass(control, L"Static");
-                controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : label ? std::max(Px(34), textHeight(control, widths[i]) + Px(8)) : Px(34));
-            }
-            int textLeft = left + Px(kRowPadding);
-            int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
-            int titleH = textHeight(row.title, textWidth);
-            // the code after the title when both fit on the line, else under it
-            int codeWidth = 0, codeH = 0, titleWidth = 0;
-            if (row.code) {
-                codeWidth = WidthOf(row.code);
-                HDC dc = GetDC(row.title);
-                titleWidth = look::TextWidth(dc, reinterpret_cast<HFONT>(SendMessageW(row.title, WM_GETFONT, 0, 0)), GetWindowString(row.title)) + Px(2);
-                ReleaseDC(row.title, dc);
-                if (titleWidth + Px(10) + codeWidth > textWidth) {
-                    codeH = textHeight(row.code, textWidth);
-                }
-            }
-            int descriptionH = row.description ? textHeight(row.description, textWidth) : 0;
-            int minimum = Px(row.kind == RowKind::Heading ? kHeadingRowHeight : kRowHeight);
-            int height = std::max({minimum, titleH + codeH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
-            int textTop = y + (height - titleH - codeH - descriptionH) / 2;
-            if (row.kind == RowKind::Heading) {
-                // a heading inside a card sits low, over the rows it names
-                textTop = y + height - titleH - descriptionH - Px(6);
-            }
-            place(row.title, textLeft, textTop, textWidth, titleH);
-            if (row.code && codeH) {
-                place(row.code, textLeft, textTop + titleH, textWidth, codeH);
-            } else if (row.code) {
-                place(row.code, textLeft + titleWidth + Px(10), textTop + (titleH - textHeight(row.code, codeWidth)) / 2, codeWidth, textHeight(row.code, codeWidth));
-            }
-            place(row.description, textLeft, textTop + titleH + codeH, textWidth, descriptionH);
-            int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
-            size_t index = row.controls.size();
-            for (auto it = row.controls.rbegin(); it != row.controls.rend(); ++it) {
-                HWND control = *it;
-                int w = widths[--index];
-                right -= w;
-                int middle = y + height / 2;
-                if (IsClass(control, L"Edit")) {
-                    // the field's frame lies 8 pixels around its words (ui::FieldFrame)
-                    place(control, right + Px(8), middle - Px(10), w - Px(16), Px(20));
-                } else if (IsClass(control, L"ComboBox")) {
-                    // its list drops below it, the height is the list's
-                    place(control, right, middle - Px(15), w, Px(300));
-                } else if (ui::IsButton(control)) {
-                    place(control, right, middle - buttonHeight / 2, w, buttonHeight);
-                } else if (IsClass(control, L"Button")) {
-                    place(control, right, middle - Px(16), w, Px(32));
-                } else {
-                    int h = textHeight(control, w);
-                    place(control, right, middle - h / 2, w, h);
-                }
-                right -= Px(kGap);
-            }
-            y += height;
+            y = LayoutRow(placer, row, left, width, y);
             group->cards.back().bottom = y;
         }
         if (group->cards.back().bottom <= group->cards.back().top) {
@@ -487,7 +522,7 @@ void SectionView::LayoutChildren() {
         }
         y += group->rows.empty() ? 0 : Px(28);
     }
-    EndDeferWindowPos(moves);
+    EndDeferWindowPos(placer.moves);
 
     // the scroll bar for what lies below the window
     contentHeight_ = y + scroll_ + Px(12) - top;
@@ -712,6 +747,7 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
         case WM_SECTION_REFRESH: {
             view->refreshPosted_ = false;
+            bool rebuilt = false;
             for (auto& group : view->groups_) {
                 for (Row& row : group->rows) {
                     if (row.refresh) {
@@ -730,13 +766,18 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                         }
                         view->DestroyRows(*group);
                         group->build(*group);
+                        rebuilt = true;
                         if (focused) {
                             SetFocus(hwnd);
                         }
                     }
                 }
             }
-            view->SetFonts(view->fonts_);
+            // a layout only when rows were made again, a group asked for one or the restart bar comes or goes
+            if (rebuilt || view->relayout_ || view->barShown_ != TheState().Changed()) {
+                view->relayout_ = false;
+                view->LayoutChildren();
+            }
             if (view->full_) {
                 view->full_->Refresh();
             }

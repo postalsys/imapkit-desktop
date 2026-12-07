@@ -21,6 +21,10 @@ play RCDATA "../../shell/icons/play.svg"
 stop RCDATA "../../shell/icons/stop.svg"
 // Windows only: the (i) of an extension row, drawn like the Fluent info icon
 info RCDATA "info.svg"
+// Windows only: the mark of a checked check box
+checkmark RCDATA "checkmark.svg"
+// Windows only: the chevron of a drop-down
+chevron_down RCDATA "chevron_down.svg"
 text_bullet_list_tree RCDATA "../../shell/icons/text_bullet_list_tree.svg"
 plug_connected RCDATA "../../shell/icons/plug_connected.svg"
 mail RCDATA "../../shell/icons/mail.svg"

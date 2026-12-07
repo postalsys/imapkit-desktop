@@ -98,6 +98,12 @@ HFONT FontOf(HWND window) {
 // the hover and the pointer of a control, drawn again as they change
 LRESULT CALLBACK TrackProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
     switch (message) {
+        case WM_LBUTTONDBLCLK:
+            // an owner-drawn button tells a quick second click as a double click: a click, as push buttons take it
+            if (ui::IsButton(hwnd)) {
+                return DefSubclassProc(hwnd, WM_LBUTTONDOWN, wParam, lParam);
+            }
+            break;
         case WM_MOUSEMOVE:
             if (!GetPropW(hwnd, kHot)) {
                 SetPropW(hwnd, kHot, reinterpret_cast<HANDLE>(1));
@@ -156,6 +162,132 @@ COLORREF BackgroundOf(HWND control, HDC dc) {
     return look::Color(look::Role::Layer);
 }
 
+// a check box painted as WinUI's: a 20 pixel box with 4 pixel corners, the accent with a check mark when checked,
+// its words after it
+LRESULT CALLBACK CheckProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(hwnd, &paint);
+            RECT client;
+            GetClientRect(hwnd, &client);
+            {
+                look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
+                UINT dpi = GetDpiForWindow(hwnd);
+                bool on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
+                look::ControlState state = StateOf(hwnd, pressed, GetFocus() == hwnd);
+                bool dark = look::Dark();
+                int size = look::Scale(20, dpi), middle = (client.top + client.bottom) / 2;
+                RECT box = {client.left + look::Scale(1, dpi), middle - size / 2, client.left + look::Scale(1, dpi) + size, middle - size / 2 + size};
+                int radius = look::Scale(4, dpi);
+                if (on) {
+                    COLORREF fill = state.disabled ? look::Color(look::Role::GrayText) : look::Color(look::Role::Accent);
+                    canvas.Fill(box, look::Argb(state.hot && !state.disabled ? look::fill::kAccentHot : look::fill::kAccentRest, fill), radius);
+                    const look::AlphaMask& mark = CachedIcon("checkmark", look::Scale(16, dpi));
+                    canvas.Mask(mark, box.left + (size - mark.size) / 2, box.top + (size - mark.size) / 2, dark ? RGB(0, 0, 0) : RGB(255, 255, 255));
+                } else {
+                    canvas.Fill(box, state.hot && !state.disabled ? look::fill::ButtonHot(dark) : look::Argb(0, 0), radius);
+                    canvas.Stroke(box, look::Argb(255, look::Color(look::Role::GrayText)), radius);
+                }
+                RECT words = {box.right + look::Scale(8, dpi), client.top, client.right, client.bottom};
+                canvas.Text(GetWindowString(hwnd), words, look::Color(state.disabled ? look::Role::GrayText : look::Role::Text), FontOf(hwnd),
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                if (state.focus) {
+                    RECT around = box;
+                    InflateRect(&around, look::Scale(3, dpi), look::Scale(3, dpi));
+                    canvas.FocusRing(around, radius + look::Scale(3, dpi));
+                }
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, CheckProc, 0);
+            break;
+    }
+    LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+    if (message == BM_SETCHECK || message == BM_SETSTATE || message == WM_LBUTTONUP || message == WM_ENABLE || message == WM_SETFOCUS ||
+        message == WM_KILLFOCUS || message == WM_KEYUP) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return result;
+}
+
+// a drop-down painted as WinUI's ComboBox: the text box's fill, stroke and lower edge, 4 pixel corners, the chosen
+// words (or the placeholder) and a chevron; the list it drops is Windows' own
+LRESULT CALLBACK ChoiceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(hwnd, &paint);
+            RECT client;
+            GetClientRect(hwnd, &client);
+            {
+                look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
+                UINT dpi = GetDpiForWindow(hwnd);
+                bool dropped = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
+                look::ControlState state = StateOf(hwnd, dropped, GetFocus() == hwnd);
+                bool dark = look::Dark();
+                int radius = look::Scale(4, dpi);
+                RECT face = client;
+                InflateRect(&face, -look::Scale(1, dpi), -look::Scale(1, dpi));
+                uint32_t fill = state.hot && !state.disabled ? look::fill::ButtonHot(dark) : look::Argb(255, look::Color(look::Role::Field));
+                canvas.Fill(face, look::Argb(255, look::Color(look::Role::Field)), radius);
+                if (state.hot && !state.disabled) {
+                    canvas.Fill(face, fill, radius);
+                }
+                canvas.Stroke(face, look::Argb(255, look::Color(look::Role::FieldStroke)), radius);
+                if (!state.disabled) {
+                    RECT bottom = {face.left + radius / 2, face.bottom - look::Scale(1, dpi), face.right - radius / 2, face.bottom};
+                    canvas.Fill(bottom, look::Argb(255, look::Color(look::Role::FieldEdge)));
+                }
+                // the chosen item's words, else the window's text (the placeholder, like Presets)
+                std::wstring words;
+                auto index = SendMessageW(hwnd, CB_GETCURSEL, 0, 0);
+                bool placeholder = index < 0;
+                if (!placeholder) {
+                    auto length = SendMessageW(hwnd, CB_GETLBTEXTLEN, index, 0);
+                    if (length > 0) {
+                        words.resize(static_cast<size_t>(length) + 1);
+                        SendMessageW(hwnd, CB_GETLBTEXT, index, reinterpret_cast<LPARAM>(words.data()));
+                        words.resize(static_cast<size_t>(length));
+                    }
+                } else {
+                    wchar_t cue[128] = L"";
+                    SendMessageW(hwnd, CB_GETCUEBANNER, reinterpret_cast<WPARAM>(cue), static_cast<LPARAM>(std::size(cue)));
+                    words = cue[0] ? cue : GetWindowString(hwnd);
+                }
+                int chevron = look::Scale(12, dpi);
+                RECT text = {face.left + look::Scale(11, dpi), face.top, face.right - chevron - look::Scale(20, dpi), face.bottom};
+                look::Role ink = state.disabled || placeholder ? look::Role::GrayText : look::Role::Text;
+                canvas.Text(words, text, look::Color(ink), FontOf(hwnd), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                const look::AlphaMask& mark = CachedIcon("chevron_down", chevron);
+                canvas.Mask(mark, face.right - look::Scale(12, dpi) - mark.size, (face.top + face.bottom - mark.size) / 2,
+                            look::Color(state.disabled ? look::Role::GrayText : look::Role::Text));
+                if (state.focus) {
+                    RECT around = client;
+                    canvas.FocusRing(around, radius + look::Scale(1, dpi));
+                }
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, ChoiceProc, 0);
+            break;
+    }
+    LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+    if (message == CB_SETCURSEL || message == WM_ENABLE || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_SETTEXT) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return result;
+}
+
 // a switch: a check box painted as WinUI's toggle switch
 LRESULT CALLBACK SwitchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
     switch (message) {
@@ -204,6 +336,20 @@ HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind
     return button;
 }
 
+HWND CheckBox(HWND parent, const std::wstring& text, int id) {
+    HWND box = Make(parent, L"BUTTON", text, WS_TABSTOP | BS_AUTOCHECKBOX | BS_NOTIFY, id);
+    SetWindowSubclass(box, TrackProc, 0, 0);
+    SetWindowSubclass(box, CheckProc, 0, 0);
+    return box;
+}
+
+int CheckBoxWidth(HWND box) {
+    HDC dc = GetDC(box);
+    int words = look::TextWidth(dc, FontOf(box), GetWindowString(box));
+    ReleaseDC(box, dc);
+    return Px(box, 20) + Px(box, 8) + words + Px(box, 4);
+}
+
 HWND Switch(HWND parent, const std::wstring& name, int id) {
     HWND toggle = Make(parent, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX | BS_NOTIFY, id);
     SetWindowSubclass(toggle, TrackProc, 0, 0);
@@ -223,7 +369,12 @@ HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {
 }
 
 HWND Choice(HWND parent, int id) {
-    return Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
+    HWND choice = Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
+    // 32 pixels high like the buttons and the text boxes beside it
+    SendMessageW(choice, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), Px(choice, 26));
+    SetWindowSubclass(choice, TrackProc, 0, 0);
+    SetWindowSubclass(choice, ChoiceProc, 0, 0);
+    return choice;
 }
 
 void SetButtonKind(HWND button, look::ButtonKind kind) {

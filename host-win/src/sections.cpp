@@ -19,15 +19,9 @@ const wchar_t* const kDot = L"  ·  ";
 
 // "2026-12-07T11:05:00.000Z" in the user's own way of writing a date and a time
 std::wstring LocalTime(const std::string& iso) {
-    int year, month, day, hour, minute, second;
-    if (sscanf_s(iso.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6) {
-        return Widen(iso);
-    }
-    SYSTEMTIME utc = {static_cast<WORD>(year), static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
-                      static_cast<WORD>(second), 0};
     SYSTEMTIME local;
-    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
-        local = utc;
+    if (!IsoToLocal(iso, local)) {
+        return Widen(iso);
     }
     wchar_t date[64] = L"", time[64] = L"";
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, date, 64, nullptr);
@@ -138,6 +132,16 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
     std::string key = row.key;
     auto fieldText = [setting] { return GetWindowString(setting->field); };
     std::vector<HWND> controls;
+    // a port's field, for Port and OptionalPort: a change from 1 to 65535 goes to the draft
+    auto portField = [&] {
+        return ui::Field(window, view.Handle(handler([setting, key, fieldText] {
+                             long long port;
+                             if (ParseNumber(fieldText(), 1, 65535, port)) {
+                                 EditSetting(key, port);
+                             }
+                         })),
+                         ES_RIGHT | ES_NUMBER);
+    };
     // the control of each kind in one switch, so a new kind fails the build until it is drawn
     switch (row.kind) {
         case gen::RowKind::Toggle:
@@ -147,26 +151,14 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
             controls = {setting->toggle};
             break;
         case gen::RowKind::Port:
-            setting->field = ui::Field(window, view.Handle(handler([setting, key, fieldText] {
-                                           long long port;
-                                           if (ParseNumber(fieldText(), 1, 65535, port)) {
-                                               EditSetting(key, port);
-                                           }
-                                       })),
-                                       ES_RIGHT | ES_NUMBER);
+            setting->field = portField();
             view.SetWidth(setting->field, kNumberWidth);
             setting->unit = ui::Label(window, L"", 0, SS_LEFTNOWORDWRAP);
             view.SetWidth(setting->unit, kUnitWidth);
             controls = {setting->field, setting->unit};
             break;
         case gen::RowKind::OptionalPort:
-            setting->field = ui::Field(window, view.Handle(handler([setting, key, fieldText] {
-                                           long long port;
-                                           if (ParseNumber(fieldText(), 1, 65535, port)) {
-                                               EditSetting(key, port);
-                                           }
-                                       })),
-                                       ES_RIGHT | ES_NUMBER);
+            setting->field = portField();
             setting->toggle = ui::Switch(window, title, view.Handle(handler([setting, key] {
                                                                          bool on = SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
                                                                          EditSetting(key, on ? setting->lastPort : 0);
@@ -311,8 +303,6 @@ public:
             RestAddress(group);
         } else if (custom == "rest_reference") {
             RestReference(group);
-        } else {
-            Note(group, gen::words::ComingSoon);
         }
     }
 
@@ -342,14 +332,18 @@ private:
                     std::wstring value = JsonText(row, "value");
                     HWND text = Value(value);
                     view_.SetWidth(text, 280);
-                    HWND copy = Button(gen::words::Copy, [value] { CopyToClipboard(MainWindow(), value); });
+                    // a remark (the Login row) is no value to paste: no Copy
+                    bool note = row.value("note", false);
+                    std::vector<HWND> controls = {text};
+                    if (!note) {
+                        controls.push_back(Button(gen::words::Copy, [value] { CopyToClipboard(MainWindow(), value); }));
+                    }
                     // what the server listens on now; the value after the restart as a dim second line
                     std::wstring after;
                     if (row.contains("pending") && !row["pending"].is_null()) {
-                        after = gen::words::AfterRestart;
-                        after.replace(after.find(L"{value}"), 7, JsonWords(row["pending"]));
+                        after = Words(gen::words::AfterRestart, {{L"{value}", JsonWords(row["pending"])}});
                     }
-                    Item(g, JsonText(row, "label"), after, {text, copy});
+                    Item(g, JsonText(row, "label"), after, controls);
                     if (comes) {
                         view_.SetInk(g.rows.back().title, look::Role::GrayText);
                         view_.SetInk(text, look::Role::GrayText);
@@ -375,7 +369,9 @@ private:
         }));
         searchField_ = search;
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
-        view_.SetWidth(search, 200);
+        // the search takes the width Presets and Restore defaults leave, the heading's words go (the title says it)
+        view_.SetWidth(search, SectionView::kFill);
+        view_.DropHeading(group);
         group.accessory.push_back(search);
         // Presets: a drop-down whose choice sets the extensions, then shows its placeholder again
         presets_ = ui::Choice(view_.hwnd(), view_.Handle([this](int code) {
@@ -386,17 +382,17 @@ private:
         SendMessageW(presets_, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Presets"));
         SetWindowTextW(presets_, L"Presets");
         view_.SetWidth(presets_, 180);
-        // its box as high as the buttons beside it
-        SendMessageW(presets_, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), look::Scale(26, GetDpiForWindow(view_.hwnd())));
         group.accessory.push_back(presets_);
         group.accessory.push_back(Button(gen::words::RestoreDefaults, [] { EditSetting("plugins", TheState().defaults.value("plugins", json::array())); }));
+        // the rows are made again only when the catalog's shape or the search changes; a new selection updates them in
+        // place (UpdateExtensions)
         group.signature = [this] {
             json plugins = Plugins();
             if (view_.cache.value("extensionsFor", json()) != plugins) {
                 view_.cache["extensionsFor"] = plugins;
-                view_.Ask("extensions", {{"plugins", plugins}}, [this](const json& result) { view_.cache["extensions"] = result; });
+                view_.Ask("extensions", {{"plugins", plugins}}, [this](const json& result) { UpdateExtensions(result); });
             }
-            return view_.cache.value("extensions", json()).dump() + Narrow(filter_);
+            return std::to_string(extensionsShape_) + Narrow(filter_);
         };
         group.build = [this](Group& g) {
             const json data = view_.cache.value("extensions", json());
@@ -408,15 +404,12 @@ private:
                     SendMessageW(presets_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(JsonText(preset, "label").c_str()));
                 }
             }
+            extensionRows_.clear();
             for (const json& part : data.value("groups", json::array())) {
                 std::vector<json> shown;
                 for (const json& info : part.value("extensions", json::array())) {
-                    std::wstring words;
-                    for (const char* key : {"label", "name", "summary", "help"}) {
-                        words += JsonText(info, key) + L"\n";
-                    }
-                    std::transform(words.begin(), words.end(), words.begin(), towlower);
-                    if (filter_.empty() || words.find(filter_) != std::wstring::npos) {
+                    // the sidecar's search words: label, name, summary and help in lower case
+                    if (filter_.empty() || JsonText(info, "search").find(filter_) != std::wstring::npos) {
                         shown.push_back(info);
                     }
                 }
@@ -435,20 +428,72 @@ private:
         };
     }
 
+    // an extension's row: its switch and its description, kept to change them in place
+    struct ExtensionRowHandles {
+        HWND toggle = nullptr;
+        HWND description = nullptr;
+    };
+    std::map<std::string, ExtensionRowHandles> extensionRows_;
+    // changes when the catalog's groups or extensions change, so the rows are made again
+    int extensionsShape_ = 0;
+
+    // the description of an extension: what it does, then the sidecar's note (Loaded by X., or why it can not run)
+    static std::wstring ExtensionWords(const json& info) {
+        std::wstring note = JsonText(info, "note");
+        return JsonText(info, "summary") + (note.empty() ? L"" : L"\r\n" + note);
+    }
+
+    // a new answer of the sidecar: the rows change in place while the catalog has the same extensions
+    void UpdateExtensions(const json& result) {
+        auto shape = [](const json& data) {
+            std::string names;
+            for (const json& part : data.is_object() ? data.value("groups", json::array()) : json::array()) {
+                names += JsonString(part, "title") + ":";
+                for (const json& info : part.value("extensions", json::array())) {
+                    names += JsonString(info, "name") + ",";
+                }
+            }
+            return names;
+        };
+        const json previous = view_.cache.value("extensions", json());
+        view_.cache["extensions"] = result;
+        if (shape(previous) != shape(result) || extensionRows_.empty()) {
+            extensionsShape_++;
+            return;
+        }
+        for (const json& part : result.value("groups", json::array())) {
+            for (const json& info : part.value("extensions", json::array())) {
+                auto found = extensionRows_.find(JsonString(info, "name"));
+                if (found == extensionRows_.end()) {
+                    continue;
+                }
+                ShowExtension(found->second, info);
+            }
+        }
+    }
+
+    // an extension's state on its row: on (or on because another one loads it), and its description
+    void ShowExtension(const ExtensionRowHandles& row, const json& info) {
+        bool loaded = !JsonText(info, "loadedBy").empty();
+        // an extension another one loads is on while that one is
+        SendMessageW(row.toggle, BM_SETCHECK, info.value("selected", false) || loaded ? BST_CHECKED : BST_UNCHECKED, 0);
+        EnableWindow(row.toggle, !loaded);
+        if (row.description) {
+            std::wstring words = ExtensionWords(info);
+            if (GetWindowString(row.description) != words) {
+                SetWindowTextW(row.description, words.c_str());
+                view_.RequestLayout();
+            }
+            view_.SetInk(row.description, JsonText(info, "conflictsWith").empty() ? look::Role::GrayText : look::Role::ErrorText);
+            InvalidateRect(row.description, nullptr, FALSE);
+        }
+    }
+
     void ExtensionRow(Group& group, const json& info) {
         std::string name = JsonString(info, "name");
         std::wstring label = JsonText(info, "label");
         if (label.empty()) {
             label = Widen(name);
-        }
-        std::wstring lines = JsonText(info, "summary");
-        std::wstring loadedBy = JsonText(info, "loadedBy"), conflicts = JsonText(info, "conflictsWith");
-        if (!loadedBy.empty()) {
-            // what loads it, on a line of its own under what it does (the same words as on the Mac and Linux)
-            lines += L"\r\nLoaded by " + loadedBy + L".";
-        }
-        if (!conflicts.empty()) {
-            lines += L" Can not run together with " + conflicts + L", the server refuses to start.";
         }
         HWND toggle = ui::Switch(view_.hwnd(), label, view_.Handle([this, name](int code) {
             if (code != BN_CLICKED) {
@@ -468,9 +513,6 @@ private:
             }
             EditSetting("plugins", names);
         }));
-        // an extension another one loads is on while that one is
-        SendMessageW(toggle, BM_SETCHECK, info.value("selected", false) || !loadedBy.empty() ? BST_CHECKED : BST_UNCHECKED, 0);
-        EnableWindow(toggle, loadedBy.empty());
         // (i): the extension's help as the tip, a click opens its documentation
         std::wstring help = JsonText(info, "help"), url = JsonText(info, "url");
         int helpId = view_.Handle([url](int code) {
@@ -480,10 +522,10 @@ private:
         });
         HWND about = ui::IconButton(view_.hwnd(), "info", help.empty() ? L"About " + label : help, helpId);
         std::wstring rfc = JsonText(info, "rfc");
-        SectionView::Row& row = view_.AddRow(group, RowKind::Normal, rfc.empty() ? label : label + kDot + L"RFC " + rfc, lines, {about, toggle});
-        if (!conflicts.empty() && row.description) {
-            view_.SetInk(row.description, look::Role::ErrorText);
-        }
+        SectionView::Row& row = view_.AddRow(group, RowKind::Normal, rfc.empty() ? label : label + kDot + L"RFC " + rfc, ExtensionWords(info), {about, toggle});
+        ExtensionRowHandles handles = {toggle, row.description};
+        extensionRows_[name] = handles;
+        ShowExtension(handles, info);
     }
 
     void ChoosePreset() {
@@ -544,18 +586,19 @@ private:
         bool ok = EditDialog(MainWindow(), index < 0 ? L"Add test account" : L"Edit test account", {{L"User name", "username", {}}, {L"Password", "password", {}}},
                              values, [users, index](const json& v) -> std::wstring {
                                  std::wstring name = JsonText(v, "username");
-                                 if (name.empty() || name.find_first_of(L" \t") != std::wstring::npos) {
-                                     return L"A user name has no spaces, like alice@example.com.";
+                                 if (name.empty()) {
+                                     return gen::words::UserNameMissing;
+                                 }
+                                 if (name.find_first_of(L" \t") != std::wstring::npos) {
+                                     return gen::words::UserNameSpaces;
                                  }
                                  for (size_t i = 0; i < users.size(); i++) {
                                      if (static_cast<int>(i) != index && JsonText(users[i], "username") == name) {
-                                         std::wstring words = gen::words::AccountExists;
-                                         words.replace(words.find(L"{name}"), 6, name);
-                                         return words;
+                                         return Words(gen::words::AccountExists, {{L"{name}", name}});
                                      }
                                  }
                                  if (JsonText(v, "password").empty()) {
-                                     return L"The account needs a password.";
+                                     return gen::words::PasswordMissing;
                                  }
                                  return L"";
                              },
@@ -673,11 +716,11 @@ private:
                              {{L"Address", "address", {}}, {L"Reply code", "code", {}}, {L"Reply text", "message", {}}}, values,
                              [](const json& v) -> std::wstring {
                                  if (JsonText(v, "address").empty()) {
-                                     return L"Enter an address, * matches anything.";
+                                     return gen::words::AddressMissing;
                                  }
                                  long long code;
                                  if (!ParseNumber(JsonText(v, "code"), 400, 599, code)) {
-                                     return L"The reply code is a 4xx or 5xx code.";
+                                     return gen::words::ReplyCode;
                                  }
                                  return L"";
                              });
@@ -793,11 +836,11 @@ private:
                              [clients, index](const json& v) -> std::wstring {
                                  std::wstring id = JsonText(v, "id");
                                  if (id.empty()) {
-                                     return L"Enter the client ID of your app.";
+                                     return gen::words::ClientIdMissing;
                                  }
                                  for (size_t i = 0; i < clients.size(); i++) {
                                      if (static_cast<int>(i) != index && JsonText(clients[i], "id") == id) {
-                                         return L"There is already a client " + id + L".";
+                                         return Words(gen::words::ClientExists, {{L"{id}", id}});
                                      }
                                  }
                                  return L"";
@@ -819,7 +862,7 @@ private:
         group.accessory.push_back(Button(L"Expire access tokens", [this] { OAuthCall("oauthExpire", json::object()); }));
         group.accessory.push_back(Button(L"Revoke all", [this] { OAuthCall("oauthRevoke", json::object()); }));
         List(
-            group, [this] { return OAuth().value("tokens", json()).dump(); }, L"No tokens yet. They show up here when a client signs in.",
+            group, [this] { return OAuth().value("tokens", json()).dump(); }, gen::words::TokensEmpty,
             [this](Group& g) {
                 for (const json& token : OAuth().value("tokens", json::array())) {
                     std::string state = token.value("state", "valid");
@@ -841,51 +884,29 @@ private:
 
     void RestAddress(Group& group) {
         List(
-            group,
-            [] {
-                const json& overview = TheState().overview;
-                return overview.is_object() ? overview.value("services", json()).dump() : std::string();
-            },
-            L"Enable the REST API and restart the server to get its address.",
+            group, [] { return Narrow(TheState().restUrl); }, gen::words::RestAddressOff,
             [this](Group& g) {
-                const json& overview = TheState().overview;
-                for (const json& service : overview.is_object() ? overview.value("services", json::array()) : json::array()) {
-                    if (JsonString(service, "id") != "rest") {
-                        continue;
-                    }
-                    std::wstring address = JsonText(service, "address");
+                std::wstring address = TheState().restUrl;
+                if (!address.empty()) {
                     Item(g, address, L"Requests from other computers need the token.", {Button(gen::words::Copy, [address] { CopyToClipboard(MainWindow(), address); })});
                 }
             });
     }
 
-    // the address of the REST API while it listens, else empty
-    static std::wstring RestListening() {
-        const json& overview = TheState().overview;
-        if (TheState().server != ServerState::Running || !overview.is_object()) {
-            return L"";
-        }
-        for (const json& service : overview.value("services", json::array())) {
-            if (JsonString(service, "id") == "rest") {
-                return JsonText(service, "address");
-            }
-        }
-        return L"";
-    }
-
     // the documentation of the endpoints, and the OpenAPI document the server itself serves
     void RestReference(Group& group) {
-        group.signature = [] { return Narrow(RestListening()); };
+        group.signature = [] { return Narrow(TheState().restUrl); };
         group.build = [this](Group& g) {
-            std::wstring address = RestListening();
-            if (!address.empty() && address.rfind(L"http", 0) != 0) {
-                address = L"http://" + address;
-            }
+            std::wstring address = TheState().restUrl;
             std::wstring document = address.empty() ? L"" : address + L"/v1/openapi.json";
             Item(g, gen::words::ApiReference, gen::words::ApiReferenceUrl, {Button(L"Open", [] { Open(gen::words::ApiReferenceUrl); })});
             HWND open = Button(L"Open", [document] { Open(document.c_str()); });
             EnableWindow(open, !document.empty());
             Item(g, gen::words::OpenapiDocument, document.empty() ? gen::words::OpenapiOff : document, {open});
+            if (document.empty()) {
+                // the title as dim as its button
+                view_.SetInk(g.rows.back().title, look::Role::Disabled);
+            }
         };
     }
 };

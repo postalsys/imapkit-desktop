@@ -128,7 +128,8 @@ function ExtensionsSteps {
     Say '-- Extensions'
     [void](ClickRow 'Extensions')
     Check ([bool](WaitFor { @(Texts) | Where-Object { $_.StartsWith('QRESYNC') } } 10)) 'Extensions lists the catalog'
-    $search = FieldNamed 'Extensions'
+    # the search field: the section's only text field
+    $search = @([Native.Win]::Children((Section), 'Edit'))[0]
     if ($search) { SetText $search 'search' }
     Check ([bool](WaitFor { -not (HasText 'QRESYNC') } 5)) 'the search narrows the list'
     $searchres = ButtonNamed (Section) 'SEARCHRES'
@@ -272,20 +273,22 @@ function MessagesSteps {
     $welcome = 'Welcome to ImapKit Desktop'
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 15)) 'the Inbox shows the welcome message'
     Check (@(& $rowsOf 461).Count -ge 7) "the folder list has the mailboxes and the Outbox ($(@(& $rowsOf 461) -join ', '))"
+    $loads = PreviewLoads
     & $open $welcome
     Check ([bool](WaitFor { -not @(& $rowsOf 462)[(& $rowOf 462 $welcome)].Contains('unread') } 5)) 'opening the message marks it read'
     Check (-not [Native.Win]::IsWindowVisible((& $item 484))) 'a message without remote pictures has no bar'
     MouseAway
-    Start-Sleep -Milliseconds 800
+    WaitPreview $loads
     [void](Shot 'win-light-messages-reading')
 
     $remote = 'Remote pictures'
     Deliver $remote '<p>A picture from the internet:</p><p><img src="https://example.com/x.png" alt="x" width="64" height="64"></p>'
     Check ([bool](WaitFor { (& $rowOf 462 $remote) -ge 0 } 10)) 'mail from SMTP shows in the list'
+    $loads = PreviewLoads
     & $open $remote
     Check ([bool](WaitFor { [Native.Win]::IsWindowVisible((& $item 484)) } 5)) 'the bar says pictures from the internet are blocked'
     MouseAway
-    Start-Sleep -Milliseconds 800
+    WaitPreview $loads
     [void](Shot 'win-light-messages-remote')
     ClickWindow (& $item 485)
     Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible((& $item 484)) } 5)) 'Show pictures loads the message again without the bar'
@@ -304,16 +307,16 @@ function MessagesSteps {
     $sent = 'Sent by a client'
     Deliver $sent '<p>Hello from the client under test.</p>' -Login -Bcc 'hidden@example.com'
     Check ([bool](WaitFor { @(& $rowsOf 461) | Where-Object { $_.StartsWith('Outbox, 1 unread') } } 10)) 'the Outbox counts the sent message'
-    Start-Sleep -Milliseconds 300
     [void](& $clickRow 461 'Outbox')
     Check ([bool](WaitFor { (TextOf (& $item 465)).StartsWith('Outbox') } 5)) "a click opens the Outbox ($(TextOf (& $item 465)))"
     Check ([bool](WaitFor { (& $rowOf 462 $sent) -ge 0 } 10)) 'the Outbox shows the sent message'
+    $loads = PreviewLoads
     & $open $sent
     $details = TextOf (& $item 482)
     Check ($details.Contains('RCPT TO: testuser@example.com, hidden@example.com')) "the header shows the SMTP envelope with the Bcc ($details)"
     Check ($details.Contains('Logged in as: testuser')) 'the header shows who logged in'
     MouseAway
-    Start-Sleep -Milliseconds 800
+    WaitPreview $loads
     [void](Shot 'win-light-messages-outbox')
     # Structure in the reading pane: the parts, the header fields, the BODYSTRUCTURE as a FETCH sends it
     $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
@@ -321,17 +324,17 @@ function MessagesSteps {
     Check ([bool](WaitFor { (& $visible 454) -and (@([Native.Win]::AccessibleItems((& $item 454))) | Where-Object { $_.Contains('text/html') }) } 10)) "Show structure lists the parts with text/html ($(@([Native.Win]::AccessibleItems((& $item 454))) -join '; '))"
     Check (-not (& $visible 480)) 'the header of the message hides while the structure shows'
     MouseAway
-    Start-Sleep -Milliseconds 500
     [void](Shot 'win-light-messages-structure')
     ClickWindow (& $item 451)
     Check ([bool](WaitFor { (& $visible 455) -and (@([Native.Win]::AccessibleItems((& $item 455))) | Where-Object { $_.StartsWith('Subject ') }) } 5)) 'Headers lists the Subject field'
     ClickWindow (& $item 452)
     Check ([bool](WaitFor { (& $visible 456) -and (TextOf (& $item 456)).Contains('"TEXT" "HTML"') } 5)) "BODYSTRUCTURE shows the list a FETCH sends ($(TextOf (& $item 456)))"
     # Source in the pane too, from the bar
+    $loads = PreviewLoads
     ClickWindow (& $item 477)
     Check ([bool](WaitFor { -not (& $visible 456) -and -not (& $visible 480) -and (& $visible 459) } 5)) 'Show source switches the pane to the source'
     MouseAway
-    Start-Sleep -Milliseconds 1500
+    WaitPreview $loads
     [void](Shot 'win-light-messages-source')
     ClickWindow (& $item 457)
     Check ([bool](WaitFor { & $visible 480 } 5)) 'Message shows the message again'
@@ -340,7 +343,7 @@ function MessagesSteps {
 
     # New folder from the folder list's menu (the menu key, then N)
     [Native.Win]::Press(0x79, 0x10)
-    Start-Sleep -Milliseconds 400
+    [void](WaitFor { MenuShown } 5)
     [Native.Win]::Press(0x4E, 0)
     $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
     if ($editor) {
@@ -376,9 +379,23 @@ function MouseAway {
 }
 # a picture of the window as it is on screen (with Mica, which a window's own drawing leaves out)
 # (-Keep: as it is, a menu open)
+# the window drawn and the app idle before a picture; the short pause is the compositor's frame, which no signal tells
+function Settle {
+    # RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN
+    [void][Native.Win]::RedrawWindow($script:main, [IntPtr]::Zero, [IntPtr]::Zero, 0x0181)
+    try { [void]$script:process.WaitForInputIdle(3000) } catch { }
+    Start-Sleep -Milliseconds 150
+}
+# the documents the reading pane's preview finished loading
+function PreviewLoads { [int][Native.Win]::GetProp((Section), 'ImapKitDesktopPreviewLoads') }
+# waits until the preview loaded another document than the $before-th
+function WaitPreview([int]$before) { [void](WaitFor { (PreviewLoads) -gt $before } 10) }
+# the popup menus open (their windows), and whether one is
+function MenuCount { @([Native.Win]::Children([IntPtr]::Zero, '#32768') | Where-Object { [Native.Win]::IsWindowVisible($_) }).Count }
+function MenuShown { (MenuCount) -gt 0 }
 function Shot([string]$name, [switch]$Keep) {
     if (-not $Keep) { [void][Native.Win]::SetForegroundWindow($script:main) }
-    Start-Sleep -Milliseconds 600
+    Settle
     $rect = New-Object Native.Win+RECT
     [void][Native.Win]::GetWindowRect($script:main, [ref]$rect)
     $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
@@ -461,7 +478,10 @@ foreach ($appearance in 'light', 'dark') {
         $stream = $client.GetStream()
         $login = [System.Text.Encoding]::ASCII.GetBytes("a LOGIN testuser testpass`r`n")
         $stream.Write($login, 0, $login.Length)
-        Start-Sleep -Milliseconds 500
+        # the server's greeting and the tagged answer of the login
+        $reader = New-Object System.IO.StreamReader $stream
+        $client.ReceiveTimeout = 5000
+        while (($answer = $reader.ReadLine()) -and -not $answer.StartsWith('a ')) { }
 
         foreach ($section in $sections) {
             if (-not (ClickRow $section.Title)) {
@@ -490,9 +510,10 @@ foreach ($appearance in 'light', 'dark') {
                 $point.X = [int](($rect.Left + $rect.Right) / 2); $point.Y = [int](($rect.Top + $rect.Bottom) / 2)
                 [void][Native.Win]::ClientToScreen($messagesList, [ref]$point)
                 [Native.Win]::Click($point.X, $point.Y)
+                $loads = PreviewLoads
                 Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem((Section), 481))) -ne '' } 10)) 'the welcome message opens in dark'
                 MouseAway
-                Start-Sleep -Milliseconds 1000
+                WaitPreview $loads
                 [void](Shot 'win-dark-messages-reading')
             }
         }
@@ -514,7 +535,7 @@ foreach ($appearance in 'light', 'dark') {
         MouseAway
         # File with Restart and Stop while the server runs, Start only while it does not
         [Native.Win]::Press(0x46, 0x12)
-        Start-Sleep -Milliseconds 500
+        [void](WaitFor { MenuShown } 5)
         $file = @(MenuItems ([Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 0)) | Where-Object { $_.Text })
         $words = @($file | ForEach-Object { $_.Text })
         Check (($words -contains 'Restart server') -and ($words -contains 'Stop server') -and ($words -notcontains 'Start server') -and ($words -contains 'Exit')) "File has Restart server and Stop server ($($words -join ', '))"
@@ -524,32 +545,39 @@ foreach ($appearance in 'light', 'dark') {
         # (Alt+V, then A for Appearance)
         $view = [Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 1)
         [Native.Win]::Press(0x56, 0x12)
-        Start-Sleep -Milliseconds 300
+        [void](WaitFor { MenuShown } 5)
         $items = @(MenuItems $view)
         $words = @($items | ForEach-Object { $_.Raw })
         Check (($words[0..3] -join '|') -eq "&Overview`tCtrl+1|&Connections`tCtrl+2|M&essages`tCtrl+3|C&lient`tCtrl+4") "View has the sections with their keys ($($words[0..3] -join ', '))"
         Check (($words -contains '&Appearance') -and ($words -contains 'Show &messages as sent')) "View has the access keys A and M ($($words -join ', '))"
         [Native.Win]::Press(0x41, 0)
-        Start-Sleep -Milliseconds 500
+        # the submenu: a second popup menu window
+        [void](WaitFor { (MenuCount) -ge 2 } 5)
         $appearanceMenu = [Native.Win]::GetSubMenu($view, [array]::IndexOf(@($items | ForEach-Object { $_.Text }), 'Appearance'))
         $checked = @(MenuItems $appearanceMenu | Where-Object { $_.Checked } | ForEach-Object { $_.Text })
         Check (($checked -join ',') -eq (Get-Culture).TextInfo.ToTitleCase($appearance)) "View > Appearance has $appearance checked ($($checked -join ','))"
         [void](Shot "win-$appearance-menu-view" -Keep)
         [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
-        Start-Sleep -Milliseconds 300
+        [void](WaitFor { -not (MenuShown) } 5)
         # Show messages as sent (Alt+V, M) is a check item: checked while on, off again
         foreach ($on in $true, $false) {
             [Native.Win]::Press(0x56, 0x12)
-            Start-Sleep -Milliseconds 300
+            [void](WaitFor { MenuShown } 5)
             [Native.Win]::Press(0x4D, 0)
-            Start-Sleep -Milliseconds 700
-            [Native.Win]::Press(0x56, 0x12)
-            Start-Sleep -Milliseconds 500
-            $asSent = @(MenuItems $view | Where-Object { $_.Text -eq 'Show messages as sent' })
-            Check ($asSent.Count -eq 1 -and $asSent[0].Checked -eq $on) "Show messages as sent is checked: $on"
-            if ($on) { [void](Shot "win-$appearance-menu-view-as-sent" -Keep) }
-            [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
-            Start-Sleep -Milliseconds 300
+            [void](WaitFor { -not (MenuShown) } 5)
+            # the menu checks its item when it opens, after the preference came back from the sidecar: opened until
+            # it shows the new state, at most five times
+            $checked = $false
+            for ($try = 0; $try -lt 5 -and -not $checked; $try++) {
+                [Native.Win]::Press(0x56, 0x12)
+                [void](WaitFor { MenuShown } 5)
+                $asSent = @(MenuItems $view | Where-Object { $_.Text -eq 'Show messages as sent' })
+                $checked = $asSent.Count -eq 1 -and $asSent[0].Checked -eq $on
+                if ($checked -and $on) { [void](Shot "win-$appearance-menu-view-as-sent" -Keep) }
+                [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
+                [void](WaitFor { -not (MenuShown) } 5)
+            }
+            Check $checked "Show messages as sent is checked: $on"
         }
 
         if ($appearance -eq 'light') {
