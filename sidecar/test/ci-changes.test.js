@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 const script = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'ci-changes.sh');
 const run = (files, args = [], env = {}) =>
     Object.fromEntries(
-        execFileSync('bash', [script, ...args], { input: files.join('\n') + '\n', env: { ...process.env, FULL_CI: '', ...env } })
+        // with --all or the full-ci label the script reads no input, writing to it could fail with EPIPE
+        execFileSync('bash', [script, ...args], {
+            input: args.length || env.FULL_CI === 'true' ? '' : files.join('\n') + '\n',
+            env: { ...process.env, FULL_CI: '', ...env }
+        })
             .toString()
             .trim()
             .split('\n')
