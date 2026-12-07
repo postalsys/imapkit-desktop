@@ -199,6 +199,7 @@ struct StructureEditor::Impl {
     std::string loadedFor;
     int request = 0;
     int laidOutWidth = -1;  // the width Wire was laid out for
+    int outlineWidth = -1;  // the width Outline's rows were measured for, in a narrow pane
     std::wstring pendingFile, pendingType;
 
     int Px(int pixels) const { return look::Scale(pixels, fonts.dpi); }
@@ -210,9 +211,9 @@ struct StructureEditor::Impl {
         return button;
     }
 
-    HWND List(int id, const wchar_t* name) {
+    HWND List(int id, const wchar_t* name, DWORD drawing = LBS_OWNERDRAWFIXED) {
         HWND list = CreateWindowExW(0, L"LISTBOX", name,
-                                    WS_CHILD | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_WANTKEYBOARDINPUT,
+                                    WS_CHILD | WS_TABSTOP | WS_VSCROLL | drawing | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_WANTKEYBOARDINPUT,
                                     0, 0, 0, 0, host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
         SetWindowSubclass(list, ListProc, static_cast<UINT_PTR>(id), reinterpret_cast<DWORD_PTR>(this));
         return list;
@@ -241,7 +242,9 @@ struct StructureEditor::Impl {
         ui::Tip(filter, gen::words::StructureFilter);
         SetWindowTextW(filter, L"");
         problems = Button(gen::words::ProblemsNone, IDC_STRUCT_PROBLEMS, look::ButtonKind::Subtle);
-        outline = List(IDC_STRUCT_OUTLINE, gen::words::StructureOutline);
+        ui::Tip(problems, L"Show problems");
+        // rows of their own heights: in a narrow pane the details wrap on the second line
+        outline = List(IDC_STRUCT_OUTLINE, gen::words::StructureOutline, LBS_OWNERDRAWVARIABLE);
         wire = List(IDC_STRUCT_WIRE, gen::words::StructureWire);
         headers = MakeHeadersList(host, IDC_MSG_HEADERS, fonts.dpi);
         SetWindowSubclass(headers, ListProc, IDC_MSG_HEADERS, reinterpret_cast<DWORD_PTR>(this));
@@ -331,8 +334,11 @@ struct StructureEditor::Impl {
         if (!outline) {
             return;
         }
-        int outlineRow = narrow ? Px(44) : Px(28);
-        SendMessageW(outline, LB_SETITEMHEIGHT, 0, outlineRow);
+        // Outline's rows are measured as they are added (OutlineRowHeight)
+        int top = static_cast<int>(SendMessageW(outline, LB_GETTOPINDEX, 0, 0));
+        RebuildOutline();
+        SendMessageW(outline, LB_SETTOPINDEX, top, 0);
+        SyncRows();
         SendMessageW(wire, LB_SETITEMHEIGHT, 0, LineHeight(fonts.mono) + Px(4));
     }
 
@@ -723,6 +729,38 @@ struct StructureEditor::Impl {
 
     int WireLeft() const { return ContentLeft() + Px(4); }
 
+    // the second line of a part's row in a narrow pane: the encoding and the details
+    std::wstring SecondLine(const structure::Part& part) const {
+        std::wstring second = Widen(part.encoding);
+        if (!part.details.empty()) {
+            second += (second.empty() ? L"" : L"  ·  ") + Widen(part.details);
+        }
+        return second;
+    }
+
+    // the height of a row of Outline: one line, or in a narrow pane the type and size, then the details wrapped
+    int OutlineRowHeight(UINT index) const {
+        if (!narrow || index >= rows.size()) {
+            return Px(28);
+        }
+        const OutlineRow& row = rows[index];
+        if (row.field != -1) {
+            return Px(26);
+        }
+        const structure::Part& part = model.parts[static_cast<size_t>(row.part)];
+        RECT client;
+        GetClientRect(outline, &client);
+        int width = std::max<int>(Px(80), client.right - Indent(part.depth) - Px(14) - Px(8));
+        HDC dc = GetDC(outline);
+        HGDIOBJ old = SelectObject(dc, fonts.text);
+        RECT text = {0, 0, width, 0};
+        std::wstring second = SecondLine(part);
+        DrawTextW(dc, second.c_str(), static_cast<int>(second.size()), &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(outline, dc);
+        return Px(22) + (second.empty() ? 0 : text.bottom - text.top) + Px(8);
+    }
+
     // ---- the selection ----
 
     // the selected part's row in both lists: its row in Outline, the first row of its part in Wire
@@ -1041,8 +1079,8 @@ struct StructureEditor::Impl {
         narrowest = width < Px(480);
         if (narrow != wasNarrow) {
             UpdateRowHeights();
-            ui::SetIcon(expand, narrow ? "chevron_down" : nullptr, gen::words::ExpandAll);
-            ui::SetIcon(collapse, narrow ? "chevron_up" : nullptr, gen::words::CollapseAll);
+            ui::SetIcon(expand, narrow ? "expand_all" : nullptr, gen::words::ExpandAll);
+            ui::SetIcon(collapse, narrow ? "collapse_all" : nullptr, gen::words::CollapseAll);
         }
         int buttonHeight = ui::ButtonHeight(fonts.dpi), ring = ui::RingSpace(fonts.dpi);
         HDWP moves = BeginDeferWindowPos(40);
@@ -1080,7 +1118,7 @@ struct StructureEditor::Impl {
         int fieldHeight = Px(20);
         int filterWidth = std::min(Px(220), std::max(Px(120), width / 2 - Px(24)));
         place(filter, Px(14), y + Px(8), filterWidth, fieldHeight, tree);
-        int countWidth = ui::ButtonWidth(problems);
+        int countWidth = CountWidth();
         place(problems, Px(14) + filterWidth + Px(16), y + Px(8) + fieldHeight / 2 - buttonHeight / 2, countWidth, buttonHeight, tree);
         y += tree ? fieldHeight + Px(20) : 0;
         // what lies under the editor, under a line that sizes it: the inspector or the Problems list
@@ -1106,6 +1144,12 @@ struct StructureEditor::Impl {
         LayoutInspector(place, inspector, lower);
         EndDeferWindowPos(moves);
         ListView_SetColumnWidth(headers, 1, std::max<int>(Px(200), view.right - view.left - ListView_GetColumnWidth(headers, 0) - GetSystemMetrics(SM_CXVSCROLL)));
+        RECT outlineClient;
+        GetClientRect(outline, &outlineClient);
+        if (narrow && outlineClient.right != outlineWidth) {
+            outlineWidth = outlineClient.right;
+            UpdateRowHeights();
+        }
         RECT wireClient;
         GetClientRect(wire, &wireClient);
         if (wireClient.right != laidOutWidth) {
@@ -1140,13 +1184,6 @@ struct StructureEditor::Impl {
         place(title, left, y + Px(4), right - left - iconWidth - Px(8), Px(20), shown);
         y += Px(30);
         const structure::Part* part = Selected();
-        // Raw | Decoded as a segmented control, the caption of what was read after it
-        int rawWidth = ui::ButtonWidth(raw), decodedWidth = ui::ButtonWidth(decoded);
-        place(raw, left - ring, y - ring, rawWidth, buttonHeight, shown && part);
-        place(decoded, left - ring + rawWidth - ring * 2, y - ring, decodedWidth, buttonHeight, shown && part);
-        int infoLeft = left + rawWidth + decodedWidth - ring * 4 + Px(14);
-        place(info, infoLeft, y + (buttonHeight - Px(20)) / 2 - ring + Px(2), right - infoLeft, Px(20), shown && part);
-        y += buttonHeight - ring + Px(2);
         // the FETCH names in a row, each with Copy, on more rows when they do not fit
         int x = left;
         HDC dc = GetDC(host);
@@ -1176,7 +1213,14 @@ struct StructureEditor::Impl {
         }
         place(problemList, left, y + Px(4), right - left, problemsHeight, problemsHeight > 0);
         y += problemsHeight > 0 ? problemsHeight + Px(8) : 0;
-        y += Px(4);
+        // then Raw | Decoded as a segmented control with the caption of what was read at its right, then the content
+        int rawWidth = ui::ButtonWidth(raw), decodedWidth = ui::ButtonWidth(decoded);
+        place(raw, left - ring, y - ring, rawWidth, buttonHeight, shown && part);
+        place(decoded, left - ring + rawWidth - ring * 2, y - ring, decodedWidth, buttonHeight, shown && part);
+        int infoLeft = left + rawWidth + decodedWidth - ring * 4 + Px(14);
+        place(info, infoLeft, y + (buttonHeight - Px(20)) / 2 - ring + Px(2), right - infoLeft, Px(20), shown && part);
+        y += buttonHeight - ring + Px(2);
+        y += Px(2);
         RECT area = {left, y, right, box.bottom - Px(8)};
         bool isPicture = picture != nullptr;
         place(content, area.left, area.top, area.right - area.left, area.bottom - area.top, shown && part && !isPicture);
@@ -1268,12 +1312,8 @@ struct StructureEditor::Impl {
             bar(barLeft, box.top + line / 2);
             RECT type = {left + Px(14), box.top, sizeBox.left - Px(8), box.top + line};
             canvas.Text(Widen(part.type), type, color, fonts.text, DT_LEFT | single);
-            std::wstring second = encoding;
-            if (!part.details.empty()) {
-                second += (second.empty() ? L"" : L"  ·  ") + Widen(part.details);
-            }
-            RECT details = {left + Px(14), box.top + line - Px(4), box.right - Px(8), box.bottom - Px(4)};
-            canvas.Text(second, details, quiet, fonts.text, DT_LEFT | single);
+            RECT details = {left + Px(14), box.top + line, box.right - Px(8), box.bottom};
+            canvas.Text(SecondLine(part), details, quiet, fonts.text, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
             return;
         }
         RECT type = {left + Px(14), box.top, std::max<int>(left + Px(60), typeColumn - Px(8)), box.top + line};
@@ -1328,12 +1368,12 @@ struct StructureEditor::Impl {
                 DrawChevron(canvas, !folded.count(line.part) || Filtering(), box.top, height);
             }
         }
-        // the parts' extent: a 2 pixel bar on the gutter's edge, broken where a part ends, in the accent along the
-        // selected part's lines
+        // the parts' extent: a 2 pixel bar on the gutter's edge, continuous, in the accent along the selected part's
+        // lines from its opening to its closing line
         int edge = ContentLeft() - Px(4);
         bool inSelected = selected >= 0 && selected < static_cast<int>(partStart.size()) && row.line >= partStart[static_cast<size_t>(selected)] &&
                           row.line <= partEnd[static_cast<size_t>(selected)];
-        RECT extent = {edge, box.top, edge + Px(2), box.bottom - (line.closes && row.last ? Px(3) : 0)};
+        RECT extent = {edge, box.top, edge + Px(2), box.bottom};
         canvas.Fill(extent, look::Argb(255, inSelected ? look::Color(look::Role::Accent) : look::Color(look::Role::Divider)));
         HDC dc = canvas.dc();
         int character = Character();
@@ -1399,8 +1439,50 @@ struct StructureEditor::Impl {
         }
         piece(Widen(part->type), FamilyColor(part->family()), fonts.semibold, part->details.empty());
         if (!part->details.empty()) {
-            piece(L", " + Widen(part->details), look::Color(look::Role::Text), fonts.semibold, true);
+            piece(L", " + Widen(part->details), look::Color(look::Role::GrayText), fonts.text, true);
         }
+    }
+
+    // the problem count: a button without a face of its own (a tint under the mouse, a deeper one pressed), the 14 pixel
+    // mark of the worst level before its words
+    void DrawCount(const DRAWITEMSTRUCT& item) {
+        RECT box = item.rcItem;
+        look::Canvas canvas(item.hDC, box, false, look::Color(look::Role::Card));
+        int ring = ui::RingSpace(fonts.dpi);
+        RECT face = box;
+        InflateRect(&face, -ring, -ring);
+        bool disabled = (item.itemState & ODS_DISABLED) != 0, pressed = (item.itemState & ODS_SELECTED) != 0;
+        POINT cursor;
+        GetCursorPos(&cursor);
+        RECT screen;
+        GetWindowRect(item.hwndItem, &screen);
+        bool hot = PtInRect(&screen, cursor) != FALSE;
+        bool dark = look::Dark();
+        if (!disabled && (pressed || hot)) {
+            canvas.Fill(face, pressed ? look::fill::Selected(dark) : look::fill::Hot(dark), Px(4));
+        }
+        int warnings = 0, infos = 0;
+        structure::CountProblems(model, warnings, infos);
+        std::wstring words = GetWindowString(item.hwndItem);
+        int glyph = warnings + infos > 0 ? Px(14) + Px(6) : 0;
+        int x = face.left + Px(10);
+        if (glyph) {
+            const look::AlphaMask& mark = CachedIcon(warnings ? "warning" : "info", Px(14));
+            canvas.Mask(mark, x, (face.top + face.bottom - mark.size) / 2, warnings ? Theme(gen::structure_colors::Problem) : Theme(gen::structure_colors::Nil));
+        }
+        RECT text = {x + glyph, face.top, face.right - Px(8), face.bottom};
+        canvas.Text(words, text, look::Color(disabled ? look::Role::GrayText : look::Role::Text), fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+            canvas.FocusRing(face, Px(4));
+        }
+    }
+
+    // its width: the mark, the words and the padding
+    int CountWidth() const {
+        HDC dc = GetDC(problems);
+        int words = look::TextWidth(dc, fonts.text, GetWindowString(problems));
+        ReleaseDC(problems, dc);
+        return words + Px(20) + Px(20) + 2 * ui::RingSpace(fonts.dpi);
     }
 
     // a row of the Problems list: the section number, the mark of its level and its words
@@ -1823,7 +1905,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         case WM_MEASUREITEM: {
             auto* item = reinterpret_cast<MEASUREITEMSTRUCT*>(lParam);
             if (item->CtlID == IDC_STRUCT_OUTLINE) {
-                item->itemHeight = static_cast<UINT>(v->Px(28));
+                item->itemHeight = static_cast<UINT>(v->OutlineRowHeight(item->itemID));
                 return TRUE;
             }
             if (item->CtlID == IDC_STRUCT_WIRE) {
@@ -1838,6 +1920,10 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         case WM_DRAWITEM: {
             auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+            if (item->CtlID == IDC_STRUCT_PROBLEMS) {
+                v->DrawCount(*item);
+                return TRUE;
+            }
             if (ui::DrawButton(*item)) {
                 return TRUE;
             }
