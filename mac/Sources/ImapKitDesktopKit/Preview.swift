@@ -97,7 +97,7 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.underPageBackgroundColor = color
     }
 
-    /// Shows a document of the sidecar (previewHtml or sourceHtml); remote images load only with `remoteImages`
+    /// Shows a document of the sidecar (previewHtml or sourceDocument); remote images load only with `remoteImages`
     func show(_ html: String, remoteImages: Bool = false) {
         generation += 1
         let current = generation

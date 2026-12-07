@@ -134,8 +134,8 @@ describe('sidecar features', () => {
         assert.strictEqual(summary.fromName, 'Bob, Jr.');
         assert.strictEqual(summary.subject, 'Tere õhtust');
         assert.strictEqual(summary.received, '2026-10-22T11:05:00.000Z');
-        const { sourceHtml, sourceDocument } = await sidecar.call('messageSource', { path: 'Junk', uid });
-        assert.match(sourceHtml, /&lt;bob@example.com&gt;/);
+        const { sourceDocument } = await sidecar.call('messageSource', { path: 'Junk', uid });
+        assert.match(sourceDocument, /&lt;bob@example.com&gt;/);
         assert.match(sourceDocument, /<div class="src"><div class="l">From: &quot;Bob, Jr.&quot; &lt;bob@example.com&gt;<\/div>/);
         assert.match((await sidecar.call('messageSource', { path: 'Junk', uid, wrap: false })).sourceDocument, /<div class="src nowrap">/);
         // in the order asked for

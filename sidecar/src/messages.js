@@ -176,17 +176,6 @@ export async function findHistory(parsed) {
     return { visible: source.slice(0, start), hidden: source.slice(start), label: forward ? 'Show forwarded message' : 'Show quoted text' };
 }
 
-/**
- * The message source as an HTML document in one `<pre>`, the sourceHtml of messageSource until every shell shows
- * sourceDocument() instead
- *
- * @param {Buffer} raw Message source
- * @return {String} document
- */
-export function sourcePreDocument(raw) {
-    return document('<pre style="font:9pt Courier New,monospace">' + escapeHtml(raw.toString('utf8')) + '</pre>', { look: 'dark', styles: BASE_STYLE });
-}
-
 // a hooked arrow, the mark at the start of every row a long line wraps onto
 const WRAP_MARKER =
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E" +
@@ -203,7 +192,7 @@ const SOURCE_STYLE =
 /**
  * The message source as an HTML document for the Source view: a `<div class="l">` for every line, numbered in a
  * gutter by a CSS counter, and with a dim hooked arrow at the start of the rows a long line wraps onto, so the real
- * line ends show. The text is escaped like in sourcePreDocument(); CRLF, CR and LF end a line, the last line break
+ * line ends show. The text is HTML-escaped; CRLF, CR and LF end a line, the last line break
  * of the source starts no line of its own
  *
  * @param {Buffer} raw Message source

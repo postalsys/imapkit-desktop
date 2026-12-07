@@ -21,17 +21,7 @@ import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
-import {
-    summarize,
-    sortMessages,
-    parseMessage,
-    sourceDocument,
-    sourcePreDocument,
-    readAttachment,
-    readAttachments,
-    composeMessage,
-    PREVIEW_RULES
-} from './messages.js';
+import { summarize, sortMessages, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage, PREVIEW_RULES } from './messages.js';
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
@@ -434,7 +424,7 @@ const methods = {
 
     messageSource: params => {
         const { raw } = messageOf(params.path, params.uid);
-        return { sourceDocument: sourceDocument(raw, { wrap: params.wrap !== false }), sourceHtml: sourcePreDocument(raw) };
+        return { sourceDocument: sourceDocument(raw, { wrap: params.wrap !== false }) };
     },
 
     // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
