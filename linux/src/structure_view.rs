@@ -173,9 +173,9 @@ pub struct StructureEditor {
 /// The inspector under the editor: the part, its FETCH names and command, its content and its problems
 pub struct Inspector {
     pub root: gtk::Box,
-    number: gtk::Label,
-    kind: gtk::Label,
-    details: gtk::Label,
+    /// the part's number, its type in its color and its details in the secondary color, on one line as long as
+    /// they fit, then wrapping
+    title: gtk::Label,
     fetch: adw::WrapBox,
     command: gtk::Box,
     /// what the content is ("BINARY[1.2.2], 70 bytes, image/png, 1 × 1 px"), beside Raw or Decoded
@@ -218,25 +218,21 @@ fn content_view() -> gtk::TextView {
 
 impl Inspector {
     fn new() -> Inspector {
-        // the head: the part's number and its type in its color, Close
-        let number = label("", &["heading", "monospace"]);
-        number.set_selectable(true);
-        let kind = label("", &["heading"]);
-        kind.set_selectable(true);
-        kind.set_hexpand(true);
-        kind.set_ellipsize(pango::EllipsizeMode::End);
-        let close = icon_button("window-close-symbolic", words::CLOSE_INSPECTOR, "");
-        let head = gtk::Box::builder().spacing(10).build();
-        head.append(&number);
-        head.append(&kind);
-        head.append(&close);
-        let details = gtk::Label::builder()
+        // the head: the part's number, its type in its color and its details on one baseline, wrapping only when
+        // they do not fit; Close
+        let title = gtk::Label::builder()
             .xalign(0.0)
+            .hexpand(true)
             .wrap(true)
             .wrap_mode(pango::WrapMode::WordChar)
             .selectable(true)
-            .css_classes(["dim-label"])
+            .use_markup(true)
             .build();
+        let close = icon_button("window-close-symbolic", words::CLOSE_INSPECTOR, "");
+        close.set_valign(gtk::Align::Start);
+        let head = gtk::Box::builder().spacing(10).build();
+        head.append(&title);
+        head.append(&close);
         // the FETCH names, wrapping onto more lines in a narrow pane, and the command on its own line
         let fetch = adw::WrapBox::builder().child_spacing(12).line_spacing(4).build();
         let command = gtk::Box::builder().spacing(4).build();
@@ -303,7 +299,6 @@ impl Inspector {
             .margin_end(12)
             .build();
         root.append(&head);
-        root.append(&details);
         root.append(&fetch);
         root.append(&command);
         root.append(&caption_row);
@@ -313,9 +308,7 @@ impl Inspector {
         crate::a11y::name(&root, "Inspector");
         Inspector {
             root,
-            number,
-            kind,
-            details,
+            title,
             fetch,
             command,
             caption,
@@ -330,6 +323,22 @@ impl Inspector {
             close,
         }
     }
+}
+
+/// The inspector's head in Pango markup: the number (monospace) and the type (in its color) bold, the details in the
+/// regular weight at the secondary color's opacity
+fn inspector_title(number: &str, part: &Part) -> String {
+    let escape = |text: &str| glib::markup_escape_text(text).to_string();
+    let mut title = format!(
+        "<span font_family=\"monospace\" weight=\"bold\">{}</span>  <span weight=\"bold\" foreground=\"{}\">{}</span>",
+        escape(number),
+        css(type_color(part.color()), dark()),
+        escape(&part.kind)
+    );
+    if !part.details.is_empty() {
+        title += &format!("  <span alpha=\"55%\">{}</span>", escape(&part.details));
+    }
+    title
 }
 
 /// A picture scaled up by whole pixels (nearest neighbor), so its small side is 64 px at least, at most 320 x 240;
@@ -832,6 +841,8 @@ impl StructureEditor {
             ensure_style();
             if let Some(editor) = weak.upgrade() {
                 editor.fill_wire();
+                // the type's color in the inspector's head follows the look
+                editor.show_inspector_part();
             }
         });
         self.add_keys();
@@ -950,6 +961,8 @@ impl StructureEditor {
         }
         if mode == "wire" {
             self.mark_wire_selection();
+        } else if mode == "outline" {
+            self.reveal_selected();
         }
     }
 
@@ -960,8 +973,8 @@ impl StructureEditor {
             .map_or_else(|| "outline".to_string(), |name| name.to_string())
     }
 
-    /// The problem count in the bar: its glyph and words; a count may be cut short in a short bar, "No problems"
-    /// never is, it goes instead
+    /// The problem count in the bar: its glyph and words, never cut short. A short bar shows the glyph and the
+    /// total ("3"), the words in the tooltip and the accessible name; "No problems" goes there
     fn show_problem_count(&self, parts: &[Part]) {
         let Some(content) = self.problems.child() else { return };
         let worst = parts
@@ -972,14 +985,18 @@ impl StructureEditor {
             icon.set_icon_name(worst.map(problem_icon));
             icon.set_visible(worst.is_some());
         }
+        let words = problems_count(parts);
+        let short = self.short_bar.get();
         if let Some(count) = content.last_child().and_downcast::<gtk::Label>() {
-            count.set_label(&problems_count(parts));
-            count.set_ellipsize(if worst.is_some() {
-                pango::EllipsizeMode::End
-            } else {
-                pango::EllipsizeMode::None
-            });
+            let total = parts.iter().map(|part| part.problems.len()).sum::<usize>();
+            count.set_label(&if short { total.to_string() } else { words.clone() });
         }
+        self.problems.set_tooltip_text(Some(&if short {
+            words.clone()
+        } else {
+            "Show problems".to_string()
+        }));
+        crate::a11y::name(&self.problems, &format!("Show problems, {words}"));
         self.problems.set_sensitive(worst.is_some());
         self.problems.set_visible(worst.is_some() || !self.short_bar.get());
     }
@@ -1056,6 +1073,27 @@ impl StructureEditor {
             .wire
             .buffer_to_window_coords(gtk::TextWindowType::Left, 0, top + height.min(16) / 2);
         self.click_gutter(f64::from(self.wire_gutter.width() - WIRE_FOLD_COLUMN / 2), f64::from(y));
+    }
+
+    /// The selected part's row shows whole in Outline, above the inspector
+    #[cfg(feature = "e2e")]
+    pub fn selected_row_shows(&self) -> bool {
+        let row = self
+            .selected
+            .get()
+            .and_then(|index| self.rows.borrow().get(index).cloned().flatten());
+        let Some(row) = row else { return false };
+        let Some(scroll) = self.outline.parent().and_then(|viewport| viewport.parent()) else {
+            return false;
+        };
+        row.compute_bounds(&scroll)
+            .is_some_and(|bounds| bounds.y() >= 0.0 && bounds.y() + bounds.height() <= scroll.height() as f32)
+    }
+
+    /// The inspector's Problems section shows
+    #[cfg(feature = "e2e")]
+    pub fn inspector_problems_shown(&self) -> bool {
+        self.inspector.problems.is_visible()
     }
 
     /// The ⋮ menu shows
@@ -1338,6 +1376,7 @@ impl StructureEditor {
         }
         self.mark_wire_selection();
         self.show_inspector_part();
+        self.reveal_selected();
         let listener = self.on_select.borrow().clone();
         if let Some(listener) = listener {
             let parts = self.parts.borrow();
@@ -1655,10 +1694,12 @@ impl StructureEditor {
     // The inspector
 
     pub fn open_inspector(&self) {
-        self.inspector.root.set_visible(true);
+        // the area first, then the inspector in it: shown while the area was hidden, the inspector stayed hidden
+        self.lower.set_visible(true);
         self.lower.set_visible_child_name("inspector");
-        self.open_lower();
+        self.inspector.root.set_visible(true);
         self.show_inspector_part();
+        self.open_lower();
     }
 
     /// The Problems list in the inspector's place: a row per problem, a click selects its part
@@ -1708,19 +1749,69 @@ impl StructureEditor {
     fn open_lower(&self) {
         self.lower_open.set(true);
         self.lower.set_visible(true);
-        let height = self.paned.height();
-        if height > 0 {
-            self.paned.set_position((height - INSPECTOR_HEIGHT.get()).max(80));
+        let weak = self.weak();
+        let place = move || {
+            let Some(editor) = weak.upgrade() else { return };
+            let height = editor.paned.height();
+            if height > 0 {
+                editor
+                    .paned
+                    .set_position((height - editor.lower_height(height)).max(80));
+            }
+            editor.reveal_selected();
+        };
+        if self.paned.height() > 0 {
+            place();
         } else {
             // not allocated yet: once it is
-            let paned = self.paned.clone();
-            glib::idle_add_local_once(move || {
-                let height = paned.height();
-                if height > 0 {
-                    paned.set_position((height - INSPECTOR_HEIGHT.get()).max(80));
-                }
-            });
+            glib::idle_add_local_once(place);
         }
+    }
+
+    /// The height of the inspector: the remembered one, or more when the part's head, names, command, caption, a
+    /// 64 px preview and its problems need more, up to half the editor
+    fn lower_height(&self, height: i32) -> i32 {
+        let remembered = INSPECTOR_HEIGHT.get();
+        if !self.inspector.root.is_visible() {
+            return remembered;
+        }
+        let width = self.paned.width().max(1);
+        let content = self.inspector.content.measure(gtk::Orientation::Vertical, width).1;
+        let needed = self.inspector.root.measure(gtk::Orientation::Vertical, width).1 - content + 64 + 24;
+        remembered.max(needed).min(height / 2).max(80)
+    }
+
+    /// Scrolls the selected part's row into view, 8 px clear of the edges, once the views have their new size
+    fn reveal_selected(&self) {
+        let weak = self.weak();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
+            let Some(editor) = weak.upgrade() else { return };
+            let row = editor
+                .selected
+                .get()
+                .and_then(|index| editor.rows.borrow().get(index).cloned().flatten());
+            let Some(row) = row else { return };
+            let Some(adjustment) = editor.outline.parent().and_then(|viewport| {
+                viewport
+                    .parent()
+                    .and_downcast::<gtk::ScrolledWindow>()
+                    .map(|scroll| scroll.vadjustment())
+            }) else {
+                return;
+            };
+            let Some(point) = row.compute_point(&editor.outline, &gtk::graphene::Point::new(0.0, 0.0)) else {
+                return;
+            };
+            let (top, bottom) = (
+                f64::from(point.y()) - 8.0,
+                f64::from(point.y()) + f64::from(row.height()) + 8.0,
+            );
+            if top < adjustment.value() {
+                adjustment.set_value(top.max(0.0));
+            } else if bottom > adjustment.value() + adjustment.page_size() {
+                adjustment.set_value(bottom - adjustment.page_size());
+            }
+        });
     }
 
     /// Closes the inspector or the Problems list
@@ -1747,19 +1838,14 @@ impl StructureEditor {
         clear_box(&inspector.problems);
         // the content of the part before goes at once, so it never shows under another part
         self.clear_content();
-        for class in inspector.kind.css_classes() {
-            if class.starts_with("type-") {
-                inspector.kind.remove_css_class(&class);
-            }
-        }
         let part = self
             .selected
             .get()
             .and_then(|index| self.parts.borrow().get(index).cloned());
         let Some(part) = part else {
-            inspector.number.set_label("");
-            inspector.kind.set_label(words::STRUCTURE_NO_PART);
-            inspector.details.set_label("");
+            inspector
+                .title
+                .set_label(&glib::markup_escape_text(words::STRUCTURE_NO_PART));
             inspector.decoded.set_visible(false);
             inspector.content.set_visible(false);
             return;
@@ -1769,11 +1855,7 @@ impl StructureEditor {
         } else {
             part.number.clone()
         };
-        inspector.number.set_label(&number);
-        inspector.kind.set_label(&part.kind);
-        inspector.kind.add_css_class(&format!("type-{}", part.color().name()));
-        inspector.details.set_label(&part.details);
-        inspector.details.set_visible(!part.details.is_empty());
+        inspector.title.set_label(&inspector_title(&number, &part));
         for name in &part.fetch {
             inspector.fetch.append(&copy_chip(name));
         }
@@ -1781,13 +1863,11 @@ impl StructureEditor {
             inspector.command.append(&copy_chip(command));
         }
         inspector.command.set_visible(part.command.is_some());
-        let heading = label(words::STRUCTURE_PROBLEMS_TITLE, &["heading"]);
-        inspector.problems.append(&heading);
-        if part.problems.is_empty() {
-            inspector
-                .problems
-                .append(&label(words::STRUCTURE_NO_PROBLEMS, &["dim-label"]));
-        }
+        // the Problems section only for a part that has problems
+        inspector.problems.set_visible(!part.problems.is_empty());
+        inspector
+            .problems
+            .append(&label(words::STRUCTURE_PROBLEMS_TITLE, &["heading"]));
         for problem in &part.problems {
             let line = gtk::Box::builder().spacing(6).build();
             let icon = gtk::Image::from_icon_name(if problem.warning() {

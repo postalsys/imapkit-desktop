@@ -928,6 +928,14 @@ impl Test {
         })
         .await;
         self.check(self.shows("BODY[1.2.2]"), "the inspector lists the part's FETCH names");
+        self.wait("the inspector leaves the selected row in view", || {
+            editor.selected_row_shows()
+        })
+        .await;
+        self.check(
+            !editor.inspector_problems_shown(),
+            "a part without problems has no Problems section",
+        );
         self.check(self.shows("UID FETCH"), "the inspector has the ready command");
         self.check(
             editor.inspector.caption.label().contains("[1.2.2]") && editor.inspector.caption.label().contains(" px"),
@@ -1040,9 +1048,14 @@ impl Test {
 
         // a problem: a cid: reference nothing matches
         self.open_structure("A cid reference nothing matches").await;
+        // a short bar: the glyph and the total, the words in the tooltip
         self.check(
-            self.shows("1 warning") || self.shows("2 warnings"),
-            "the bar counts the warnings",
+            editor
+                .problems
+                .tooltip_text()
+                .is_some_and(|words| words.contains("2 warnings, 1 info"))
+                && self.shows("3"),
+            "the bar counts the problems",
         );
         self.check(
             editor.parts.borrow().iter().any(|part| !part.problems.is_empty()),
