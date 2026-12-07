@@ -187,7 +187,23 @@ final class UITest {
         await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
         await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
         await shot(window, "mac-light-accounts-changed")
+        // with two accounts the Overview's Account group picks whose user name and password show
+        app.mainWindow.select(.overview)
+        await wait("the Overview has the account picker") { accountPicker(window) != nil }
+        if let picker = accountPicker(window) {
+            picker.selectItem(withTitle: "alice@example.com")
+            if let action = picker.action { NSApp.sendAction(action, to: picker.target, from: picker) }
+            await wait("the picker shows alice's user name") { text(in: window.contentView!).contains("alice@example.com") && app.overviewAccount == "alice@example.com" }
+            await shot(window, "mac-light-overview-accounts")
+        }
         app.discardChanges()
+        await wait("one account has no picker") { accountPicker(window) == nil }
+        check(app.overviewAccount == nil, "the removed account falls back to the first one")
+    }
+
+    /// The Overview's Account picker, nil while there is one account
+    func accountPicker(_ window: NSWindow) -> NSPopUpButton? {
+        views(NSPopUpButton.self, in: window.contentView!).first { $0.accessibilityLabel() == "Account" }
     }
 
     /// Connections: a real IMAP client logs in and out, its session and its lines show
@@ -224,10 +240,15 @@ final class UITest {
     /// Client: connect to the app's own IMAP preset, a command and its answer, STARTTLS, disconnect
     func client(_ window: NSWindow) async {
         app.mainWindow.select(.client)
-        let session = { self.views(NSTextView.self, in: window.contentView!).first?.string ?? "" }
-        await wait("the IMAP preset fills host and port") { text(in: window.contentView!).contains(String(app.state.status["imapPort"] as? Int ?? -1)) || views(NSTextField.self, in: window.contentView!).contains { $0.stringValue == String(app.state.status["imapPort"] as? Int ?? -1) } }
+        // the session's text view, not the field editor of a focused field
+        let session = { self.views(NSTextView.self, in: window.contentView!).first { !$0.isFieldEditor }?.string ?? "" }
+        let port = String(app.state.status["imapPort"] as? Int ?? -1)
+        // the port field itself, the sidebar shows the port too
+        await wait("the IMAP preset fills host and port") {
+            views(NSTextField.self, in: window.contentView!).contains { $0.accessibilityLabel() == "Port" && $0.stringValue == port }
+        }
         check(views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.keyEquivalent == "\r", "Connect is the default button")
-        check(views(NSTextView.self, in: window.contentView!).first?.string == Words.clientEmpty, "an empty session says what to do")
+        check(session() == Words.clientEmpty, "an empty session says what to do")
         views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.performClick(nil)
         await wait("the server greets the client") { session().contains("S: * OK") }
         guard let command = views(NSTextField.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "Command" }) else {
@@ -329,6 +350,9 @@ final class UITest {
         }
         await wait("the INBOX shows the welcome message") { row(welcome) != nil }
         check(view.folders.numberOfRows >= 7, "the folder list has the mailboxes and the Outbox")
+        // the default window leaves the middle tier: the folders fold into the picker over the list
+        await wait("the folders fold into the picker at 1040 points") { view.layout.tier == .middle && !view.picker.isHidden }
+        check(view.picker.title.hasPrefix("testuser \u{00B7} Inbox"), "the picker says testuser \u{00B7} Inbox")
         await open(welcome)
         await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
         check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
@@ -407,9 +431,13 @@ final class UITest {
         if let sheet = window.attachedSheet {
             views(NSTextField.self, in: sheet.contentView!).first(where: \.isEditable)?.stringValue = "Test results"
             views(NSButton.self, in: sheet.contentView!).first { $0.title == "Create" }?.performClick(nil)
-            await wait("the new folder shows in the folder list") {
-                view.mailboxes.contains { $0.path == "Test results" } && text(in: view.folders).contains("Test results")
-            }
+            await wait("the new folder shows in the folder list") { view.mailboxes.contains { $0.path == "Test results" } }
+            // the picker opens the folders with the new one
+            view.picker.performClick(nil)
+            await wait("the picker shows the folders") { text(in: view.folders).contains("Test results") && view.folders.window != nil }
+            await shot(window, "mac-light-messages-picker")
+            NSApp.keyWindow?.close()
+            window.makeKeyAndOrderFront(nil)
         }
 
         view.compose()
@@ -432,6 +460,60 @@ final class UITest {
         await shot(window, "mac-dark-messages-reading")
         app.setPreferences(["appearance": "light"])
         await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+        await layouts(window, view)
+    }
+
+    /// Messages at three widths, in focus mode and with the reading pane under the list
+    func layouts(_ window: NSWindow, _ view: MessagesView) async {
+        // focus on message: the reading pane over the section, the way back and the place in the list
+        view.toggleFocus()
+        await wait("focus mode gives the message the section") { view.layout.focus && view.reader.view.frame.width >= view.view.frame.width - 2 }
+        check(text(in: view.reader.view).contains { $0.contains(" of \(view.rows.count)") }, "the bar says which message of how many")
+        check(text(in: view.reader.view).contains { $0.contains("mock@imapkit.local") }, "the header shows the sender's address")
+        await shot(window, "mac-light-messages-focus")
+        view.goBack()
+        await wait("Esc leaves focus mode") { !view.layout.focus }
+
+        // the reading pane under the list
+        app.setPreferences(["readingPane": "bottom"])
+        await wait("Reading pane Bottom puts it under the list") { view.layout.readingPane == .bottom && view.reader.view.frame.minY != view.table.enclosingScrollView!.frame.minY }
+        await shot(window, "mac-light-messages-bottom")
+        app.setPreferences(["readingPane": "right"])
+        await wait("Reading pane Right puts it back") { view.layout.readingPane == .right }
+
+        // wide: three panes
+        window.setContentSize(NSSize(width: 1440, height: 900))
+        await wait("a wide window shows three panes") { view.layout.tier == .wide && view.layout.foldersInPane && view.picker.isHidden }
+        await shot(window, "mac-light-messages-wide")
+        // narrow: the sidebar folds away, the folders are in the picker
+        window.setContentSize(NSSize(width: 760, height: 600))
+        await wait("a narrow window folds the sidebar") { !app.mainWindow.sidebarShown }
+        await wait("760 points keep the picker over the list") { view.layout.tier == .middle && !view.picker.isHidden }
+        await shot(window, "mac-light-narrow-messages")
+        // with the sidebar shown by hand the section is narrower still: one pane at a time
+        if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        await wait("a narrow section shows the list alone") { view.layout.tier == .narrow && !view.reader.view.isDescendant(of: view.view) }
+        view.table.selectRowIndexes([0], byExtendingSelection: false)
+        if let index = view.rows.firstIndex(where: { $0.subject == "Welcome to ImapKit Desktop" }) {
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+        }
+        view.table.window?.makeFirstResponder(view.table)
+        view.table.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                  context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        await wait("Return opens the message with a way back") {
+            view.layout.narrowReader && view.reader.view.isDescendant(of: view.view) && view.reader.backButton.title.hasPrefix("\u{2039}")
+        }
+        await shot(window, "mac-light-narrow-messages-reader")
+        view.goBack()
+        await wait("the way back shows the list") { !view.layout.narrowReader }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        await wait("the window is back at 1040 points") { abs(window.frame.width - 1040) < 2 }
+        if !app.mainWindow.sidebarShown, let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        await wait("the sidebar shows at 1040 points") { app.mainWindow.sidebarShown }
     }
 
     /// The window grows to 1600 points and its content with it, narrows until the sidebar collapses, and the toolbar's

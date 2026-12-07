@@ -92,6 +92,12 @@ struct MessageSummary: Equatable {
 
     var seen: Bool { flags.contains("\\Seen") }
     var flagged: Bool { flags.contains("\\Flagged") }
+    var deleted: Bool { flags.contains("\\Deleted") }
+
+    /// The marks a row shows, for its tooltip: Unread, Flagged, Deleted
+    var states: String {
+        [seen ? nil : "Unread", flagged ? "Flagged" : nil, deleted ? "Deleted" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
 
     /// What the From column shows: the sender's name, or the address when it has none
     var sender: String { fromName.isEmpty ? from : fromName }

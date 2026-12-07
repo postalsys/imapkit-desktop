@@ -32,7 +32,10 @@ final class StructurePart: NSObject {
 /// The Structure of a message in the reading pane: Parts, Headers and BODYSTRUCTURE, switched at its top
 @MainActor
 final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    let view = NSView()
+    let view = LayoutView()
+    /// what the parts tree leaves out at its width: below 560 points the details go on a second line under the type,
+    /// below 480 the encoding too
+    private var folded = (details: false, encoding: false)
     let outline = NSOutlineView()
     let headerTable = NSTableView()
     let switcher = NSSegmentedControl(labels: ["Parts", "Headers", "BODYSTRUCTURE"], trackingMode: .selectOne, target: nil, action: nil)
@@ -65,6 +68,12 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
             item.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(item)
         }
+        view.onLayout = { [weak self] _ in self?.fitColumns() }
+        // the clip view gets its width after the pane's layout pass: the columns follow it too
+        if let clip = outline.enclosingScrollView?.contentView {
+            clip.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(clipResized), name: NSView.frameDidChangeNotification, object: clip)
+        }
         NSLayoutConstraint.activate([
             switcher.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
             switcher.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -89,13 +98,33 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
 
     /// Part, Size, Lines and Encoding keep their widths, Type and Details share what the pane has left (Type at least
     /// 96 points, a narrow pane scrolls to Encoding and Details)
+    /// The parts fill the pane's width and never scroll sideways: Part, Size and Lines keep their widths, Type and
+    /// Details share the rest; a narrow pane folds the details (below 560) and the encoding (below 480) under the type
     private func fitColumns() {
         guard let width = outline.enclosingScrollView?.contentView.bounds.width, width > 0 else { return }
-        let fixed = ["part", "size", "lines", "encoding"].compactMap { outline.tableColumn(withIdentifier: .init($0))?.width }.reduce(0, +)
-        let spacing = outline.intercellSpacing.width * CGFloat(outline.numberOfColumns) + 24
-        let rest = width - fixed - spacing
-        outline.tableColumn(withIdentifier: .init("type"))?.width = max(96, (rest * 0.5).rounded())
-        outline.tableColumn(withIdentifier: .init("details"))?.width = max(120, (rest * 0.5).rounded())
+        let fold = (details: width < 560, encoding: width < 480)
+        if fold != folded {
+            folded = fold
+            outline.tableColumn(withIdentifier: .init("details"))?.isHidden = fold.details
+            outline.tableColumn(withIdentifier: .init("encoding"))?.isHidden = fold.encoding
+            outline.reloadData()
+            outline.expandItem(nil, expandChildren: true)
+        }
+        let shown = outline.tableColumns.filter { !$0.isHidden }
+        let fixed = shown.filter { ["part", "size", "lines", "encoding"].contains($0.identifier.rawValue) }.map(\.width).reduce(0, +)
+        let spacing = outline.intercellSpacing.width * CGFloat(shown.count) + 24
+        let rest = max(80, width - fixed - spacing)
+        outline.tableColumn(withIdentifier: .init("type"))?.width = (fold.details ? rest : rest * 0.5).rounded(.down)
+        if !fold.details { outline.tableColumn(withIdentifier: .init("details"))?.width = (rest * 0.5).rounded(.down) }
+    }
+
+    @objc private func clipResized() { fitColumns() }
+
+    /// A row with a folded column's text under its type is two lines high
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        guard let part = item as? StructurePart else { return outlineView.rowHeight }
+        let under = (folded.encoding && !part.encoding.isEmpty) || (folded.details && !part.details.isEmpty)
+        return under ? 38 : 22
     }
 
     @objc func switchTab() {
@@ -117,7 +146,8 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
+        // the parts fit the width (fitColumns), the headers wrap
+        scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         return scroll
@@ -189,6 +219,17 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         let cell = label(value, monospaced: id == "part")
         cell.textColor = id == "details" ? .secondaryLabelColor : .labelColor
         if id == "size" || id == "lines" { cell.alignment = .right }
+        // a folded column's text goes on a second, dim line under the type
+        let under = [folded.encoding ? part.encoding : "", folded.details ? part.details : ""].filter { !$0.isEmpty }
+        if id == "type", !under.isEmpty {
+            let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+            let text = NSMutableAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.labelColor])
+            text.append(NSAttributedString(string: "\n" + under.joined(separator: ", "), attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+            cell.attributedStringValue = text
+            cell.lineBreakMode = .byWordWrapping
+            cell.maximumNumberOfLines = 0
+            cell.preferredMaxLayoutWidth = tableColumn?.width ?? 0
+        }
         return cell
     }
 
