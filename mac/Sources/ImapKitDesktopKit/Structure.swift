@@ -435,6 +435,9 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         guard document?.nodes[index].canFold == true, folded.contains(index) != fold else { return }
         if fold { folded.insert(index) } else { folded.remove(index) }
         reload()
+        // a fold that hides the selected part selects the folded part, and the inspector follows; unfolding leaves
+        // the selection where it is
+        if fold, let selected, document?.ancestors(of: selected).contains(index) == true { select(index) }
     }
 
     func toggleEnvelope(_ index: Int) {

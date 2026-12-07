@@ -829,6 +829,20 @@ final class UITest {
             check(false, "the selected part has a span in the gutter")
         }
         await shot(window, "mac-light-structure-wire")
+        // a folded multipart keeps its opening and closing lines, an ellipsis between; folding away the selected part
+        // selects the folded part, and the inspector follows it
+        structure.select(logo)
+        structure.setFolded(related, true)
+        check(structure.selected == related && structure.inspector.title.stringValue.hasPrefix("1.2 "),
+              "a fold that hides the selected part selects the folded part, the inspector follows")
+        check(structure.wire.textView.string.contains("\"RELATED\"") && !structure.wire.textView.string.contains("\"HTML\""),
+              "Wire shows a folded part's opening and closing lines only")
+        await pause(0.3)
+        await shot(window, "mac-light-structure-wire-folded")
+        structure.setFolded(related, false)
+        check(structure.wire.textView.string.contains("\"HTML\""), "unfolding shows the part's lines again")
+        check(structure.selected == related, "unfolding leaves the selection on the folded part")
+        structure.select(logo)
         structure.wire.textView.setSelectedRange(NSRange(location: 0, length: (structure.wire.textView.string as NSString).length))
         structure.wire.textView.copy(nil)
         check(!pasteboard().contains("size:") && pasteboard().contains("\"IMAGE\" \"PNG\""), "Copy in Wire leaves the hints out")
