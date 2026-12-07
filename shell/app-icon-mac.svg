@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- the ImapKit logo on the Mac's icon grid: an 824 px rounded square with its shadow, the envelope and the check -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3aa36b"/>
+      <stop offset="1" stop-color="#236e46"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f5c3b"/>
+      <stop offset="1" stop-color="#143f28"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ground)" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="4"/>
+  <rect x="222" y="300" width="500" height="352" rx="44" fill="#ffffff"/>
+  <path d="M262 340 L472 498 L682 340" fill="none" stroke="#2e8555" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="704" cy="652" r="138" fill="url(#badge)" stroke="#ffffff" stroke-width="30"/>
+  <path d="M640 652 L688 700 L772 606" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

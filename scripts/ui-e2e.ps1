@@ -1,0 +1,276 @@
+# The UI end-to-end test of the Windows app (docs/cross-platform-plan.md, decision 7): starts the built app with a
+# throwaway data directory (free ports in config.json, the appearance in preferences.json), checks the sidebar, clicks
+# every section with the mouse and takes a picture of the window for each, in a light pass and a dark pass, then one of
+# the stopped server. The pictures are win-<light|dark>-<section id>.png and win-light-stopped.png in -Out, with
+# log.txt; result.txt says passed, or FAILED and why. The sections, their titles and the words come from
+# shell/generated/ui.json.
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win]
+#
+# Needs a desktop (a logged in, unlocked session, or a CI runner) at 100 percent scaling for pictures of the same size
+# on every run, Node.js and the sidecar's dependencies (scripts\win-build.cmd). The control ids are those of
+# host-win/src/app.h. The data of the user (%APPDATA%\ImapKitDesktop) is never touched.
+param(
+    [string]$Exe = (Join-Path $PSScriptRoot '..\build\ImapKitDesktop.exe'),
+    [string]$Out = (Join-Path $PSScriptRoot '..\build\ui-e2e-win')
+)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Out '*.png'), (Join-Path $Out 'result.txt')
+$log = Join-Path $Out 'log.txt'
+Set-Content -Path $log -Encoding UTF8 -Value "ImapKit Desktop UI test, $(Get-Date -Format s)"
+$script:failures = @()
+
+function Say([string]$text) {
+    Add-Content -Path $log -Value $text -Encoding UTF8
+    Write-Host $text
+}
+function Check([bool]$ok, [string]$what) {
+    $mark = if ($ok) { 'ok   ' } else { 'FAIL ' }
+    Say ($mark + $what)
+    if (-not $ok) { $script:failures += $what }
+}
+# waits until $Condition gives something, at most $Seconds; its value, or $null
+function WaitFor([scriptblock]$Condition, [int]$Seconds = 30) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $value = & $Condition
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds 100
+    }
+    return $null
+}
+
+try {
+. (Join-Path $PSScriptRoot 'win-native.ps1')
+# physical pixels, as the app (per-monitor DPI v2) and the pictures have them
+[void][Native.Win]::SetProcessDpiAwarenessContext([IntPtr](-4))
+
+# the sections of the table, in order, and the titles of the groups
+$sections = @($ui.sections | ForEach-Object { [pscustomobject]@{ Id = $_.id; Title = $_.title } })
+$groups = @($ui.groups.PSObject.Properties | ForEach-Object { $_.Value })
+Check ($sections.Count -eq 11 -and $groups.Count -eq 3) "the tables have 11 sections in 3 groups ($($sections.Count), $($groups.Count))"
+$uiWords = $ui.words
+
+function ListText([IntPtr]$list, [int]$row) {
+    $buffer = New-Object System.Text.StringBuilder 256
+    [void][Native.Win]::SendMessage($list, $LB_GETTEXT, [IntPtr]$row, $buffer)
+    $buffer.ToString()
+}
+function StateText { TextOf ([Native.Win]::GetDlgItem($script:main, $IDC_STATE)) }
+function SectionTitle { TextOf ([Native.Win]::GetDlgItem([Native.Win]::GetDlgItem($script:main, $IDC_SECTION), $IDC_TITLE)) }
+# a click in the middle of a row of the sidebar, as a user clicks it
+function ClickRow([string]$title) {
+    $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
+    $count = [int][Native.Win]::SendMessage($list, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero)
+    $row = @(0..($count - 1) | Where-Object { (ListText $list $_) -eq $title })
+    if ($row.Count -ne 1) { return $false }
+    $rect = New-Object Native.Win+RECT
+    [void][Native.Win]::SendMessage($list, $LB_GETITEMRECT, [IntPtr]$row[0], [ref]$rect)
+    $point = New-Object Native.Win+POINT
+    $point.X = [int](($rect.Left + $rect.Right) / 2); $point.Y = [int](($rect.Top + $rect.Bottom) / 2)
+    [void][Native.Win]::ClientToScreen($list, [ref]$point)
+    [Native.Win]::Click($point.X, $point.Y)
+    return $true
+}
+# a click in the middle of a window (a button)
+function ClickWindow([IntPtr]$window) {
+    $rect = New-Object Native.Win+RECT
+    [void][Native.Win]::GetWindowRect($window, [ref]$rect)
+    [Native.Win]::Click([int](($rect.Left + $rect.Right) / 2), [int](($rect.Top + $rect.Bottom) / 2))
+}
+# the items of a menu: their words without the access key and the key, whether checked and whether grayed
+function MenuItems([IntPtr]$menu) {
+    @(0..([Native.Win]::GetMenuItemCount($menu) - 1) | ForEach-Object {
+        $text = New-Object System.Text.StringBuilder 256
+        [void][Native.Win]::GetMenuString($menu, [uint32]$_, $text, 256, 0x400)
+        $state = [Native.Win]::GetMenuState($menu, [uint32]$_, 0x400)
+        [pscustomobject]@{ Raw = $text.ToString(); Text = ($text.ToString() -split "`t")[0].Replace('&', ''); Checked = ($state -band 0x8) -ne 0; Grayed = ($state -band 0x3) -ne 0 }
+    })
+}
+# the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
+function MouseAway {
+    $rect = New-Object Native.Win+RECT
+    [void][Native.Win]::GetWindowRect($script:main, [ref]$rect)
+    [Native.Win]::MoveTo($rect.Right - 60, $rect.Bottom - 60)
+}
+# a picture of the window as it is on screen (with Mica, which a window's own drawing leaves out)
+# (-Keep: as it is, a menu open)
+function Shot([string]$name, [switch]$Keep) {
+    if (-not $Keep) { [void][Native.Win]::SetForegroundWindow($script:main) }
+    Start-Sleep -Milliseconds 600
+    $rect = New-Object Native.Win+RECT
+    [void][Native.Win]::GetWindowRect($script:main, [ref]$rect)
+    $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    for ($try = 1; ; $try++) {
+        try {
+            [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+            break
+        } catch {
+            # the desktop of a remote session may refuse a copy for a moment
+            if ($try -ge 10) { throw }
+            Start-Sleep -Seconds 1
+        }
+    }
+    $file = Join-Path $Out "$name.png"
+    $bitmap.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+    Check (Test-Path $file) "a picture of $name"
+    return $bitmap
+}
+# free TCP ports on 127.0.0.1, so the test does not meet a running copy
+function FreePorts([int]$count) {
+    $listeners = @(1..$count | ForEach-Object {
+        $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback), 0
+        $listener.Start()
+        $listener
+    })
+    $ports = @($listeners | ForEach-Object { $_.LocalEndpoint.Port })
+    $listeners | ForEach-Object { $_.Stop() }
+    return $ports
+}
+
+$exePath = (Resolve-Path $Exe).Path
+if (Get-Process ImapKitDesktop -ErrorAction SilentlyContinue) {
+    throw 'ImapKit Desktop is running, close it first: one copy runs per user and the test would drive that one'
+}
+
+foreach ($appearance in 'light', 'dark') {
+    Say "-- the $appearance pass"
+    $data = Join-Path $env:TEMP ("imapkit-desktop-ui-e2e-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $data | Out-Null
+    $imap, $imaps, $smtp = FreePorts 3
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText((Join-Path $data 'config.json'), "{`"imapPort`":$imap,`"imapsPort`":$imaps,`"smtpPort`":$smtp}", $utf8)
+    [System.IO.File]::WriteAllText((Join-Path $data 'preferences.json'), "{`"appearance`":`"$appearance`"}", $utf8)
+    $process = Start-Process -FilePath $exePath -ArgumentList '--data-dir', "`"$data`"" -PassThru
+    try {
+        $script:main = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } }
+        if (-not $script:main) { throw 'the window did not show' }
+        # the same place and size on every run, in front
+        [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, 1080, 760, 0x0040)
+        [void][Native.Win]::SetForegroundWindow($script:main)
+        $dpi = [Native.Win]::GetDpiForWindow($script:main)
+        Check ($dpi -eq 96) "the window is at 100 percent scaling (DPI $dpi)"
+
+        $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
+        $rows = @(0..([int][Native.Win]::SendMessage($list, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) - 1) | ForEach-Object { ListText $list $_ })
+        $missing = @($sections.Title + $groups | Where-Object { $rows -notcontains $_ })
+        Check ($rows.Count -eq 14 -and $missing.Count -eq 0) "the sidebar lists the 3 groups and 11 sections ($($rows -join ', '))"
+        $names = [Native.Win]::AccessibleNames($list)
+        Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
+        Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
+        # a client logged in for the whole pass, the count after Connections
+        $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $imap
+        $stream = $client.GetStream()
+        $login = [System.Text.Encoding]::ASCII.GetBytes("a LOGIN testuser testpass`r`n")
+        $stream.Write($login, 0, $login.Length)
+        Start-Sleep -Milliseconds 500
+
+        foreach ($section in $sections) {
+            if (-not (ClickRow $section.Title)) {
+                Check $false "the sidebar has a row $($section.Title)"
+                continue
+            }
+            Check ([bool](WaitFor { (SectionTitle) -eq $section.Title } 5)) "a click on $($section.Title) shows it ($(SectionTitle))"
+            MouseAway
+            $bitmap = Shot "win-$appearance-$($section.Id)"
+            if ($section.Id -eq 'overview') {
+                # the section's layer is light in the light pass, dark in the dark one
+                $pixel = $bitmap.GetPixel($bitmap.Width - 120, $bitmap.Height - 120)
+                $dark = ($pixel.R + $pixel.G + $pixel.B) / 3 -lt 128
+                Check ($dark -eq ($appearance -eq 'dark')) "the window is $appearance (the layer is $($pixel.R),$($pixel.G),$($pixel.B))"
+            }
+        }
+
+        Say '-- the menus'
+        [void](ClickRow 'Overview')
+        MouseAway
+        # File with Restart and Stop while the server runs, Start only while it does not
+        [Native.Win]::Press(0x46, 0x12)
+        Start-Sleep -Milliseconds 500
+        $file = @(MenuItems ([Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 0)) | Where-Object { $_.Text })
+        $words = @($file | ForEach-Object { $_.Text })
+        Check (($words -contains 'Restart server') -and ($words -contains 'Stop server') -and ($words -notcontains 'Start server') -and ($words -contains 'Exit')) "File has Restart server and Stop server ($($words -join ', '))"
+        [void](Shot "win-$appearance-menu-file" -Keep)
+        [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
+        # View > Appearance with the appearance of the pass checked
+        # (Alt+V, then A for Appearance)
+        $view = [Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 1)
+        [Native.Win]::Press(0x56, 0x12)
+        Start-Sleep -Milliseconds 300
+        $items = @(MenuItems $view)
+        $words = @($items | ForEach-Object { $_.Raw })
+        Check (($words[0..3] -join '|') -eq "&Overview`tCtrl+1|&Connections`tCtrl+2|M&essages`tCtrl+3|C&lient`tCtrl+4") "View has the sections with their keys ($($words[0..3] -join ', '))"
+        Check (($words -contains '&Appearance') -and ($words -contains 'Show &messages as sent')) "View has the access keys A and M ($($words -join ', '))"
+        [Native.Win]::Press(0x41, 0)
+        Start-Sleep -Milliseconds 500
+        $appearanceMenu = [Native.Win]::GetSubMenu($view, [array]::IndexOf(@($items | ForEach-Object { $_.Text }), 'Appearance'))
+        $checked = @(MenuItems $appearanceMenu | Where-Object { $_.Checked } | ForEach-Object { $_.Text })
+        Check (($checked -join ',') -eq (Get-Culture).TextInfo.ToTitleCase($appearance)) "View > Appearance has $appearance checked ($($checked -join ','))"
+        [void](Shot "win-$appearance-menu-view" -Keep)
+        [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
+        Start-Sleep -Milliseconds 300
+        # Show messages as sent (Alt+V, M) is a check item: checked while on, off again
+        foreach ($on in $true, $false) {
+            [Native.Win]::Press(0x56, 0x12)
+            Start-Sleep -Milliseconds 300
+            [Native.Win]::Press(0x4D, 0)
+            Start-Sleep -Milliseconds 700
+            [Native.Win]::Press(0x56, 0x12)
+            Start-Sleep -Milliseconds 500
+            $asSent = @(MenuItems $view | Where-Object { $_.Text -eq 'Show messages as sent' })
+            Check ($asSent.Count -eq 1 -and $asSent[0].Checked -eq $on) "Show messages as sent is checked: $on"
+            if ($on) { [void](Shot "win-$appearance-menu-view-as-sent" -Keep) }
+            [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
+            Start-Sleep -Milliseconds 300
+        }
+
+        if ($appearance -eq 'light') {
+            Say '-- the keyboard'
+            [void][Native.Win]::SetForegroundWindow($script:main)
+            [void](ClickRow 'Overview')
+            # Ctrl+3 is Messages, Ctrl+1 Overview (shell/ui.toml)
+            [Native.Win]::Press(0x33, 0x11)
+            Check ([bool](WaitFor { (SectionTitle) -eq 'Messages' } 5)) "Ctrl+3 shows Messages ($(SectionTitle))"
+            [Native.Win]::Press(0x31, 0x11)
+            Check ([bool](WaitFor { (SectionTitle) -eq 'Overview' } 5)) "Ctrl+1 shows Overview ($(SectionTitle))"
+            # Down from Overview to Accounts, past no group title; Up again
+            [Native.Win]::Press(0x28, 0)
+            Check ([bool](WaitFor { (SectionTitle) -eq 'Accounts' } 5)) "Down in the sidebar shows Accounts ($(SectionTitle))"
+            [Native.Win]::Press(0x26, 0)
+            Check ([bool](WaitFor { (SectionTitle) -eq 'Overview' } 5)) "Up shows Overview again ($(SectionTitle))"
+            # F6 moves the keyboard to the section and back
+            $section = [Native.Win]::GetDlgItem($script:main, $IDC_SECTION)
+            [Native.Win]::Press(0x75, 0)
+            Check ([bool](WaitFor { [Native.Win]::FocusOf($script:main) -eq $section } 5)) 'F6 moves the keyboard to the section'
+            [void](Shot 'win-light-focus-section')
+            [Native.Win]::Press(0x75, 0)
+            Check ([bool](WaitFor { [Native.Win]::FocusOf($script:main) -eq $list } 5)) 'F6 moves it back to the sidebar'
+            [void](Shot 'win-light-focus-sidebar')
+
+            Say '-- Stop and Start'
+            ClickWindow ([Native.Win]::GetDlgItem($script:main, $IDC_SERVER))
+            Check ([bool](WaitFor { (StateText) -eq $uiWords.state_stopped })) "Stop stops the server ($(StateText))"
+            MouseAway
+            [void](Shot 'win-light-stopped')
+            ClickWindow ([Native.Win]::GetDlgItem($script:main, $IDC_SERVER))
+            Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "Start starts it again ($(StateText))"
+        }
+
+        # File > Exit's way: the app saves and ends
+        [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+        Check ($process.WaitForExit(15000)) 'the app ends when its window is closed'
+    } finally {
+        if ($client) { $client.Dispose(); $client = $null }
+        if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $data
+    }
+}
+} catch {
+    $script:failures += "the run stopped: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    Say "FAIL the run stopped: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+}
+$result = if ($script:failures.Count -eq 0) { 'passed' } else { "FAILED: $($script:failures -join '; ')" }
+Say $result
+Set-Content -Path (Join-Path $Out 'result.txt') -Value $result
+if ($script:failures.Count -ne 0) { exit 1 }

@@ -15,6 +15,32 @@ concurrency:
     cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+    changes:
+        name: What the change touches
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            windows: ${{ steps.areas.outputs.windows }}
+            mac: ${{ steps.areas.outputs.mac }}
+            linux: ${{ steps.areas.outputs.linux }}
+        steps:
+            # a pull request is checked out merged into its base, which is the merge's first parent
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+            - id: areas
+              env:
+                  EVENT: ${{ github.event_name }}
+                  FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+              run: |
+                  if [ "$EVENT" = pull_request ]; then
+                      git diff --name-only HEAD^1 HEAD | scripts/ci-changes.sh >>"$GITHUB_OUTPUT"
+                  else
+                      scripts/ci-changes.sh --all >>"$GITHUB_OUTPUT"
+                  fi
+                  cat "$GITHUB_OUTPUT"
+
     sidecar:
         name: Sidecar tests (Node ${{ matrix.node }}, ${{ matrix.os }})
         strategy:
@@ -39,6 +65,8 @@ jobs:
 
     windows:
         name: Build and package for Windows
+        needs: changes
+        if: needs.changes.outputs.windows == 'true'
         runs-on: windows-latest
         timeout-minutes: 30
         steps:
@@ -51,6 +79,16 @@ jobs:
             - name: Build and package
               shell: cmd
               run: scripts\win-package.cmd
+            # the package step built build\ImapKitDesktop.exe, the UI test drives it on the runner's desktop
+            - name: UI end-to-end test
+              shell: powershell
+              run: powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-win
+                  path: build/ui-e2e-win
+                  if-no-files-found: ignore
             # unsigned, the release installer is built and signed with scripts/build-installer.sh
             - name: Build the installer
               shell: pwsh
@@ -69,3 +107,91 @@ jobs:
                       dist/ImapKitDesktop-win-x64.zip
                       dist/ImapKitDesktop-Setup.exe
                   if-no-files-found: error
+
+    mac:
+        name: Mac app
+        needs: changes
+        if: needs.changes.outputs.mac == 'true'
+        runs-on: macos-26
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: sidecar/package-lock.json
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                      build/swift
+                      build/node
+                  key: mac-${{ hashFiles('mac/Package.swift', 'mac/Sources/**', 'scripts/node-version') }}
+                  restore-keys: mac-
+            - run: brew install librsvg
+            - name: Unit tests
+              run: swift test --package-path mac --scratch-path build/swift
+            # a debug build, which reuses what the unit tests built
+            - name: UI end-to-end test
+              run: CONFIG=debug scripts/mac-ui-e2e.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-mac
+                  path: build/ui-e2e-mac
+                  if-no-files-found: ignore
+
+    linux:
+        name: Linux app (${{ matrix.arch }})
+        needs: changes
+        if: needs.changes.outputs.linux == 'true'
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - arch: x86_64
+                      runner: ubuntu-24.04
+                    - arch: arm64
+                      runner: ubuntu-24.04-arm
+        runs-on: ${{ matrix.runner }}
+        container: debian:13
+        timeout-minutes: 40
+        steps:
+            - name: Packages
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends build-essential pkg-config ca-certificates curl xz-utils git \
+                      libarchive-tools libgtk-4-dev libadwaita-1-dev librsvg2-common xvfb xauth dbus dbus-x11 \
+                      fonts-cantarell fonts-dejavu-core adwaita-icon-theme
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: scripts/node-version
+            - name: Rust
+              run: |
+                  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy --component rustfmt
+                  echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: linux
+                  key: ${{ matrix.arch }}
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: build/node
+                  key: node-${{ matrix.arch }}-${{ hashFiles('scripts/node-version') }}
+            - name: Format, clippy and unit tests
+              run: LINUX_NATIVE=1 scripts/linux-test.sh
+            - name: Build with the UI test
+              run: LINUX_NATIVE=1 TEST=1 scripts/linux-build.sh
+            - name: UI end-to-end test
+              run: LINUX_NATIVE=1 NO_BUILD=1 scripts/linux-ui-e2e.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-linux-${{ matrix.arch }}
+                  path: build/ui-e2e-linux
+                  if-no-files-found: ignore

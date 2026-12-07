@@ -1,0 +1,88 @@
+/* The server's state at the top of the sidebar, lined up with the rows of the sections under it */
+.server-status {
+    margin: 6px 12px 6px 18px;
+    min-height: 46px;
+}
+
+.status-dot {
+    min-width: 10px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.3);
+}
+
+.status-dot.running {
+    background-color: var(--success-color);
+}
+
+.status-dot.starting {
+    background-color: var(--warning-color);
+}
+
+.status-dot.failed {
+    background-color: var(--error-color);
+}
+
+/* The title of a group of sections over its first row */
+.sidebar-heading {
+    font-size: 0.85em;
+    font-weight: bold;
+    margin: 18px 12px 6px 15px;
+}
+
+.sidebar-heading.first {
+    margin-top: 6px;
+}
+
+/* The section's page: the line under its title, then the note that it is being built */
+.section-placeholder {
+    margin-top: 24px;
+}
+
+/* The appearance switcher at the top of the primary menu, as GNOME Text Editor draws its own */
+.appearance-switcher {
+    margin: 9px 6px;
+}
+
+.appearance-switcher checkbutton {
+    padding: 1px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    background-clip: content-box;
+    box-shadow: inset 0 0 0 1px alpha(currentColor, 0.2);
+}
+
+.appearance-switcher checkbutton:checked {
+    box-shadow: inset 0 0 0 2px var(--accent-bg-color);
+}
+
+.appearance-switcher checkbutton.system {
+    background-image: linear-gradient(to bottom right, #ffffff 49.99%, #222226 50.01%);
+}
+
+.appearance-switcher checkbutton.light {
+    background-color: #ffffff;
+}
+
+.appearance-switcher checkbutton.dark {
+    background-color: #222226;
+}
+
+.appearance-switcher checkbutton radio {
+    -gtk-icon-source: none;
+    border: none;
+    box-shadow: none;
+    background: none;
+    min-width: 12px;
+    min-height: 12px;
+    padding: 2px;
+    margin: 0;
+    transform: translate(27px, 14px);
+}
+
+.appearance-switcher checkbutton radio:checked {
+    -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+    background-color: var(--accent-bg-color);
+    color: var(--accent-fg-color);
+}

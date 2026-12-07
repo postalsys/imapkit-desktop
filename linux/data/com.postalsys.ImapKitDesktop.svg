@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- the ImapKit logo of shell/app-icon-mac.svg on GNOME's 128 px grid: the green square, the envelope and the check -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3aa36b"/>
+      <stop offset="1" stop-color="#236e46"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f5c3b"/>
+      <stop offset="1" stop-color="#143f28"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="112" height="108" rx="20" fill="#1a5236"/>
+  <rect x="8" y="8" width="112" height="108" rx="20" fill="url(#ground)"/>
+  <rect x="24" y="33" width="68" height="48" rx="6" fill="#ffffff"/>
+  <path d="M29.5 38.5 L58 60 L86.5 38.5" fill="none" stroke="#2e8555" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="89" cy="81" r="19" fill="url(#badge)" stroke="#ffffff" stroke-width="4"/>
+  <path d="M80.3 81 L86.8 87.5 L98.2 74.7" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

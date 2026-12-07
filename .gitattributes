@@ -2,3 +2,4 @@
 host-win/src/generated/** text eol=lf
 mac/Sources/ImapKitDesktopKit/Generated/** text eol=lf
 linux/src/generated/** text eol=lf
+shell/generated/** text eol=lf
