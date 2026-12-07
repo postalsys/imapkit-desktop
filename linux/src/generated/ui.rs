@@ -70,17 +70,22 @@ pub struct Key {
 #[derive(Clone, Copy, Debug)]
 pub struct SectionInfo {
     pub id: Section,
+    pub name: &'static str,
     pub group: Group,
     pub title: &'static str,
     pub subtitle: &'static str,
     pub icon: &'static str,
     pub key: Option<Key>,
+    pub badge: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct CommandInfo {
     pub id: Command,
+    pub name: &'static str,
     pub label: &'static str,
+    pub access_key: Option<&'static str>,
+    pub submenu_access_key: Option<&'static str>,
     pub menu: Menu,
     pub submenu: Option<&'static str>,
     pub separator_before: bool,
@@ -137,34 +142,34 @@ pub fn group_title(group: Group) -> &'static str {
 }
 
 pub const SECTIONS: &[SectionInfo] = &[
-    SectionInfo { id: Section::Overview, group: Group::Server, title: "Overview", subtitle: "Where the server listens and what to enter in an email client.", icon: "home", key: Some(Key { primary: true, shift: false, name: "1" }) },
-    SectionInfo { id: Section::Accounts, group: Group::Server, title: "Accounts", subtitle: "The test accounts, each with mailboxes of its own.", icon: "people", key: None },
-    SectionInfo { id: Section::Extensions, group: Group::Server, title: "Extensions", subtitle: "The IMAP capabilities the server advertises. Turn off what a client must cope without.", icon: "puzzle_piece", key: None },
-    SectionInfo { id: Section::Limits, group: Group::Server, title: "Limits & ID", subtitle: "How far the server lets a client go, and what it says about itself.", icon: "gauge", key: None },
-    SectionInfo { id: Section::Faults, group: Group::Server, title: "Faults", subtitle: "Make the server misbehave on purpose, to test how a client copes.", icon: "bug", key: None },
-    SectionInfo { id: Section::Smtp, group: Group::Server, title: "SMTP", subtitle: "Rules of the SMTP server, to test how a client handles refused mail.", icon: "mail_arrow_up", key: None },
-    SectionInfo { id: Section::Oauth, group: Group::Server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", icon: "key", key: None },
-    SectionInfo { id: Section::Rest, group: Group::Server, title: "REST API", subtitle: "Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", icon: "code", key: None },
-    SectionInfo { id: Section::Connections, group: Group::Activity, title: "Connections", subtitle: "The IMAP and SMTP sessions and everything they send.", icon: "plug_connected", key: Some(Key { primary: true, shift: false, name: "2" }) },
-    SectionInfo { id: Section::Messages, group: Group::Activity, title: "Messages", subtitle: "The mailboxes of the test accounts, and the Outbox of mail clients sent.", icon: "mail", key: Some(Key { primary: true, shift: false, name: "3" }) },
-    SectionInfo { id: Section::Client, group: Group::Tools, title: "Client", subtitle: "Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", icon: "window_console", key: Some(Key { primary: true, shift: false, name: "4" }) },
+    SectionInfo { id: Section::Overview, name: "overview", group: Group::Server, title: "Overview", subtitle: "Where the server listens and what to enter in an email client.", icon: "home", key: Some(Key { primary: true, shift: false, name: "1" }), badge: None },
+    SectionInfo { id: Section::Accounts, name: "accounts", group: Group::Server, title: "Accounts", subtitle: "The test accounts, each with mailboxes of its own.", icon: "people", key: None, badge: None },
+    SectionInfo { id: Section::Extensions, name: "extensions", group: Group::Server, title: "Extensions", subtitle: "The IMAP capabilities the server advertises. Turn off what a client must cope without.", icon: "puzzle_piece", key: None, badge: None },
+    SectionInfo { id: Section::Limits, name: "limits", group: Group::Server, title: "Limits & ID", subtitle: "How far the server lets a client go, and what it says about itself.", icon: "gauge", key: None, badge: None },
+    SectionInfo { id: Section::Faults, name: "faults", group: Group::Server, title: "Faults", subtitle: "Make the server misbehave on purpose, to test how a client copes.", icon: "bug", key: None, badge: None },
+    SectionInfo { id: Section::Smtp, name: "smtp", group: Group::Server, title: "SMTP", subtitle: "Rules of the SMTP server, to test how a client handles refused mail.", icon: "mail_arrow_up", key: None, badge: None },
+    SectionInfo { id: Section::Oauth, name: "oauth", group: Group::Server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", icon: "key", key: None, badge: None },
+    SectionInfo { id: Section::Rest, name: "rest", group: Group::Server, title: "REST API", subtitle: "Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", icon: "code", key: None, badge: None },
+    SectionInfo { id: Section::Connections, name: "connections", group: Group::Activity, title: "Connections", subtitle: "The IMAP and SMTP sessions and everything they send.", icon: "plug_connected", key: Some(Key { primary: true, shift: false, name: "2" }), badge: Some("openSessions") },
+    SectionInfo { id: Section::Messages, name: "messages", group: Group::Activity, title: "Messages", subtitle: "The mailboxes of the test accounts, and the Outbox of mail clients sent.", icon: "mail", key: Some(Key { primary: true, shift: false, name: "3" }), badge: Some("outboxUnread") },
+    SectionInfo { id: Section::Client, name: "client", group: Group::Tools, title: "Client", subtitle: "Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", icon: "window_console", key: Some(Key { primary: true, shift: false, name: "4" }), badge: None },
 ];
 
 pub const COMMANDS: &[CommandInfo] = &[
-    CommandInfo { id: Command::StartServer, label: "Start server", menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("stopped"), key: Some(Key { primary: true, shift: false, name: "R" }) },
-    CommandInfo { id: Command::RestartServer, label: "Restart server", menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("running"), key: Some(Key { primary: true, shift: false, name: "R" }) },
-    CommandInfo { id: Command::StopServer, label: "Stop server", menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("running"), key: Some(Key { primary: true, shift: false, name: "period" }) },
-    CommandInfo { id: Command::ImportMailboxes, label: "Import mailboxes\u{2026}", menu: Menu::File, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::ExportMailboxes, label: "Export mailboxes\u{2026}", menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::ResetMailboxes, label: "Reset mailboxes\u{2026}", menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::Quit, label: "Quit", menu: Menu::File, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: false, name: "Q" }) },
-    CommandInfo { id: Command::AppearanceSystem, label: "System", menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("system"), needs: None, key: None },
-    CommandInfo { id: Command::AppearanceLight, label: "Light", menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("light"), needs: None, key: None },
-    CommandInfo { id: Command::AppearanceDark, label: "Dark", menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("dark"), needs: None, key: None },
-    CommandInfo { id: Command::MessagesAsSent, label: "Show messages as sent", menu: Menu::View, submenu: None, separator_before: true, check_preference: Some("messagesAsSent"), check_value: Some("true"), needs: None, key: None },
-    CommandInfo { id: Command::CheckUpdates, label: "Check for updates\u{2026}", menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::ThirdPartyNotices, label: "Third-party notices", menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::About, label: "About ImapKit Desktop", menu: Menu::Help, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::StartServer, name: "start_server", label: "Start server", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("stopped"), key: Some(Key { primary: true, shift: false, name: "R" }) },
+    CommandInfo { id: Command::RestartServer, name: "restart_server", label: "Restart server", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("running"), key: Some(Key { primary: true, shift: false, name: "R" }) },
+    CommandInfo { id: Command::StopServer, name: "stop_server", label: "Stop server", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: Some("running"), key: Some(Key { primary: true, shift: false, name: "period" }) },
+    CommandInfo { id: Command::ImportMailboxes, name: "import_mailboxes", label: "Import mailboxes\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::ExportMailboxes, name: "export_mailboxes", label: "Export mailboxes\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::ResetMailboxes, name: "reset_mailboxes", label: "Reset mailboxes\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::Quit, name: "quit", label: "Quit", access_key: None, submenu_access_key: None, menu: Menu::File, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: false, name: "Q" }) },
+    CommandInfo { id: Command::AppearanceSystem, name: "appearance_system", label: "System", access_key: None, submenu_access_key: Some("A"), menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("system"), needs: None, key: None },
+    CommandInfo { id: Command::AppearanceLight, name: "appearance_light", label: "Light", access_key: None, submenu_access_key: Some("A"), menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("light"), needs: None, key: None },
+    CommandInfo { id: Command::AppearanceDark, name: "appearance_dark", label: "Dark", access_key: None, submenu_access_key: Some("A"), menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("dark"), needs: None, key: None },
+    CommandInfo { id: Command::MessagesAsSent, name: "messages_as_sent", label: "Show messages as sent", access_key: Some("M"), submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: true, check_preference: Some("messagesAsSent"), check_value: Some("true"), needs: None, key: None },
+    CommandInfo { id: Command::CheckUpdates, name: "check_updates", label: "Check for updates\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::ThirdPartyNotices, name: "third_party_notices", label: "Third-party notices", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::About, name: "about", label: "About ImapKit Desktop", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
 ];
 
 pub const PAGES: &[Page] = &[
@@ -184,7 +189,6 @@ pub mod words {
     pub const STATE_STOPPED: &str = "Stopped";
     pub const STATE_STARTING: &str = "Starting\u{2026}";
     pub const STATE_FAILED: &str = "Could not start";
-    pub const STATE_NOT_LISTENING: &str = "Not listening";
     pub const START: &str = "Start";
     pub const STOP: &str = "Stop";
     pub const RESTART: &str = "Restart";
@@ -204,4 +208,18 @@ pub mod words {
     pub const SEARCH: &str = "Search";
     pub const NO_LIMIT: &str = "No limit";
     pub const COMING_SOON: &str = "This section is being built.";
+    pub const ABOUT: &str = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
+    pub const MESSAGES_AS_SENT_NOTE: &str = "Messages keep their own colors in dark mode.";
+    pub const IMPORT_TITLE: &str = "Import mailboxes?";
+    pub const IMPORT_TEXT: &str = "The mailboxes of {account} are replaced with the ones in the file. Connected clients are disconnected.";
+    pub const IMPORT_ACTION: &str = "Import";
+    pub const RESET_TITLE: &str = "Reset mailboxes?";
+    pub const RESET_TEXT: &str = "Every message and folder of every test account is removed and the default mailboxes come back.";
+    pub const RESET_ACTION: &str = "Reset";
+    pub const CANCEL: &str = "Cancel";
+    pub const UPDATE_AVAILABLE: &str = "ImapKit Desktop {latest} is available, you have {current}.";
+    pub const UPDATE_LATEST: &str = "ImapKit Desktop {current} is the latest version.";
+    pub const UPDATE_FAILED: &str = "Could not check for updates: {error}";
+    pub const DOWNLOAD: &str = "Download";
+    pub const LATER: &str = "Later";
 }

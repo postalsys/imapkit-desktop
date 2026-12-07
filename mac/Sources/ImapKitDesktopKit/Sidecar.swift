@@ -18,18 +18,33 @@ func onMain(_ block: @escaping @MainActor () -> Void) {
     CFRunLoopWakeUp(CFRunLoopGetMain())
 }
 
-/// Splits bytes into lines: what is complete comes out, the rest waits for more
+/// Splits bytes into lines: what is complete comes out, the rest waits for more. The consumed part is cut once a
+/// read, not once a line
 struct LineBuffer {
     private var pending = Data()
 
     mutating func append(_ data: Data) -> [Data] {
         pending.append(data)
         var lines: [Data] = []
-        while let newline = pending.firstIndex(of: 0x0A) {
-            lines.append(pending.subdata(in: pending.startIndex..<newline))
-            pending.removeSubrange(pending.startIndex...newline)
+        var start = pending.startIndex
+        while let newline = pending[start...].firstIndex(of: 0x0A) {
+            lines.append(pending.subdata(in: start..<newline))
+            start = pending.index(after: newline)
+        }
+        if start > pending.startIndex {
+            pending = pending.subdata(in: start..<pending.endIndex)
         }
         return lines
+    }
+}
+
+/// The reader's side: splits the sidecar's output into lines and parses them off the main thread (the readability
+/// handler runs on one queue at a time), so the main thread gets parsed messages only
+final class SidecarReader: @unchecked Sendable {
+    private var lines = LineBuffer()
+
+    func messages(_ data: Data) -> [[String: Any]] {
+        lines.append(data).compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     }
 }
 
@@ -40,7 +55,7 @@ public final class Sidecar {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private var lines = LineBuffer()
+    private let reader = SidecarReader()
     private var nextId = 0
     private var pending: [Int: (Reply) -> Void] = [:]
     private var exited = false
@@ -62,9 +77,11 @@ public final class Sidecar {
     }
 
     public func start() throws {
+        let reader = self.reader
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            onMain { self?.receive(data) }
+            let messages = reader.messages(handle.availableData)
+            guard !messages.isEmpty else { return }
+            onMain { self?.receive(messages) }
         }
         process.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
@@ -112,9 +129,8 @@ public final class Sidecar {
         return exited
     }
 
-    private func receive(_ data: Data) {
-        for line in lines.append(data) {
-            guard let message = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+    private func receive(_ messages: [[String: Any]]) {
+        for message in messages {
             if let event = message["event"] as? String {
                 onEvent?(event, message["data"] as? [String: Any] ?? [:])
             } else if let id = message["id"] as? Int, let reply = pending.removeValue(forKey: id) {

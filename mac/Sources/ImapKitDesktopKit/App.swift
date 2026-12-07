@@ -29,8 +29,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     public private(set) var sidecar: Sidecar!
     public private(set) var mainWindow: MainWindowController!
     private var settingsWindow: SettingsWindowController?
-    private var sessions = Set<String>()
     private var quitting = false
+    private var appliedAppearance: Appearance?
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     public var onReady: (() -> Void)?
 
@@ -64,7 +64,6 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
             do {
                 let hello = try await sidecar.call("hello") as? [String: Any] ?? [:]
                 state.hello(hello)
-                refreshCounts()
                 onReady?()
             } catch {
                 fatal("The sidecar did not answer: \(error)")
@@ -74,33 +73,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     private func event(_ name: String, _ data: [String: Any]) {
         switch name {
-        case "status":
-            state.apply(status: data)
-        case "session":
-            guard let id = data["id"] as? String else { return }
-            if data["type"] as? String == "close" {
-                sessions.remove(id)
-            } else {
-                sessions.insert(id)
-            }
-            state.apply(openSessions: sessions.count)
-        case "store":
-            refreshCounts()
-        default:
-            break
-        }
-    }
-
-    private func refreshCounts() {
-        sidecar.send("outboxStatus") { [weak self] reply in
-            if case .success(let value) = reply, let outbox = value as? [String: Any] {
-                self?.state.apply(outboxUnread: outbox["unseen"] as? Int ?? 0)
-            }
-        }
-        sidecar.send("sessions") { [weak self] reply in
-            guard let self, case .success(let value) = reply, let list = value as? [[String: Any]] else { return }
-            self.sessions = Set(list.compactMap { $0["id"] as? String })
-            self.state.apply(openSessions: self.sessions.count)
+        case "status": state.apply(status: data)
+        case "counts": state.apply(counts: data)
+        default: break
         }
     }
 
@@ -123,7 +98,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     // MARK: - Appearance
 
+    /// Sets the app's appearance when the preference changed, not on every change of the state
     private func applyAppearance() {
+        guard appliedAppearance != state.appearance else { return }
+        appliedAppearance = state.appearance
         switch state.appearance {
         case .system: NSApp.appearance = nil
         case .light: NSApp.appearance = NSAppearance(named: .aqua)
@@ -228,7 +206,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
         // View: the sections with their keys, then the commands of the table
         let view = NSMenu(title: "View")
-        for section in sections {
+        // the sections that have keys, as on Windows; the sidebar shows them all
+        for section in sections where section.key != nil {
             let item = NSMenuItem(title: section.title, action: #selector(showSection(_:)), keyEquivalent: "")
             item.representedObject = section.id
             if let key = section.key {
@@ -326,7 +305,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private func importMailboxes() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.message = "Replace every mailbox with the ones in the file? Connected clients are disconnected."
+        panel.message = Words.importText.replacingOccurrences(of: "{account}", with: "the first test account")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         sidecar.send("importStorage", ["file": url.path]) { [weak self] reply in self?.report(reply) }
     }
@@ -341,10 +320,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     private func resetMailboxes() {
         let alert = NSAlert()
-        alert.messageText = "Reset mailboxes?"
-        alert.informativeText = "Every message and folder is removed and the default mailboxes come back."
-        alert.addButton(withTitle: "Reset")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = Words.resetTitle
+        alert.informativeText = Words.resetText
+        alert.addButton(withTitle: Words.resetAction)
+        alert.addButton(withTitle: Words.cancel)
         alert.buttons[0].hasDestructiveAction = true
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         sidecar.send("reset") { [weak self] reply in self?.report(reply) }
@@ -366,17 +345,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
             case .success(let value):
                 let update = value as? [String: Any] ?? [:]
                 if update["newer"] as? Bool == true, let latest = update["latest"] as? String {
-                    alert.informativeText = "ImapKit Desktop \(latest) is available, you have \(update["current"] as? String ?? "")."
-                    alert.addButton(withTitle: "Download")
-                    alert.addButton(withTitle: "Later")
-                    if alert.runModal() == .alertFirstButtonReturn, let link = (update["download"] ?? update["url"]) as? String, let url = URL(string: link) {
+                    alert.informativeText = Words.updateAvailable.replacingOccurrences(of: "{latest}", with: latest)
+                        .replacingOccurrences(of: "{current}", with: update["current"] as? String ?? "")
+                    alert.addButton(withTitle: Words.download)
+                    alert.addButton(withTitle: Words.later)
+                    if alert.runModal() == .alertFirstButtonReturn, let link = update["download"] as? String, let url = URL(string: link) {
                         NSWorkspace.shared.open(url)
                     }
                     return
                 }
-                alert.informativeText = "\(update["current"] as? String ?? "This") is the latest version."
+                alert.informativeText = Words.updateLatest.replacingOccurrences(of: "{current}", with: update["current"] as? String ?? "")
             case .failure(let error):
-                alert.informativeText = "Could not check for updates: \(error.message)"
+                alert.informativeText = Words.updateFailed.replacingOccurrences(of: "{error}", with: error.message)
             }
             alert.runModal()
         }
@@ -391,7 +371,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private func about() {
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: Words.appName,
-            .credits: NSAttributedString(string: "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."),
+            .credits: NSAttributedString(string: Words.about),
         ])
     }
 

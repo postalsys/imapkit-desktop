@@ -143,12 +143,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func refresh() {
         status.update(app.state)
-        // the counts of Connections and Messages
-        for section in [Section.connections, .messages] {
-            if let info = sections.first(where: { $0.id == section }) {
-                let row = outline.row(forItem: info.id as AnyObject)
-                if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
-            }
+        // the counts of the sections that show one, only when a count changed
+        for info in sections where info.badge != nil && badges[info.id] != badgeText(info) {
+            let row = outline.row(forItem: info.id as AnyObject)
+            if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
         }
     }
 
@@ -198,7 +196,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         image.contentTintColor = .controlAccentColor
         let label = NSTextField(labelWithString: info.title)
         label.lineBreakMode = .byTruncatingTail
-        let badge = NSTextField(labelWithString: badgeText(section))
+        badges[section] = badgeText(info)
+        let badge = NSTextField(labelWithString: badgeText(info))
         badge.textColor = .secondaryLabelColor
         badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         cell.imageView = image
@@ -223,15 +222,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return cell
     }
 
-    /// The number after Connections (open sessions) and Messages (unread mail in the Outbox), nothing for zero
-    private func badgeText(_ section: Section) -> String {
-        let count = switch section {
-        case .connections: app.state.openSessions
-        case .messages: app.state.outboxUnread
-        default: 0
-        }
+    /// The count a section shows after its title (its badge in the table), nothing for zero
+    private func badgeText(_ info: SectionInfo) -> String {
+        let count = info.badge.map(app.state.count) ?? 0
         return count > 0 ? "\(count)" : ""
     }
+
+    /// the counts the rows show, to redraw a row only when its count changed
+    private var badges: [Section: String] = [:]
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !selecting, let section = outline.item(atRow: outline.selectedRow) as? Section else { return }
@@ -295,17 +293,11 @@ final class ServerStatusView: NSView {
         case .running: color = .systemGreen
         case .starting: color = .systemYellow
         case .failed: color = .systemRed
-        case .notStarted, .stopped: color = .tertiaryLabelColor
+        case .stopped: color = .tertiaryLabelColor
         }
         dot.color = color
-        // always a second line, so the block keeps its height between the states
-        if case .failed(let error) = state.server {
-            detail.stringValue = error
-        } else if state.server == .running, let port = state.status["imapPort"] as? Int {
-            detail.stringValue = "IMAP \(state.status["host"] as? String ?? "127.0.0.1"):\(port)"
-        } else {
-            detail.stringValue = Words.stateNotListening
-        }
+        // the sidecar's line: where IMAP listens, why the start failed, or that it does not listen
+        detail.stringValue = state.detail
         button.title = state.server == .running ? Words.stop : Words.start
         // Start is what the user came for while the server does not run
         button.bezelColor = state.server == .running ? nil : .controlAccentColor

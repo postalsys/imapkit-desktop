@@ -93,7 +93,43 @@ for (const name of ['status', 'session', 'trace', 'store', 'log', 'oauth']) {
     server.on(name, data => send({ event: name, data }));
 }
 server.on('store', saveSoon);
+
+// the counts of the sidebars, open sessions and unread mail in the Outbox, sent at most every 250 ms when they change
+const openSessions = new Set();
+let lastCounts = null;
+let countsTimer = null;
+const counts = () => ({ openSessions: openSessions.size, outboxUnread: outbox.unseen() });
+function countsChanged() {
+    if (countsTimer) {
+        return;
+    }
+    countsTimer = setTimeout(() => {
+        countsTimer = null;
+        const now = counts();
+        if (!lastCounts || now.openSessions !== lastCounts.openSessions || now.outboxUnread !== lastCounts.outboxUnread) {
+            lastCounts = now;
+            send({ event: 'counts', data: now });
+        }
+    }, 250);
+}
+server.on('session', event => {
+    if (event.type === 'close') {
+        openSessions.delete(event.id);
+    } else {
+        openSessions.add(event.id);
+    }
+    countsChanged();
+});
+// a stopped server has no sessions
+server.on('status', status => {
+    if (!status.running && openSessions.size) {
+        openSessions.clear();
+        countsChanged();
+    }
+});
+
 outbox.on('change', changed => {
+    countsChanged();
     // a flag change comes with the messages, the GUI updates its rows without a reload
     send({ event: 'store', data: changed ? { type: 'flags', path: OUTBOX, messages: changed } : { type: 'outbox', path: OUTBOX } });
     saveSoon();
@@ -232,6 +268,7 @@ const methods = {
         config: server.config,
         defaults: DEFAULT_CONFIG,
         preferences,
+        counts: counts(),
         plugins: PLUGINS,
         quirks: QUIRKS,
         status: server.status()
@@ -307,6 +344,9 @@ const methods = {
 
     // the number of messages in the Outbox, for the folder tree
     outboxStatus: () => ({ messages: outbox.messages.length, unseen: outbox.unseen() }),
+
+    // the counts of the sidebars, also sent as the counts event when they change
+    counts: () => counts(),
 
     emptyOutbox: () => outbox.remove(outbox.messages.map(message => message.uid)),
 
@@ -570,5 +610,7 @@ send({ event: 'ready', data: { version: VERSION, dataDir } });
 
 // a mock server is useful right away, a failure (a port in use) is reported with the status event
 if (!args['no-autostart']) {
+    // starting from the first answer on, a hello before the servers listen does not see them stopped
+    server.state = 'starting';
     server.start(server.config).catch(() => false);
 }

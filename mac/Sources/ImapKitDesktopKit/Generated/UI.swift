@@ -28,16 +28,21 @@ public struct Key: Sendable {
 
 public struct SectionInfo: Sendable {
     public let id: Section
+    public let name: String
     public let group: Group
     public let title: String
     public let subtitle: String
     public let icon: String
     public let key: Key?
+    public let badge: String?
 }
 
 public struct CommandInfo: Sendable {
     public let id: Command
+    public let name: String
     public let label: String
+    public let accessKey: String?
+    public let submenuAccessKey: String?
     public let menu: Menu
     public let submenu: String?
     public let separatorBefore: Bool
@@ -84,32 +89,32 @@ public struct Page: Sendable {
 public let groupTitles: [Group: String] = [.server: "Server", .activity: "Activity", .tools: "Tools"]
 
 public let sections: [SectionInfo] = [
-    SectionInfo(id: .overview, group: .server, title: "Overview", subtitle: "Where the server listens and what to enter in an email client.", icon: "home", key: Key(primary: true, shift: false, name: "1")),
-    SectionInfo(id: .accounts, group: .server, title: "Accounts", subtitle: "The test accounts, each with mailboxes of its own.", icon: "people", key: nil),
-    SectionInfo(id: .extensions, group: .server, title: "Extensions", subtitle: "The IMAP capabilities the server advertises. Turn off what a client must cope without.", icon: "puzzle_piece", key: nil),
-    SectionInfo(id: .limits, group: .server, title: "Limits & ID", subtitle: "How far the server lets a client go, and what it says about itself.", icon: "gauge", key: nil),
-    SectionInfo(id: .faults, group: .server, title: "Faults", subtitle: "Make the server misbehave on purpose, to test how a client copes.", icon: "bug", key: nil),
-    SectionInfo(id: .smtp, group: .server, title: "SMTP", subtitle: "Rules of the SMTP server, to test how a client handles refused mail.", icon: "mail_arrow_up", key: nil),
-    SectionInfo(id: .oauth, group: .server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", icon: "key", key: nil),
-    SectionInfo(id: .rest, group: .server, title: "REST API", subtitle: "Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", icon: "code", key: nil),
-    SectionInfo(id: .connections, group: .activity, title: "Connections", subtitle: "The IMAP and SMTP sessions and everything they send.", icon: "plug_connected", key: Key(primary: true, shift: false, name: "2")),
-    SectionInfo(id: .messages, group: .activity, title: "Messages", subtitle: "The mailboxes of the test accounts, and the Outbox of mail clients sent.", icon: "mail", key: Key(primary: true, shift: false, name: "3")),
-    SectionInfo(id: .client, group: .tools, title: "Client", subtitle: "Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", icon: "window_console", key: Key(primary: true, shift: false, name: "4")),
+    SectionInfo(id: .overview, name: "overview", group: .server, title: "Overview", subtitle: "Where the server listens and what to enter in an email client.", icon: "home", key: Key(primary: true, shift: false, name: "1"), badge: nil),
+    SectionInfo(id: .accounts, name: "accounts", group: .server, title: "Accounts", subtitle: "The test accounts, each with mailboxes of its own.", icon: "people", key: nil, badge: nil),
+    SectionInfo(id: .extensions, name: "extensions", group: .server, title: "Extensions", subtitle: "The IMAP capabilities the server advertises. Turn off what a client must cope without.", icon: "puzzle_piece", key: nil, badge: nil),
+    SectionInfo(id: .limits, name: "limits", group: .server, title: "Limits & ID", subtitle: "How far the server lets a client go, and what it says about itself.", icon: "gauge", key: nil, badge: nil),
+    SectionInfo(id: .faults, name: "faults", group: .server, title: "Faults", subtitle: "Make the server misbehave on purpose, to test how a client copes.", icon: "bug", key: nil, badge: nil),
+    SectionInfo(id: .smtp, name: "smtp", group: .server, title: "SMTP", subtitle: "Rules of the SMTP server, to test how a client handles refused mail.", icon: "mail_arrow_up", key: nil, badge: nil),
+    SectionInfo(id: .oauth, name: "oauth", group: .server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", icon: "key", key: nil, badge: nil),
+    SectionInfo(id: .rest, name: "rest", group: .server, title: "REST API", subtitle: "Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", icon: "code", key: nil, badge: nil),
+    SectionInfo(id: .connections, name: "connections", group: .activity, title: "Connections", subtitle: "The IMAP and SMTP sessions and everything they send.", icon: "plug_connected", key: Key(primary: true, shift: false, name: "2"), badge: "openSessions"),
+    SectionInfo(id: .messages, name: "messages", group: .activity, title: "Messages", subtitle: "The mailboxes of the test accounts, and the Outbox of mail clients sent.", icon: "mail", key: Key(primary: true, shift: false, name: "3"), badge: "outboxUnread"),
+    SectionInfo(id: .client, name: "client", group: .tools, title: "Client", subtitle: "Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", icon: "window_console", key: Key(primary: true, shift: false, name: "4"), badge: nil),
 ]
 
 public let commands: [CommandInfo] = [
-    CommandInfo(id: .startServer, label: "Start server", menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "stopped", key: Key(primary: true, shift: false, name: "R")),
-    CommandInfo(id: .restartServer, label: "Restart server", menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "running", key: Key(primary: true, shift: false, name: "R")),
-    CommandInfo(id: .stopServer, label: "Stop server", menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "running", key: Key(primary: true, shift: false, name: "period")),
-    CommandInfo(id: .importMailboxes, label: "Import mailboxes\u{2026}", menu: .file, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .exportMailboxes, label: "Export mailboxes\u{2026}", menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .resetMailboxes, label: "Reset mailboxes\u{2026}", menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .settings, label: "Settings\u{2026}", menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "comma")),
-    CommandInfo(id: .quit, label: "Quit ImapKit Desktop", menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "Q")),
-    CommandInfo(id: .messagesAsSent, label: "Show messages as sent", menu: .view, submenu: nil, separatorBefore: true, checkPreference: "messagesAsSent", checkValue: "true", needs: nil, key: nil),
-    CommandInfo(id: .checkUpdates, label: "Check for updates\u{2026}", menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .thirdPartyNotices, label: "Third-party notices", menu: .help, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .about, label: "About ImapKit Desktop", menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .startServer, name: "start_server", label: "Start server", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "stopped", key: Key(primary: true, shift: false, name: "R")),
+    CommandInfo(id: .restartServer, name: "restart_server", label: "Restart server", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "running", key: Key(primary: true, shift: false, name: "R")),
+    CommandInfo(id: .stopServer, name: "stop_server", label: "Stop server", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: "running", key: Key(primary: true, shift: false, name: "period")),
+    CommandInfo(id: .importMailboxes, name: "import_mailboxes", label: "Import mailboxes\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .exportMailboxes, name: "export_mailboxes", label: "Export mailboxes\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .resetMailboxes, name: "reset_mailboxes", label: "Reset mailboxes\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .file, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .settings, name: "settings", label: "Settings\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "comma")),
+    CommandInfo(id: .quit, name: "quit", label: "Quit ImapKit Desktop", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "Q")),
+    CommandInfo(id: .messagesAsSent, name: "messages_as_sent", label: "Show messages as sent", accessKey: "M", submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: true, checkPreference: "messagesAsSent", checkValue: "true", needs: nil, key: nil),
+    CommandInfo(id: .checkUpdates, name: "check_updates", label: "Check for updates\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .thirdPartyNotices, name: "third_party_notices", label: "Third-party notices", accessKey: nil, submenuAccessKey: nil, menu: .help, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .about, name: "about", label: "About ImapKit Desktop", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
 ]
 
 public let pages: [Page] = [
@@ -129,7 +134,6 @@ public enum Words {
     public static let stateStopped = "Stopped"
     public static let stateStarting = "Starting\u{2026}"
     public static let stateFailed = "Could not start"
-    public static let stateNotListening = "Not listening"
     public static let start = "Start"
     public static let stop = "Stop"
     public static let restart = "Restart"
@@ -149,4 +153,18 @@ public enum Words {
     public static let search = "Search"
     public static let noLimit = "No limit"
     public static let comingSoon = "This section is being built."
+    public static let about = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."
+    public static let messagesAsSentNote = "Messages keep their own colors in dark mode."
+    public static let importTitle = "Import mailboxes?"
+    public static let importText = "The mailboxes of {account} are replaced with the ones in the file. Connected clients are disconnected."
+    public static let importAction = "Import"
+    public static let resetTitle = "Reset mailboxes?"
+    public static let resetText = "Every message and folder of every test account is removed and the default mailboxes come back."
+    public static let resetAction = "Reset"
+    public static let cancel = "Cancel"
+    public static let updateAvailable = "ImapKit Desktop {latest} is available, you have {current}."
+    public static let updateLatest = "ImapKit Desktop {current} is the latest version."
+    public static let updateFailed = "Could not check for updates: {error}"
+    public static let download = "Download"
+    public static let later = "Later"
 }

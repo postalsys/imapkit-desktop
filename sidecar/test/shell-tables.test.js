@@ -109,6 +109,9 @@ const refused = [
     ['a check of a value the preference does not take', t => (t.ui.commands[2].check.value = 'sepia'), /no preference value/],
     ['an unknown menu on one platform', t => (t.ui.commands[2].mac.menu = 'window'), /unknown menu window/],
     ['a number without bounds', t => t.settings.pages[0].groups[0].rows.push({ key: 'n', kind: 'number', title: 'N' }), /min and max/],
+    ['a count that the sidecar does not send', t => (t.ui.sections[0].badge = 'unread'), /unknown count/],
+    ['an access key that is no letter', t => (t.ui.commands[0].access_key = 'Ctrl'), /access key/],
+    ['a submenu that [submenus] does not list', t => (t.ui.commands[2].submenu = 'Theme'), /does not list/],
     ['a custom group with rows', t => (t.settings.pages[0].groups[0].custom = 'list'), /custom and has rows/]
 ];
 
@@ -123,8 +126,8 @@ for (const [name, change, message] of refused) {
 test('a platform table replaces the fields of a command on that platform only', () => {
     const t = tables();
     const swift = generateSwift(t);
-    assert.match(swift, /id: \.dark, label: "Dark", menu: \.app/);
-    assert.match(generateRust(t), /id: Command::Dark, label: "Dark", menu: Menu::View/);
+    assert.match(swift, /id: \.dark, name: "dark", label: "Dark", accessKey: nil, submenuAccessKey: nil, menu: \.app/);
+    assert.match(generateRust(t), /id: Command::Dark, name: "dark", label: "Dark", access_key: None, submenu_access_key: None, menu: Menu::View/);
 });
 
 test('port defaults come from the sidecar', () => {

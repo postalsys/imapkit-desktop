@@ -20,8 +20,9 @@ export function freePort() {
 /**
  * Starts the sidecar, returns `call(method, params)`, the received events and `waitFor(predicate)`
  */
-export function startSidecar(dataDir) {
-    const child = spawn(process.execPath, [entry, '--data-dir', dataDir, '--no-autostart'], { stdio: ['pipe', 'pipe', 'inherit'] });
+export function startSidecar(dataDir, options = {}) {
+    const args = [entry, '--data-dir', dataDir].concat(options.autostart ? [] : ['--no-autostart']);
+    const child = spawn(process.execPath, args, { stdio: ['pipe', 'pipe', 'inherit'] });
     const pending = new Map();
     const events = [];
     const waiters = [];

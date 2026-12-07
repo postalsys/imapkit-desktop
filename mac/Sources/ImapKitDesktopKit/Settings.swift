@@ -23,7 +23,7 @@ final class SettingsWindowController: NSWindowController {
         asSent.title = commands.first { $0.id == .messagesAsSent }?.label ?? ""
         asSent.target = self
         asSent.action = #selector(changeAsSent)
-        let note = NSTextField(wrappingLabelWithString: "Messages keep their own colors in dark mode.")
+        let note = NSTextField(wrappingLabelWithString: Words.messagesAsSentNote)
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
