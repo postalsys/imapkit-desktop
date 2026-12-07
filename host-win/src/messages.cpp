@@ -30,15 +30,11 @@ constexpr int kFolderRow = 32;
 constexpr int kMessageRow = 60;
 // a row of the list's columns (Reading pane Bottom)
 constexpr int kColumnRow = 32;
-// the panes by the content width (docs/design.md, Messages): three panes from 1000 pixels, the folders folded into a
-// picker from 700, one pane at a time under that, 16 pixels of hysteresis between them
-constexpr int kWideFrom = 1000;
-constexpr int kMiddleFrom = 700;
-constexpr int kHysteresis = 16;
-constexpr int kFolderWidth = 200, kFolderMin = 160, kFolderMax = 280;
-constexpr int kListWidth = 320, kListMin = 260, kListMax = 480;
-constexpr int kMiddleListWidth = 300;
-constexpr int kReaderMin = 420;
+// the panes by the content width, the sizes of the panes and of the folder picker: the shared table (docs/design.md,
+// Messages)
+namespace layout = gen::messages_layout;
+// the list over a reading pane at the bottom keeps at least this much
+constexpr int kBottomListMin = 120;
 // the folders' flyout over the list in the folded layouts
 constexpr int kFlyoutWidth = 280;
 // a divider takes the mouse this far on each side of its line
@@ -75,62 +71,38 @@ struct Summary {
 // what the reading pane shows: the message, the way IMAP describes it, or its source
 enum class ReaderView { Message, Structure, Source };
 
-enum class SortKey { Date, Sender, Subject, Size, Flagged, Unread };
-
 // where the section is: the account, the folder and the open message, kept while other sections show
 struct Place {
     std::string account;
     std::string path = "INBOX";
     long long uid = -1;
-    SortKey sort = SortKey::Date;
+    gen::SortKey sort = gen::SortKey::Date;
     bool ascending = false;
     // the panes' sizes as the dividers left them (96 DPI pixels), and the list's height over a reading pane at the bottom
-    int folderWidth = kFolderWidth;
-    int listWidth = kListWidth;
+    int folderWidth = layout::kFoldersWidth;
+    int listWidth = layout::kListWidth;
     int listHeight = 0;
     // Source: its lines wrap
     bool wrapSource = true;
 };
 Place g_place;
 
-MessagesView* g_view = nullptr;
-
-// the source as the reading pane shows it: each line numbered in a dim gutter, a dim mark where a line really ends
-// (so a wrapped line shows as one), wrapped or not. The sidecar's document is a <pre> of the escaped source
-std::wstring SourceDocument(const std::wstring& html, bool wrap) {
-    size_t open = html.find(L"<pre");
-    size_t start = open == std::wstring::npos ? std::wstring::npos : html.find(L'>', open);
-    size_t end = start == std::wstring::npos ? std::wstring::npos : html.find(L"</pre>", start);
-    if (end == std::wstring::npos) {
-        return html;
-    }
-    std::wstring body = html.substr(start + 1, end - start - 1), lines;
-    for (size_t at = 0; at <= body.size();) {
-        size_t stop = body.find(L'\n', at);
-        std::wstring line = body.substr(at, stop == std::wstring::npos ? std::wstring::npos : stop - at);
-        if (!line.empty() && line.back() == L'\r') {
-            line.pop_back();
-        }
-        if (stop == std::wstring::npos && line.empty()) {
-            break;
-        }
-        lines += L"<span class=\"l\">" + line + L"</span>";
-        if (stop == std::wstring::npos) {
-            break;
-        }
-        at = stop + 1;
-    }
-    std::wstring style =
-        L"<style>.src{counter-reset:n;margin:0;font-family:\"Cascadia Mono\",Consolas,monospace;font-size:12px;line-height:16px;white-space:" + std::wstring(wrap ? L"pre-wrap" : L"pre") +
-        L";word-break:break-all}.l{display:block;position:relative;padding-left:5.5em;min-height:1.2em}"
-        L".l::before{counter-increment:n;content:counter(n);position:absolute;left:0;width:4em;text-align:right;opacity:.45;user-select:none}"
-        // a dim mark in the gutter at the start of each wrapped continuation of a line (none on its first line), so
-        // the real line ends show
-        L".l::after{content:\"\";position:absolute;left:4.4em;top:16px;bottom:0;width:12px;opacity:.45;background-repeat:repeat-y;"
-        L"background-size:12px 16px;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='16'%3E"
-        L"%3Ctext x='1' y='12' font-size='11' font-family='Segoe UI Symbol' fill='%23888'%3E%E2%86%AA%3C/text%3E%3C/svg%3E\")}</style>";
-    return html.substr(0, open) + style + L"<pre class=\"src\">" + lines + L"</pre>" + html.substr(end + 6);
+const gen::SortInfo& SortInfoOf(gen::SortKey key) {
+    return gen::kSortKeys[static_cast<size_t>(key)];
 }
+
+// a label with its access key marked: before the first letter that is the key
+std::wstring WithAccessKey(const wchar_t* label, const char* key) {
+    std::wstring text = label;
+    for (size_t at = 0; key && at < text.size(); at++) {
+        if (towlower(text[at]) == towlower(static_cast<wchar_t>(key[0]))) {
+            return text.insert(at, L"&");
+        }
+    }
+    return text;
+}
+
+MessagesView* g_view = nullptr;
 
 const wchar_t* kFolderPanelClass = L"ImapKitDesktopFolders";
 // the folder panel is a flyout over the list (a card with an edge), not a pane
@@ -353,6 +325,9 @@ struct MessagesView::Impl {
     bool narrowReader = false;
     RECT area = {};
     RECT flyoutRect = {};
+    // where the folder panel was placed last, and whether as the flyout
+    RECT placedPanel = {};
+    bool placedFolded = false;
     size_t flyoutRows = 0;  // the rows the flyout was sized for
     // a divider being dragged: 1 the folders', 2 the list's, 3 the one over a reading pane at the bottom
     int dragging = 0;
@@ -372,7 +347,8 @@ struct MessagesView::Impl {
     // the structure shown, kept to fill the Parts list again when its rows change height; the list's mode (PartsMode)
     json structureData;
     int partsMode = -1;
-    std::wstring sourceHtml;
+    // the sidecar's Source document (line numbers, wrap marks), wrapped or not as asked
+    std::wstring sourceDocument;
     Preview preview;
     RECT card = {}, folderPane = {}, listPane = {}, readerPane = {}, header = {}, remoteBar = {}, avatar = {};
     // under the selected item of each switcher, a pill in the accent color
@@ -414,14 +390,18 @@ struct MessagesView::Impl {
 
     // ---- the layout ----
 
-    // where the reading pane goes: right, bottom or off (View > Reading pane)
-    std::string ReadingPane() const {
+    // View > Reading pane (right, bottom or off) and View > Show folders, read when the preferences change
+    std::string readingPane = "right";
+    bool showFolders = true;
+    void ReadPreferences() {
         std::string pane = JsonString(TheState().preferences, "readingPane");
-        return pane == "bottom" || pane == "off" ? pane : "right";
+        readingPane = pane == "bottom" || pane == "off" ? pane : "right";
+        showFolders = TheState().preferences.value("showFolders", true);
     }
+    const std::string& ReadingPane() const { return readingPane; }
 
     // whether the folders are a pane: wide enough, and View > Show folders on
-    bool FolderPane() const { return tier == Tier::Wide && TheState().preferences.value("showFolders", true) && !focus; }
+    bool FolderPane() const { return tier == Tier::Wide && showFolders && !focus; }
 
     // whether the reading pane shows now
     bool ReaderShown() const {
@@ -436,7 +416,7 @@ struct MessagesView::Impl {
 
     // the tier for a content width, with the hysteresis: a layout changes past the line, and back only 16 pixels before it
     void UpdateTier(int width) {
-        int wide = Px(kWideFrom), middle = Px(kMiddleFrom), slack = Px(kHysteresis);
+        int wide = Px(layout::kWideFrom), middle = Px(layout::kMiddleFrom), slack = Px(layout::kHysteresis);
         switch (tier) {
             case Tier::Wide:
                 tier = width >= wide - slack ? Tier::Wide : width >= middle ? Tier::Middle : Tier::Narrow;
@@ -768,7 +748,9 @@ struct MessagesView::Impl {
 
     void LoadMessages() {
         std::string path = g_place.path, forAccount = g_place.account;
-        Call("messages", {{"path", path}}, [path, forAccount](const json& result, const std::string& error) {
+        // in the order chosen, which the sidecar sorts
+        json params = {{"path", path}, {"sort", SortInfoOf(g_place.sort).name}, {"ascending", g_place.ascending}};
+        Call("messages", params, [path, forAccount](const json& result, const std::string& error) {
             if (!g_view || path != g_place.path || forAccount != g_place.account) {
                 return;
             }
@@ -838,7 +820,7 @@ struct MessagesView::Impl {
     }
 
     // the rows of the list: the messages that match the search (every word in the sender, the subject or the
-    // recipients), in the order chosen; ties by date, newest first
+    // recipients), in the sidecar's order
     void ApplyRows(const std::vector<long long>& keep) {
         std::vector<std::wstring> words;
         std::wstring query = Lower(GetWindowString(search));
@@ -860,36 +842,6 @@ struct MessagesView::Impl {
                 rows.push_back(s);
             }
         }
-        SortKey key = g_place.sort;
-        bool ascending = g_place.ascending;
-        std::stable_sort(rows.begin(), rows.end(), [key, ascending](const Summary& a, const Summary& b) {
-            int order = 0;
-            switch (key) {
-                case SortKey::Date:
-                    order = a.received < b.received ? -1 : a.received > b.received ? 1 : 0;
-                    break;
-                case SortKey::Sender:
-                    order = _wcsicmp(a.Sender().c_str(), b.Sender().c_str());
-                    break;
-                case SortKey::Subject:
-                    order = _wcsicmp(a.subject.c_str(), b.subject.c_str());
-                    break;
-                case SortKey::Size:
-                    order = a.size < b.size ? -1 : a.size > b.size ? 1 : 0;
-                    break;
-                case SortKey::Flagged:
-                    order = a.flagged == b.flagged ? 0 : a.flagged ? 1 : -1;
-                    break;
-                case SortKey::Unread:
-                    order = a.seen == b.seen ? 0 : a.seen ? -1 : 1;
-                    break;
-            }
-            if (order == 0) {
-                // newer first, then the higher UID
-                return a.received != b.received ? a.received > b.received : a.uid > b.uid;
-            }
-            return ascending ? order < 0 : order > 0;
-        });
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         int first = -1;
@@ -953,8 +905,6 @@ struct MessagesView::Impl {
             EnableWindow(GetDlgItem(parent, id), any);
         }
         EnableWindow(GetDlgItem(parent, IDC_MSG_SAVE), one);
-        EnableWindow(GetDlgItem(parent, IDC_MSG_SOURCE), one);
-        EnableWindow(GetDlgItem(parent, IDC_MSG_STRUCTURE), one);
         // the toggles say what a click does
         bool markRead = selected.empty() || std::any_of(selected.begin(), selected.end(), [](const Summary* s) { return !s->seen; });
         ui::SetIcon(GetDlgItem(parent, IDC_MSG_READ), markRead ? "mail_read" : "mail_unread", markRead ? L"Mark as read (Ctrl+Q)" : L"Mark as unread (Ctrl+U)");
@@ -1275,30 +1225,29 @@ struct MessagesView::Impl {
 
     void SortMenu() {
         HMENU menu = CreatePopupMenu();
-        const wchar_t* names[] = {L"&Date", L"&Sender", L"S&ubject", L"Si&ze", L"&Flagged", L"U&nread"};
-        for (int i = 0; i < 6; i++) {
-            AppendMenuW(menu, MF_STRING | (static_cast<int>(g_place.sort) == i ? MF_CHECKED : 0), kSortBase + i, names[i]);
+        for (const gen::SortInfo& key : gen::kSortKeys) {
+            int i = static_cast<int>(key.id);
+            AppendMenuW(menu, MF_STRING | (g_place.sort == key.id ? MF_CHECKED : 0), kSortBase + i, WithAccessKey(key.label, key.accessKey).c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (g_place.ascending ? MF_CHECKED : 0), kAscending, L"&Ascending");
         AppendMenuW(menu, MF_STRING | (g_place.ascending ? 0 : MF_CHECKED), kDescending, L"D&escending");
         int chosen = PopUp(menu, Below(sort));
-        if (chosen >= kSortBase && chosen < kSortBase + 6) {
-            g_place.sort = static_cast<SortKey>(chosen - kSortBase);
-            // dates newest first, words from A
-            g_place.ascending = g_place.sort == SortKey::Sender || g_place.sort == SortKey::Subject;
+        if (chosen >= kSortBase && chosen < kSortBase + static_cast<int>(std::size(gen::kSortKeys))) {
+            g_place.sort = static_cast<gen::SortKey>(chosen - kSortBase);
+            // the key's own direction: dates newest first, words from A
+            g_place.ascending = SortInfoOf(g_place.sort).ascending;
         } else if (chosen == kAscending || chosen == kDescending) {
             g_place.ascending = chosen == kAscending;
         } else {
             return;
         }
         UpdateSortTitle();
-        ApplyRows(SelectedUids());
+        LoadMessages();
     }
 
     void UpdateSortTitle() {
-        const wchar_t* names[] = {L"Date", L"Sender", L"Subject", L"Size", L"Flagged", L"Unread"};
-        std::wstring text = Words(gen::words::SortBy, {{L"{key}", Lower(names[static_cast<int>(g_place.sort)])}}) + (g_place.ascending ? L" ↑" : L" ↓");
+        std::wstring text = Words(gen::words::SortBy, {{L"{key}", Lower(SortInfoOf(g_place.sort).label)}}) + (g_place.ascending ? L" ↑" : L" ↓");
         SetWindowTextW(sort, text.c_str());
     }
 
@@ -1432,13 +1381,12 @@ struct MessagesView::Impl {
         if (view == ReaderView::Message) {
             preview.Show(JsonText(message, "previewHtml"), remoteShown);
         } else if (view == ReaderView::Source && sourceUid == shownUid) {
-            preview.Show(SourceDocument(sourceHtml, g_place.wrapSource));
+            preview.Show(sourceDocument);
         } else if (view == ReaderView::Source) {
             preview.Clear();
         }
     }
 
-    // the structure or the source of the open message, when the pane shows it and it is not loaded yet
     // the structure or the source of the open message, when the pane shows it and it is not loaded yet
     void LoadView() {
         if (shownUid < 0) {
@@ -1454,19 +1402,24 @@ struct MessagesView::Impl {
             });
         }
         if (view == ReaderView::Source && sourceUid != shownUid) {
-            LoadForMessage("messageSource", [](Impl& v, long long uid, const json& result) {
-                v.sourceUid = uid;
-                v.sourceHtml = JsonText(result, "sourceHtml");
-                v.ShowDocument();
-            });
+            LoadForMessage(
+                "messageSource",
+                [](Impl& v, long long uid, const json& result) {
+                    v.sourceUid = uid;
+                    v.sourceDocument = JsonText(result, "sourceDocument");
+                    v.ShowDocument();
+                },
+                {{"wrap", g_place.wrapSource}});
         }
     }
 
     // a request about the open message; its answer is used only while that message is still open
-    void LoadForMessage(const char* method, void (*use)(Impl&, long long, const json&)) {
+    void LoadForMessage(const char* method, void (*use)(Impl&, long long, const json&), json params = json::object()) {
         long long uid = shownUid;
         std::string path = shownPath;
-        Call(method, {{"path", path}, {"uid", uid}}, [uid, path, use](const json& result, const std::string& error) {
+        params["path"] = path;
+        params["uid"] = uid;
+        Call(method, params, [uid, path, use](const json& result, const std::string& error) {
             if (!g_view || g_view->impl_->shownUid != uid || g_view->impl_->shownPath != path) {
                 return;
             }
@@ -2308,6 +2261,7 @@ void MessagesLookChanged() {
     if (g_view) {
         g_view->impl_->FollowLook();
         // the reading pane's place and the folders may have changed (View > Reading pane, Show folders)
+        g_view->impl_->ReadPreferences();
         g_view->impl_->Relayout();
     }
 }
@@ -2378,11 +2332,11 @@ bool MessagesView::Mouse(UINT message, POINT at) {
             int moved = (v.dragging == 3 ? at.y : at.x) - v.dragFrom;
             int size = MulDiv(v.dragValue + moved, 96, static_cast<int>(v.fonts.dpi));
             if (v.dragging == 1) {
-                g_place.folderWidth = std::clamp(size, kFolderMin, kFolderMax);
+                g_place.folderWidth = std::clamp(size, layout::kFoldersMin, layout::kFoldersMax);
             } else if (v.dragging == 2) {
-                g_place.listWidth = std::clamp(size, kListMin, kListMax);
+                g_place.listWidth = std::clamp(size, layout::kListMin, layout::kListMax);
             } else {
-                g_place.listHeight = std::max(120, size);
+                g_place.listHeight = std::max(kBottomListMin, size);
             }
             v.Relayout();
             return true;
@@ -2464,6 +2418,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.bodystructure = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 0, 0, parent,
                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_BODYSTRUCTURE)), GetModuleHandleW(nullptr), nullptr);
     SetFonts(fonts);
+    v.ReadPreferences();
     v.UpdateSortTitle();
     g_view = this;
     v.preview.Create(parent, [](const std::wstring& error) { ReportError(Narrow(error)); });
@@ -2553,12 +2508,12 @@ void MessagesView::Layout(const RECT& area) {
     int width = area.right - area.left;
     v.UpdateTier(width);
     v.card = area;
-    std::string pane = v.ReadingPane();
+    const std::string& pane = v.ReadingPane();
     bool folded = !v.FolderPane();
     bool listShown = !v.focus && !(v.tier == Impl::Tier::Narrow && v.narrowReader);
     bool readerShown = v.ReaderShown();
     // the folders: a pane of their width, or folded into the picker over the list
-    int folderWidth = folded ? 0 : v.Px(std::clamp(g_place.folderWidth, kFolderMin, kFolderMax));
+    int folderWidth = folded ? 0 : v.Px(std::clamp(g_place.folderWidth, layout::kFoldersMin, layout::kFoldersMax));
     RECT rest = {area.left + folderWidth, area.top, area.right, area.bottom};
     v.folderPane = {area.left, area.top, area.left + folderWidth, area.bottom};
     v.listPane = v.readerPane = {};
@@ -2570,17 +2525,18 @@ void MessagesView::Layout(const RECT& area) {
     } else if (pane == "bottom") {
         // the list over the reading pane, at the height the divider left (40 percent at first)
         int restHeight = rest.bottom - rest.top;
-        int listHeight = g_place.listHeight > 0 ? v.Px(g_place.listHeight) : restHeight * 2 / 5;
-        listHeight = std::clamp(listHeight, std::min(v.Px(200), restHeight / 2), std::max(v.Px(200), restHeight - v.Px(200)));
+        int listHeight = g_place.listHeight > 0 ? v.Px(g_place.listHeight) : restHeight * layout::kBottomListPercent / 100;
+        int readerMin = v.Px(layout::kBottomReaderMin);
+        listHeight = std::clamp(listHeight, std::min(v.Px(kBottomListMin), restHeight / 2), std::max(v.Px(kBottomListMin), restHeight - readerMin));
         v.listPane = {rest.left, rest.top, rest.right, rest.top + listHeight};
         v.readerPane = {rest.left, v.listPane.bottom, rest.right, rest.bottom};
     } else {
         // the list at its width, the reading pane the rest (at least 420 pixels, which the list and then the folders
         // give up)
-        int listWidth = v.tier == Impl::Tier::Middle ? v.Px(kMiddleListWidth) : v.Px(std::clamp(g_place.listWidth, kListMin, kListMax));
+        int listWidth = v.tier == Impl::Tier::Middle ? v.Px(layout::kMiddleListWidth) : v.Px(std::clamp(g_place.listWidth, layout::kListMin, layout::kListMax));
         int restWidth = rest.right - rest.left;
-        if (restWidth - listWidth < v.Px(kReaderMin)) {
-            listWidth = std::max(v.Px(kListMin), restWidth - v.Px(kReaderMin));
+        if (restWidth - listWidth < v.Px(layout::kReaderMin)) {
+            listWidth = std::max(v.Px(layout::kListMin), restWidth - v.Px(layout::kReaderMin));
         }
         v.listPane = {rest.left, rest.top, rest.left + listWidth, rest.bottom};
         v.readerPane = {v.listPane.right, rest.top, rest.right, rest.bottom};
@@ -2589,10 +2545,10 @@ void MessagesView::Layout(const RECT& area) {
     RECT panel = v.folderPane;
     if (folded) {
         // under the picker, clear of the list's edge
-        // as tall as its rows and 8 pixels under the last, at most 520 pixels (or the room there is), and the list
+        // as tall as its rows and 8 pixels under the last, at most the table's picker height (or the room there is), and the list
         // scrolls beyond that
         int flyoutWidth = std::min<int>(v.Px(kFlyoutWidth), width);
-        int most = std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52));
+        int most = std::min<int>(v.Px(layout::kPickerMaxHeight), area.bottom - area.top - v.Px(52));
         int rows = static_cast<int>(SendMessageW(v.folders, LB_GETCOUNT, 0, 0));
         int rowHeight = static_cast<int>(SendMessageW(v.folders, LB_GETITEMHEIGHT, 0, 0));
         int fits = v.Px(51) + std::max(0, rows) * std::max(0, rowHeight) + v.Px(8);
@@ -2606,7 +2562,12 @@ void MessagesView::Layout(const RECT& area) {
     int panelWidth = panel.right - panel.left, panelHeight = panel.bottom - panel.top;
     MoveWindow(v.account, v.Px(10), v.Px(10), panelWidth - v.Px(20), v.Px(300), TRUE);
     MoveWindow(v.folders, 1, v.Px(50), panelWidth - 2, std::max<int>(0, panelHeight - v.Px(51)), TRUE);
-    InvalidateRect(v.folderPanel, nullptr, TRUE);
+    // painted again only when it moved, grew or turned between pane and flyout
+    if (!EqualRect(&panel, &v.placedPanel) || folded != v.placedFolded) {
+        v.placedPanel = panel;
+        v.placedFolded = folded;
+        InvalidateRect(v.folderPanel, nullptr, TRUE);
+    }
     v.UpdatePicker();
     v.LayoutList(listShown && v.listPane.right > v.listPane.left, folded);
     v.Arrange();
@@ -2771,12 +2732,6 @@ bool MessagesView::Command(int id, int code) {
         case IDC_MSG_SAVE:
             v.SaveSelected();
             return true;
-        case IDC_MSG_SOURCE:
-            v.SetView(ReaderView::Source);
-            return true;
-        case IDC_MSG_STRUCTURE:
-            v.SetView(ReaderView::Structure);
-            return true;
         case IDC_MSG_VIEW:
         case IDC_MSG_VIEW + 1:
         case IDC_MSG_VIEW + 2:
@@ -2812,8 +2767,10 @@ bool MessagesView::Command(int id, int code) {
             }
             return true;
         case IDC_MSG_WRAP:
+            // the sidecar's document again, wrapped or not; the one shown stays until it comes
             g_place.wrapSource = SendMessageW(v.wrap, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            v.ShowDocument();
+            v.sourceUid = -1;
+            v.LoadView();
             return true;
         case IDC_MSG_PICTURES:
             v.ShowPictures();

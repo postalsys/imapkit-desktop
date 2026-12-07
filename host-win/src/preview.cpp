@@ -46,7 +46,8 @@ std::wstring ReaderDocument(const std::wstring& html, bool dark, bool remoteImag
     if (end == std::wstring::npos) {
         return html;
     }
-    // the source (the sidecar's pre in Courier New) in Cascadia Mono at the protocol log's size, 9 points
+    // the source (the sidecar's .src, which takes its font from --mono and --mono-size) in Cascadia Mono at the
+    // protocol log's size, 9 points
     // dark: the page on the reading pane's color, so it does not lie a shade darker under the header (a selector
     // stronger than the sidecar's html,body rule, which comes later in the head)
     wchar_t pane[80] = L"";
@@ -69,7 +70,7 @@ std::wstring ReaderDocument(const std::wstring& html, bool dark, bool remoteImag
     }
     return html.substr(0, end + 1) +
            L"<style>" + std::wstring(pane) + blocked + L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
-           L"pre[style*=\"Courier New\"]{font-family:\"Cascadia Mono\",Consolas,monospace!important;font-size:12px!important}</style>" +
+           L":root{--mono:\"Cascadia Mono\",Consolas,monospace;--mono-size:12px}</style>" +
            html.substr(end + 1);
 }
 

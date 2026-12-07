@@ -328,19 +328,15 @@ private:
                 CopyToClipboard(MainWindow(), JsonText(overview, "text"));
             }
         }));
-        group.signature = [] {
-            const json& overview = TheState().overview;
-            return overview.is_object() ? overview.value("clientSettings", json()).dump() + overview.value("accounts", json()).dump() + JsonString(overview, "account")
-                                        : std::string();
-        };
+        group.signature = [] { return std::to_string(TheState().overviewVersion); };
         group.build = [this](Group& g) {
             const json& overview = TheState().overview;
             const json settings = overview.is_object() ? overview.value("clientSettings", json::array()) : json::array();
+            const json accounts = overview.is_object() ? overview.value("accounts", json::array()) : json::array();
             for (const json& part : settings) {
                 // a group that only comes with the restart says so, dimmed
                 bool comes = part.value("pending", json(false)) == json(true);
                 std::vector<HWND> pick;
-                const json accounts = overview.is_object() ? overview.value("accounts", json::array()) : json::array();
                 if (JsonString(part, "id") == "account" && accounts.size() > 1) {
                     pick.push_back(AccountPicker(accounts, JsonString(overview, "account")));
                 }

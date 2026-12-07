@@ -18,6 +18,8 @@ struct Entry {
     // sent (C:), data (S:), info or error notes
     std::string kind;
     std::wstring text;
+    // a note's characters before its value (the sidecar's indent: "    SHA-256: "), where its wrapped rows go on
+    size_t indent = 0;
     // the entry's number: the session view appends the entries after the last one it shows
     long long seq = 0;
 };
@@ -47,8 +49,8 @@ struct Store {
 
 Store g_client;
 
-void Append(const std::string& kind, const std::wstring& text) {
-    g_client.transcript.push_back({kind, text, g_client.nextSeq++});
+void Append(const std::string& kind, const std::wstring& text, size_t indent = 0) {
+    g_client.transcript.push_back({kind, text, indent, g_client.nextSeq++});
     if (g_client.transcript.size() > kMaxLines) {
         g_client.transcript.erase(g_client.transcript.begin(), g_client.transcript.begin() + static_cast<std::ptrdiff_t>(g_client.transcript.size() - kKeptLines));
         g_client.dropped++;
@@ -58,8 +60,6 @@ void Append(const std::string& kind, const std::wstring& text) {
 const wchar_t* Marker(const std::string& kind) {
     return kind == "sent" ? L"C: " : kind == "data" ? L"S: " : kind == "error" ? L"!  " : L"   ";
 }
-
-
 
 enum { kSave = 450, kClear };
 
@@ -77,6 +77,7 @@ void ClientEvent(const json& data) {
     } else {
         // a chunk can hold several lines
         std::wstring text = JsonText(data, "text");
+        size_t indent = static_cast<size_t>(std::max<long long>(0, data.value("indent", 0LL)));
         size_t start = 0;
         while (start < text.size()) {
             size_t end = text.find(L'\n', start);
@@ -84,7 +85,7 @@ void ClientEvent(const json& data) {
             if (!line.empty() && line.back() == L'\r') {
                 line.pop_back();
             }
-            Append(type, line);
+            Append(type, line, indent);
             if (end == std::wstring::npos) {
                 break;
             }
@@ -159,20 +160,6 @@ struct ClientView::Impl {
         InvalidateRect(parent, nullptr, FALSE);
     }
 
-    // the characters of a note before its value: its leading spaces and a "Label: " (as in "    SHA-256: B6:B5:...")
-    static size_t NoteIndent(const Entry& entry) {
-        if (entry.kind != "info" && entry.kind != "error") {
-            return 0;
-        }
-        size_t start = entry.text.find_first_not_of(L' ');
-        if (start == std::wstring::npos) {
-            return 0;
-        }
-        size_t colon = entry.text.find(L": ", start);
-        bool label = colon != std::wstring::npos && colon - start <= 24 && entry.text.find(L' ', start) >= colon;
-        return label ? colon + 2 : start;
-    }
-
     // the RTF of entries: the marker (C:, S:) dim, a wrapped line on under its text, not under the marker
     std::string SessionRtf(const std::deque<Entry>& entries, long long after, bool whole) const {
         COLORREF quiet = look::Color(look::Role::GrayText), accent = look::Color(look::Role::Accent), text = look::Color(look::Role::Text),
@@ -195,7 +182,7 @@ struct ClientView::Impl {
             first = false;
             // a wrapped line goes on under the start of its words: after the marker, and for a note (the TLS details)
             // after its leading spaces and its "Label: " too
-            int hang = marker + character * static_cast<int>(NoteIndent(entry));
+            int hang = marker + character * static_cast<int>(entry.indent);
             rtf += "\\pard\\li" + std::to_string(hang) + "\\fi-" + std::to_string(hang) + " ";
             int color = entry.kind == "sent" ? 2 : entry.kind == "data" ? 3 : entry.kind == "error" ? 4 : 1;
             rtf += "\\cf1 " + Rtf(Marker(entry.kind)) + "\\cf" + std::to_string(color) + " " + Rtf(entry.text);
