@@ -274,6 +274,7 @@ final class UITest {
             let loads = view.reader.preview.finishedLoads
             view.table.selectRowIndexes([index], byExtendingSelection: false)
             await wait("the preview loads \(subject)") { view.reader.preview.finishedLoads > loads && view.reader.subjectLabel.stringValue == subject }
+            check(view.reader.preview.webView.alphaValue == 1, "the preview shows \(subject) once it loaded")
         }
         await wait("the INBOX shows the welcome message") { row(welcome) != nil }
         check(view.folders.numberOfRows >= 7, "the folder list has the mailboxes and the Outbox")
@@ -325,6 +326,25 @@ final class UITest {
             await shot(sheet, "mac-light-messages-source")
             views(NSButton.self, in: sheet.contentView!).first { $0.title == "Close" }?.performClick(nil)
             await wait("Close closes the source") { window.attachedSheet == nil }
+        }
+        view.showStructure()
+        await wait("Structure opens a sheet") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            check(text(in: sheet.contentView!).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
+            await shot(sheet, "mac-light-messages-structure")
+            if let switcher = views(NSSegmentedControl.self, in: sheet.contentView!).first {
+                switcher.selectedSegment = 1
+                _ = switcher.target?.perform(switcher.action)
+                await pause(0.3)
+                check(text(in: sheet.contentView!).contains("Subject"), "Headers lists the header fields")
+                switcher.selectedSegment = 2
+                _ = switcher.target?.perform(switcher.action)
+                await pause(0.3)
+                let list = views(NSTextView.self, in: sheet.contentView!).map(\.string).joined()
+                check(list.contains("\"TEXT\" \"HTML\""), "BODYSTRUCTURE shows the list a FETCH sends")
+            }
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Close" }?.performClick(nil)
+            await wait("Close closes the structure") { window.attachedSheet == nil }
         }
         view.openFolder("INBOX")
         await wait("back in the INBOX") { row(welcome) != nil }

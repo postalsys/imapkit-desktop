@@ -25,6 +25,7 @@ import { summarize, parseMessage, sourceDocument, readAttachment, readAttachment
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
+import { mailboxStructure, sourceStructure } from './structure.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
@@ -37,7 +38,20 @@ const SAVE_INTERVAL = 3000;
 // the plugins ImapKit has, with their --help text, for the extension list of the GUI
 const pluginHelp = readJson(path.join(path.dirname(require.resolve('imapkit/package.json')), 'dist', 'plugin-help.json'), {});
 const PLUGINS = Object.keys(pluginHelp).map(name => ({ name, help: pluginHelp[name].join(' ') }));
-const QUIRKS = Object.keys(quirks).map(name => ({ name, description: quirks[name].description }));
+// the quirk presets of ImapKit for Faults, with a title for people; "plugins" are extensions in the app
+const QUIRK_TITLES = {
+    'james-fetchgroup': 'Apache James: FetchGroup sections',
+    'james-late-fetch': 'Apache James: late FETCH responses',
+    'yahoo-quoted-sections': 'Yahoo: quoted body sections',
+    'm365-throttle': 'Microsoft 365: throttling',
+    'no-uidplus': 'No UIDPLUS',
+    'no-move': 'No MOVE'
+};
+const QUIRKS = Object.keys(quirks).map(name => ({
+    name,
+    title: QUIRK_TITLES[name] || name,
+    description: quirks[name].description.replace(/\bplugins\b/g, 'extensions')
+}));
 
 const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' }, 'no-autostart': { type: 'boolean' } } });
 const dataDir = args['data-dir'] || (process.env.APPDATA ? path.join(process.env.APPDATA, 'ImapKitDesktop') : path.join(os.homedir(), '.imapkit-desktop'));
@@ -382,6 +396,10 @@ const methods = {
     },
 
     messageSource: params => ({ sourceHtml: sourceDocument(messageOf(params.path, params.uid).raw) }),
+
+    // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
+    messageStructure: params =>
+        params.path === OUTBOX ? sourceStructure(outbox.get(params.uid).raw) : mailboxStructure(server.control, params.path, params.uid),
 
     setFlags: params =>
         params.path === OUTBOX

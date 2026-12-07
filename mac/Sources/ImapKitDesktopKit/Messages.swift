@@ -2,12 +2,8 @@
 // account pop-up over the folders (the account's mailboxes with their unread counts, then the Outbox of what clients
 // sent over SMTP), the message list (unread dot, flag, attachment, sender, subject, date, size; a search field over
 // it) and the reading pane (MessageReader). The actions run over the selection from the bar above the panes, the
-// list's context menu and the keyboard. The sidecar does the work (docs/protocol.md) and its store events refresh
-// what changed.
-//
-// TODO(structure): the Structure view (the BODYSTRUCTURE tree with each part's type, size, encoding and section
-// number, and the headers; cross-platform plan decision 13) needs imapkit's control.getMessage with the structure,
-// which comes in a later imapkit release. Add it to the reading pane's bar next to Source once the sidecar has it.
+// list's context menu and the keyboard; Structure and Source show the message the way a client and the server see it.
+// The sidecar does the work (docs/protocol.md) and its store events refresh what changed.
 import AppKit
 import UniformTypeIdentifiers
 
@@ -195,6 +191,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             actionButton("flag", icon: "flag", "Flag") { [weak self] in self?.toggleFlag() },
             actionButton("move", icon: "folder_arrow_right", "Move to") { [weak self] in self?.showMoveMenu() },
             gap(),
+            actionButton("structure", icon: "text_bullet_list_tree", "Show structure") { [weak self] in self?.showStructure() },
             actionButton("source", icon: "code", "Show source") { [weak self] in self?.showSource() },
             actionButton("save", icon: "save", "Save as .eml") { [weak self] in self?.saveSelected() },
             NSView(),
@@ -791,6 +788,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         actionButtons["read"]?.isEnabled = any
         actionButtons["flag"]?.isEnabled = any
         actionButtons["move"]?.isEnabled = any
+        actionButtons["structure"]?.isEnabled = one
         actionButtons["source"]?.isEnabled = one
         actionButtons["save"]?.isEnabled = one
         // the toggles say what a click does
@@ -931,6 +929,19 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
     }
 
+    /// The message the way IMAP describes it: its parts with their section numbers, its header fields, its BODYSTRUCTURE
+    func showStructure() {
+        guard selectedUids.count == 1, let message = selectedMessages.first, let window = view.window else { return }
+        call("messageStructure", ["path": place.path, "uid": message.uid]) { [weak self] reply in
+            guard let self else { return }
+            guard case .success(let value) = reply, let structure = value as? [String: Any] else {
+                self.app.report(reply)
+                return
+            }
+            StructureSheet(title: message.subject.isEmpty ? "(no subject)" : message.subject, structure: structure).begin(on: window)
+        }
+    }
+
     /// The keys of the list: Delete and Backspace delete, Shift-Command-U marks read or unread, Shift-Command-L flags
     private func key(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
@@ -983,6 +994,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         move.submenu = moveMenu(for: uids)
         menu.addItem(.separator())
         add("Save as .eml\u{2026}", enabled: uids.count == 1) { [weak self] in self?.saveSelected() }
+        add("Show structure", enabled: uids.count == 1) { [weak self] in self?.showStructure() }
         add("Show source", enabled: uids.count == 1) { [weak self] in self?.showSource() }
         menu.addItem(.separator())
         add(isOutbox || currentMailbox?.specialUse == "\\Trash" ? "Delete for good" : "Delete", key: "\u{8}") { [weak self] in self?.deleteSelected() }

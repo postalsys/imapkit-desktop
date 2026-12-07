@@ -163,7 +163,7 @@ jobs:
               run: |
                   apt-get update
                   apt-get install -y --no-install-recommends build-essential pkg-config ca-certificates curl xz-utils git \
-                      libarchive-tools libgtk-4-dev libadwaita-1-dev librsvg2-common xvfb xauth dbus dbus-x11 \
+                      libarchive-tools libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev librsvg2-common xvfb xauth dbus dbus-x11 \
                       fonts-cantarell fonts-dejavu-core adwaita-icon-theme
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:

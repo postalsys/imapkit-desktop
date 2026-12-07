@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gtk::{gdk, glib, graphene};
 use serde_json::{Value, json};
+use webkit::prelude::*;
 
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
@@ -361,6 +362,197 @@ impl Test {
         self.wait("Disconnect closes it", || self.shows("Not connected")).await;
     }
 
+    fn messages_view(&self) -> Option<Rc<crate::messages::MessagesView>> {
+        self.app.messages_view.borrow().upgrade()
+    }
+
+    /// Waits until the message of the reading pane has loaded
+    async fn wait_message(&self) {
+        self.wait("the message shows", || {
+            self.messages_view()
+                .is_some_and(|view| view.shown.borrow().is_some() && view.web.loaded.get())
+        })
+        .await;
+    }
+
+    /// Selects the message of the list with `subject` in its subject; false when the list has none
+    fn select_message(&self, subject: &str) -> bool {
+        let Some(view) = self.messages_view() else { return false };
+        let model = view.selection.model();
+        let Some(model) = model else { return false };
+        for index in 0..model.n_items() {
+            let found = model
+                .item(index)
+                .and_downcast::<glib::BoxedAnyObject>()
+                .is_some_and(|object| object.borrow::<crate::mail::Summary>().subject.contains(subject));
+            if found {
+                view.selection.set_selected(index);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The messages of a folder as the sidecar has them
+    async fn folder_messages(&self, path: &str) -> Vec<Value> {
+        let Some(sidecar) = self.app.sidecar().cloned() else {
+            return Vec::new();
+        };
+        match sidecar.call("messages", json!({ "path": path })).await {
+            Ok(Value::Array(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Messages: the welcome message, mail with pictures from the internet delivered over SMTP and shown, a flag, a
+    /// delete to Trash, a new folder, New Mail
+    async fn messages(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Messages);
+        self.wait("Messages lists the welcome message in INBOX", || {
+            self.shows("Welcome to ImapKit Desktop")
+        })
+        .await;
+        self.check(self.select_message("Welcome"), "the welcome message can be selected");
+        self.wait_message().await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| view.subject.label().contains("Welcome to ImapKit Desktop")),
+            "the reading pane shows its subject",
+        );
+        self.shot("linux-light-messages-reading").await;
+
+        let smtp = self
+            .app
+            .state
+            .borrow()
+            .status
+            .get("smtpPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u16;
+        let delivered = deliver(smtp);
+        self.check(
+            delivered.is_ok(),
+            &format!("a message is delivered over SMTP {delivered:?}"),
+        );
+        self.wait("the delivered message lists", || self.shows("Remote pictures"))
+            .await;
+        self.check(
+            self.select_message("Remote pictures"),
+            "the delivered message can be selected",
+        );
+        self.wait_message().await;
+        self.wait("the pictures from the internet are blocked", || {
+            self.messages_view().is_some_and(|view| view.banner.is_revealed())
+        })
+        .await;
+        self.shot("linux-light-messages-remote").await;
+        if let Some(view) = self.messages_view() {
+            view.banner.emit_by_name::<()>("button-clicked", &[]);
+        }
+        self.wait("Show pictures lets them in", || {
+            self.messages_view()
+                .is_some_and(|view| !view.banner.is_revealed() && view.web.loaded.get())
+        })
+        .await;
+
+        // Structure: the parts with their section numbers, the header fields, the BODYSTRUCTURE
+        if let Some(view) = self.messages_view() {
+            view.structure();
+        }
+        let dialog = || {
+            descendants::<adw::Dialog>(self.app.main().window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        self.wait("Structure opens its dialog", || {
+            dialog().is_some_and(|_| self.shows("text/html"))
+        })
+        .await;
+        self.shot("linux-light-messages-structure").await;
+        let stack =
+            || dialog().and_then(|dialog| descendants::<adw::ViewStack>(dialog.upcast_ref()).into_iter().next());
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("headers");
+        }
+        self.wait("Headers lists the header fields", || self.shows("Subject"))
+            .await;
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("bodystructure");
+        }
+        self.check(
+            descendants::<gtk::TextView>(self.app.main().window.upcast_ref())
+                .iter()
+                .any(|text| {
+                    let buffer = text.buffer();
+                    buffer
+                        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                        .contains("\"TEXT\" \"HTML\"")
+                }),
+            "Structure has the BODYSTRUCTURE a FETCH sends",
+        );
+        if let Some(dialog) = dialog() {
+            dialog.close();
+        }
+        self.wait("the dialog closes", || dialog().is_none()).await;
+
+        if let Some(view) = self.messages_view() {
+            view.toggle_flag();
+        }
+        let mut flagged = false;
+        for _ in 0..50 {
+            flagged = self.folder_messages("INBOX").await.iter().any(|message| {
+                message["subject"] == "Remote pictures"
+                    && message["flags"]
+                        .as_array()
+                        .is_some_and(|flags| flags.iter().any(|f| f == "\\Flagged"))
+            });
+            if flagged {
+                break;
+            }
+            pause(200).await;
+        }
+        self.check(flagged, "Flag flags the message");
+        self.wait("the list shows the flag", || self.shows("\u{2605}")).await;
+
+        if let Some(view) = self.messages_view() {
+            view.delete();
+        }
+        let mut trashed = false;
+        for _ in 0..50 {
+            trashed = self
+                .folder_messages("Trash")
+                .await
+                .iter()
+                .any(|message| message["subject"] == "Remote pictures");
+            if trashed {
+                break;
+            }
+            pause(200).await;
+        }
+        self.check(trashed, "Delete moves the message to Trash");
+        self.wait("the list no longer shows it", || !self.shows("Remote pictures"))
+            .await;
+
+        if let Some(view) = self.messages_view() {
+            view.create_folder(None, "Test folder");
+        }
+        self.wait("a new folder lists", || self.shows("Test folder")).await;
+
+        let dialog = self.messages_view().and_then(|view| view.compose());
+        self.wait("New Mail opens its dialog", || {
+            dialog.as_ref().is_some_and(|d| d.is_mapped())
+        })
+        .await;
+        self.shot("linux-light-messages-compose").await;
+        if let Some(dialog) = dialog {
+            dialog.close();
+        }
+        // the welcome message open for the pictures of the sections
+        self.select_message("Welcome");
+        self.wait_message().await;
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
@@ -396,6 +588,7 @@ impl Test {
         self.accounts().await;
         self.connections().await;
         self.client().await;
+        self.messages().await;
 
         // a client logged in through the pictures, so Connections shows its count
         let mut client = TcpStream::connect(("127.0.0.1", self.port())).ok();
@@ -425,7 +618,13 @@ impl Test {
                     main.selected() == info.id && main.content.title() == info.title,
                     &format!("{} is shown", info.title),
                 );
+                if info.id == Section::Messages {
+                    self.wait_message().await;
+                }
                 self.shot(&format!("linux-{name}-{}", info.name)).await;
+                if info.id == Section::Messages {
+                    self.shot(&format!("linux-{name}-messages-reading")).await;
+                }
             }
             main.select(Section::Overview);
             self.shot_menu(&format!("linux-{name}-menu")).await;
@@ -441,6 +640,9 @@ impl Test {
         self.wait("a section takes the narrow window", || main.split.shows_content())
             .await;
         self.shot("linux-dark-narrow-section").await;
+        main.select(Section::Messages);
+        self.wait_message().await;
+        self.shot("linux-dark-narrow-messages").await;
         main.window.set_default_size(1040, 700);
         self.wait("the wide window shows both again", || !main.split.is_collapsed())
             .await;
@@ -560,6 +762,15 @@ async fn capture(window: &gtk::Window) -> Option<gdk::Texture> {
     }
     let snapshot = gtk::Snapshot::new();
     paint_window(window, &snapshot, width, height).await;
+    // WebKit draws its views itself: their pictures go over GTK's drawing of the window, but a dialog covers the
+    // views of the window under it
+    let dialog = descendants::<adw::Dialog>(window.upcast_ref())
+        .into_iter()
+        .find(|dialog| dialog.is_mapped());
+    let top: gtk::Widget = dialog.map_or_else(|| window.clone().upcast(), |dialog| dialog.upcast());
+    for view in descendants::<webkit::WebView>(&top) {
+        draw_web_view(&snapshot, &view, window).await;
+    }
     for popover in descendants::<gtk::Popover>(window.upcast_ref()) {
         if !popover.is_visible() {
             continue;
@@ -575,6 +786,38 @@ async fn capture(window: &gtk::Window) -> Option<gdk::Texture> {
     let node = snapshot.to_node()?;
     let renderer = window.renderer()?;
     Some(renderer.render_texture(node, Some(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32))))
+}
+
+/// A web view as WebKit draws it, where it is in the window, clipped by the scrolled windows around it
+async fn draw_web_view(snapshot: &gtk::Snapshot, view: &webkit::WebView, window: &gtk::Window) {
+    if !view.is_drawable() {
+        return;
+    }
+    let Some(bounds) = view.compute_bounds(window) else {
+        return;
+    };
+    let Ok(texture) = view
+        .snapshot_future(webkit::SnapshotRegion::Visible, webkit::SnapshotOptions::NONE)
+        .await
+    else {
+        return;
+    };
+    let mut seen = bounds;
+    let mut ancestor = view.parent();
+    while let Some(widget) = ancestor {
+        if (widget.is::<gtk::ScrolledWindow>() || widget.overflow() == gtk::Overflow::Hidden)
+            && let Some(clip) = widget.compute_bounds(window)
+        {
+            match seen.intersection(&clip) {
+                Some(inside) => seen = inside,
+                None => return,
+            }
+        }
+        ancestor = widget.parent();
+    }
+    snapshot.push_clip(&seen);
+    snapshot.append_texture(&texture, &bounds);
+    snapshot.pop();
 }
 
 /// Where a popover is in its window: under the middle of the widget it points to, kept inside the window
@@ -610,4 +853,50 @@ async fn paint_window(window: &gtk::Window, snapshot: &gtk::Snapshot, width: i32
     clock.disconnect(handler);
     let image = taken.take().unwrap_or_else(paint);
     image.snapshot(snapshot, width as f64, height as f64);
+}
+
+/// Delivers a message with a picture from the internet to the app's SMTP server, as a client without a login does
+fn deliver(port: u16) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader};
+    let stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream;
+    // a reply: its lines up to the one with a space after the code
+    let mut reply = || -> std::io::Result<String> {
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            if line.len() < 4 || line.as_bytes()[3] == b' ' {
+                return Ok(line);
+            }
+        }
+    };
+    let expect = |code: &str, reply: String| {
+        if reply.starts_with(code) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(reply))
+        }
+    };
+    expect("220", reply()?)?;
+    let message = "From: Sender <sender@example.com>\r\nTo: testuser@example.com\r\nSubject: Remote pictures\r\n\
+        MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" \
+        height=\"64\"></p>\r\n.\r\n";
+    for (command, code) in [
+        ("EHLO e2e.local\r\n", "250"),
+        ("MAIL FROM:<sender@example.com>\r\n", "250"),
+        ("RCPT TO:<testuser@example.com>\r\n", "250"),
+        ("DATA\r\n", "354"),
+    ] {
+        writer.write_all(command.as_bytes())?;
+        expect(code, reply()?)?;
+    }
+    writer.write_all(message.as_bytes())?;
+    expect("250", reply()?)?;
+    writer.write_all(b"QUIT\r\n")?;
+    Ok(())
 }

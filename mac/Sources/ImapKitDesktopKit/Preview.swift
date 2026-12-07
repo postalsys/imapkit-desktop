@@ -41,6 +41,8 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var messagesAsSent = false
     private var appliedAsSent: Bool?
     private var generation = 0
+    /// The load of the document being shown, the web view shows once it finished
+    private var pending: WKNavigation?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -57,8 +59,9 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = false
         webView.allowsLinkPreview = false
-        // the view's layer shows through until the document paints (drawsBackground has no public setter on macOS)
-        webView.setValue(false, forKey: "drawsBackground")
+        // until a document has painted the web view stays invisible and the view's layer, in the look's color, shows
+        // through: WKWebView paints white before its first frame and macOS has no public way to turn that off
+        webView.alphaValue = 0
         webView.setAccessibilityLabel("Message")
         view.wantsLayer = true
         view.onChange = { [weak self] in self?.updateBackground() }
@@ -100,12 +103,13 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
             let controller = self.webView.configuration.userContentController
             controller.removeAllContentRuleLists()
             // without the rules nothing is shown: the preview never loads a message unprotected
+            self.webView.alphaValue = 0
             guard let list else {
-                self.webView.loadHTMLString("", baseURL: nil)
+                self.pending = self.webView.loadHTMLString("", baseURL: nil)
                 return
             }
             controller.add(list)
-            self.webView.loadHTMLString(readerDocument(html), baseURL: nil)
+            self.pending = self.webView.loadHTMLString(readerDocument(html), baseURL: nil)
         }
     }
 
@@ -153,8 +157,23 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if navigation === pending { reveal() }
         finishedLoads += 1
         onFinish?()
+    }
+
+    /// A load that failed still shows what the web view has, rather than an empty pane
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if navigation === pending { reveal() }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if navigation === pending { reveal() }
+    }
+
+    private func reveal() {
+        pending = nil
+        webView.alphaValue = 1
     }
 
     /// No new windows: a link with a target opens outside like any other

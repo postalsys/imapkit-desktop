@@ -73,6 +73,12 @@ describe('sidecar features', () => {
     it('lists the quirk presets of imapkit', async () => {
         const hello = await sidecar.call('hello');
         assert.ok(hello.quirks.some(quirk => quirk.name === 'm365-throttle' && quirk.description));
+        // every quirk has a title for people, and the app's word for plugins
+        assert.ok(
+            hello.quirks.every(quirk => quirk.title && quirk.title !== quirk.name),
+            'a quirk of imapkit has no title'
+        );
+        assert.ok(hello.quirks.every(quirk => !/\bplugins\b/.test(quirk.description)));
     });
 
     it('lists Inbox first, then the special folders, then the rest by name', async () => {
@@ -115,6 +121,11 @@ describe('sidecar features', () => {
         assert.strictEqual(summary.received, '2026-10-22T11:05:00.000Z');
         const { sourceHtml } = await sidecar.call('messageSource', { path: 'Junk', uid });
         assert.match(sourceHtml, /&lt;bob@example.com&gt;/);
+        const { bodystructure, structure, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
+        assert.match(bodystructure, /^\("TEXT" "PLAIN"/);
+        assert.deepStrictEqual([structure.part, structure.type, structure.lines], ['1', 'text/plain', 1]);
+        assert.deepStrictEqual(headers[0], { name: 'From', value: '"Bob, Jr." <bob@example.com>' });
+        await assert.rejects(sidecar.call('messageStructure', { path: 'Junk', uid: 9999 }));
     });
 
     it('reports flag changes with the messages', async () => {

@@ -15,10 +15,14 @@ use crate::client::{ClientStore, ClientView};
 use crate::connections::{ConnectionsStore, ConnectionsView};
 use crate::generated::{COMMANDS, Command, Menu, PAGES, SECTIONS, Section, words};
 use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
+use crate::messages::{MessagesState, MessagesView};
 use crate::sections::SectionContent;
 use crate::sidecar::Sidecar;
 use crate::state::{AppState, Appearance, Counts, Preferences, ServerState};
 use crate::window::{MainWindow, SectionView};
+
+/// Hears the sidecar's store events
+pub type StoreListener = Rc<dyn Fn(&Value)>;
 
 pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
 
@@ -64,6 +68,12 @@ pub struct App {
     pub connections: Rc<ConnectionsStore>,
     /// The plaintext client's session, kept while other sections show
     pub client: Rc<ClientStore>,
+    /// What Messages shows, so it comes back there
+    pub messages: RefCell<MessagesState>,
+    /// The Messages view shown, for the UI test
+    pub messages_view: RefCell<std::rc::Weak<MessagesView>>,
+    /// Hears the sidecar's store events while Messages shows
+    pub on_store: RefCell<Option<StoreListener>>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -84,6 +94,9 @@ impl App {
             overview_again: Cell::new(false),
             connections: Rc::default(),
             client: Rc::default(),
+            messages: RefCell::default(),
+            messages_view: RefCell::default(),
+            on_store: RefCell::default(),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -145,6 +158,11 @@ impl App {
             let app = weak.upgrade()?;
             if info.id == Section::Connections {
                 return Some(ConnectionsView::new(&app) as Rc<dyn SectionView>);
+            }
+            if info.id == Section::Messages {
+                let view = MessagesView::new(&app);
+                app.messages_view.replace(Rc::downgrade(&view));
+                return Some(view as Rc<dyn SectionView>);
             }
             if info.id == Section::Client {
                 return Some(ClientView::new(&app) as Rc<dyn SectionView>);
@@ -292,6 +310,12 @@ impl App {
             "trace" => self.connections.trace(data),
             "session" => self.connections.session(data),
             "client" => self.client.event(data),
+            "store" => {
+                let listener = self.on_store.borrow().clone();
+                if let Some(listener) = listener {
+                    listener(data);
+                }
+            }
             "counts" => {
                 self.state.borrow_mut().counts = Counts::from_value(data);
                 self.refresh_counts();
@@ -491,6 +515,9 @@ impl App {
             if let (Some(app), Ok(preferences)) = (weak.upgrade(), reply) {
                 app.state.borrow_mut().preferences = Preferences::from_value(&preferences);
                 app.refresh_preferences();
+                if let Some(main) = app.main.get() {
+                    main.refresh_section();
+                }
             }
         });
     }
