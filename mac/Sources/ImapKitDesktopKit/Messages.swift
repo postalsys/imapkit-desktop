@@ -218,7 +218,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     func setFocus(_ focus: Bool) {
         layout.set(focus: focus)
         updateNavigation()
-        if !focus { view.window?.makeFirstResponder(table) }
+        // the keys go to the message in focus mode (Up and Down step through the list), back to the list after it;
+        // never to the app's sidebar, whose arrows would change the section
+        view.window?.makeFirstResponder(focus ? reader.preview.webView : table)
     }
 
     /// The way back: out of focus mode, or from the reading pane to the list in the narrow tier

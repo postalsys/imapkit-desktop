@@ -484,13 +484,32 @@ final class UITest {
         check(text(in: view.reader.view).contains { $0.contains("mock@imapkit.local") }, "the header shows the sender's address")
         check(abs(app.mainWindow.sidebar.view.frame.width - 220) < 2, "focus mode leaves the sidebar at 220 points")
         check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line in focus mode")
+        // the keys are the message's, not the sidebar's: Up and Down step through the list
+        let responder = window.firstResponder as? NSView
+        check(responder?.isDescendant(of: app.mainWindow.sidebar.view) != true && responder?.isDescendant(of: view.reader.view) == true,
+              "focus mode gives the keys to the reading pane")
+        func press(_ keyCode: UInt16) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                         isARepeat: false, keyCode: keyCode)!
+            NSApp.sendEvent(event)
+        }
+        let focused = view.selectedUids.first
+        let focusedIndex = focused.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? 0
+        let stepKey: UInt16 = focusedIndex > 0 ? 126 : 125
+        press(stepKey)
+        await wait("an arrow key steps to another message in focus mode") { view.selectedUids.first != focused && view.layout.focus }
+        press(stepKey == 126 ? 125 : 126)
+        await wait("the other arrow key steps back") { view.selectedUids.first == focused }
+        check(app.mainWindow.selectedSection == .messages, "the arrow keys leave the section as it is")
         let step = { (label: String) in self.views(NSButton.self, in: view.reader.view).first { $0.accessibilityLabel() == label }?.isEnabled }
         let index = view.selectedUids.first.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? -1
         check(step("Previous message") == (index > 0) && step("Next message") == (index < view.rows.count - 1),
               "focus mode steps only within the list (\(index + 1) of \(view.rows.count))")
         await shot(window, "mac-light-messages-focus")
-        view.goBack()
+        press(53)
         await wait("Esc leaves focus mode") { !view.layout.focus }
+        check(window.firstResponder === view.table, "Esc gives the keys back to the list")
 
         // the reading pane under the list
         app.setPreferences(["readingPane": "bottom"])
