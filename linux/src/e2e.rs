@@ -689,21 +689,8 @@ impl Test {
             view.mode.set_active_name(Some("message"));
         }
 
-        if let Some(view) = self.messages_view() {
-            view.toggle_flag();
-        }
-        self.wait_for("Flag flags the message", || async {
-            self.folder_messages("INBOX").await.iter().any(|message| {
-                message["subject"] == "Remote pictures"
-                    && message["flags"]
-                        .as_array()
-                        .is_some_and(|flags| flags.iter().any(|f| f == "\\Flagged"))
-            })
-        })
-        .await;
-
-        self.wait("the list shows the flag", || self.shows("\u{2605}")).await;
-
+        // the data of the other platforms' tests: the remote message deleted, the welcome message flagged, a
+        // "Test results" folder and an unread "Notes from the test"
         if let Some(view) = self.messages_view() {
             view.delete();
         }
@@ -714,15 +701,33 @@ impl Test {
                 .any(|message| message["subject"] == "Remote pictures")
         })
         .await;
-
         self.wait("the list no longer shows it", || !self.shows("Remote pictures"))
             .await;
 
+        self.check(
+            self.select_message("Welcome"),
+            "the welcome message can be selected again",
+        );
+        self.wait_message().await;
         if let Some(view) = self.messages_view() {
-            view.create_folder(None, "Test folder");
+            view.toggle_flag();
+        }
+        self.wait_for("Flag flags the message", || async {
+            self.folder_messages("INBOX").await.iter().any(|message| {
+                message["subject"] == "Welcome to ImapKit Desktop"
+                    && message["flags"]
+                        .as_array()
+                        .is_some_and(|flags| flags.iter().any(|f| f == "\\Flagged"))
+            })
+        })
+        .await;
+        self.wait("the list shows the flag", || self.shows("\u{2605}")).await;
+
+        if let Some(view) = self.messages_view() {
+            view.create_folder(None, "Test results");
         }
         self.wait("a new folder lists", || {
-            self.messages_view().is_some_and(|view| view.has_folder("Test folder"))
+            self.messages_view().is_some_and(|view| view.has_folder("Test results"))
         })
         .await;
 
@@ -731,13 +736,50 @@ impl Test {
             dialog.as_ref().is_some_and(|d| d.is_mapped())
         })
         .await;
-        self.shot("linux-light-messages-compose").await;
-        if let Some(dialog) = dialog {
-            dialog.close();
+        if let Some(dialog) = &dialog {
+            let entry = |name: &str| {
+                descendants::<adw::EntryRow>(dialog.upcast_ref())
+                    .into_iter()
+                    .find(|row| row.widget_name() == name)
+            };
+            if let Some(to) = entry("to") {
+                to.set_text("Alice Example <alice@example.com>");
+            }
+            if let Some(subject) = entry("subject") {
+                subject.set_text("Notes from the test");
+            }
+            if let Some(body) = descendants::<gtk::TextView>(dialog.upcast_ref())
+                .into_iter()
+                .find(|view| view.widget_name() == "body")
+            {
+                body.buffer().set_text("The client showed every folder.\n\nThanks");
+            }
         }
+        self.shot("linux-light-messages-compose").await;
+        let accept = dialog.as_ref().and_then(|dialog| {
+            descendants::<gtk::Button>(dialog.upcast_ref())
+                .into_iter()
+                .find(|button| button.widget_name() == "accept")
+        });
+        self.check(
+            accept.as_ref().and_then(|button| button.label()).as_deref() == Some("Add message"),
+            "New Mail adds with Add message",
+        );
+        if let Some(accept) = accept {
+            accept.emit_clicked();
+        }
+        self.wait("the new message lists", || {
+            self.messages_view()
+                .is_some_and(|view| view.has_message("Notes from the test"))
+        })
+        .await;
         // the welcome message open for the pictures of the sections
         self.select_message("Welcome");
         self.wait_message().await;
+        self.check(
+            self.shows("2 messages, 1 unread"),
+            "the list says how many messages and how many unread",
+        );
     }
 
     async fn run(self: Rc<Self>) {

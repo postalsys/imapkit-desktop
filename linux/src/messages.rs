@@ -38,6 +38,8 @@ pub struct MessagesState {
     pub list_width: Option<i32>,
     pub list_width_picker: Option<i32>,
     pub list_height: Option<i32>,
+    /// the list's order, one of mail::SORT_KEYS (date when None)
+    pub sort: Option<String>,
 }
 
 /// How wide the section is (docs/design.md, Messages): three panes from 1000, the folders in a picker from 700, one
@@ -175,6 +177,9 @@ pub struct MessagesView {
     /// the account and folder over the list when the folders fold away, which shows them
     pub picker: gtk::ToggleButton,
     picker_label: gtk::Label,
+    /// "2 messages, 1 unread" and the list's order under the picker
+    count_label: gtk::Label,
+    sort: gtk::MenuButton,
     /// the reading pane's way back to the list (focus mode, a narrow section), and where it is in the list
     back: gtk::Button,
     back_label: gtk::Label,
@@ -289,10 +294,8 @@ impl MessagesView {
 
         // the list: its bar (the folder picker when the folders fold away, the search, New mail, Import), then the
         // messages
-        let picker_label = gtk::Label::builder()
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(22)
-            .build();
+        // as wide as its words, up to the list's width; the chevron always shows
+        let picker_label = gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).build();
         let picker_content = gtk::Box::builder().spacing(4).build();
         picker_content.append(&picker_label);
         picker_content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
@@ -407,12 +410,35 @@ impl MessagesView {
         let list_stack = gtk::Stack::new();
         list_stack.add_named(&table_scroll, Some("list"));
         list_stack.add_named(&empty, Some("empty"));
+        // under the picker: how many messages and how many unread, and the list's order
+        let count_label = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        let sort_menu = gio::Menu::new();
+        for key in mail::SORT_KEYS {
+            let item = gio::MenuItem::new(Some(&words::SORT_BY.replace("{key}", key)), None);
+            item.set_action_and_target_value(Some("msg.sort"), Some(&key.to_variant()));
+            sort_menu.append_item(&item);
+        }
+        let sort = gtk::MenuButton::builder()
+            .menu_model(&sort_menu)
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
+        sort.update_property(&[gtk::accessible::Property::Label("Sort")]);
+        let info_line = gtk::Box::builder().spacing(6).margin_start(10).margin_end(6).build();
+        info_line.append(&count_label);
+        info_line.append(&sort);
         let list_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         // the picker on a line of its own over the search, so the account and folder show whole
         picker.set_halign(gtk::Align::Start);
         picker.set_margin_start(6);
         picker.set_margin_top(6);
         list_pane.append(&picker);
+        list_pane.append(&info_line);
         list_pane.append(&list_bar);
         list_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         list_pane.append(&list_stack);
@@ -427,7 +453,7 @@ impl MessagesView {
             ("structure", words::VIEW_STRUCTURE),
             ("source", words::VIEW_SOURCE),
         ] {
-            mode.add(adw::Toggle::builder().name(name).label(label).build());
+            mode.add(adw::Toggle::builder().name(name).label(label).tooltip(label).build());
         }
         mode.set_active_name(Some("message"));
         mode.upcast_ref::<gtk::Widget>()
@@ -435,7 +461,12 @@ impl MessagesView {
         let copy_bodystructure = icon_button("edit-copy-symbolic", words::COPY_BODYSTRUCTURE, "");
         copy_bodystructure.set_visible(false);
         let wrap_lines = gtk::ToggleButton::builder()
-            .icon_name("view-wrapped-symbolic")
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("view-wrapped-symbolic")
+                    .label("Wrap lines")
+                    .build(),
+            )
             .tooltip_text("Wrap lines")
             .active(true)
             .valign(gtk::Align::Center)
@@ -479,8 +510,8 @@ impl MessagesView {
             .spacing(2)
             .margin_top(6)
             .margin_bottom(6)
-            .margin_start(10)
-            .margin_end(8)
+            .margin_start(6)
+            .margin_end(4)
             .build();
         pane_bar.append(&back);
         pane_bar.append(&position);
@@ -574,10 +605,29 @@ impl MessagesView {
             .hexpand(true)
             .vexpand(true)
             .build();
-        let tight = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500px").expect("a condition"));
-        tight.add_setter(&flag_button, "visible", Some(&false.to_value()));
-        tight.add_setter(&read_button, "visible", Some(&false.to_value()));
+        // a reading pane under 560: Wrap lines shows its icon only; under 440 the switcher's views become icons
+        // too and the way back its arrow only. Read, Flag and Delete always stay (the later breakpoint wins, so the
+        // tighter one sets everything)
+        let wrap_label = wrap_lines.child().and_downcast::<adw::ButtonContent>();
+        let snug = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
+        let tight = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 440px").expect("a condition"));
+        for breakpoint in [&snug, &tight] {
+            if let Some(content) = &wrap_label {
+                breakpoint.add_setter(content, "label", Some(&"".to_value()));
+            }
+        }
+        for (name, icon) in [
+            ("message", "ic-mail-symbolic"),
+            ("structure", "ic-text-bullet-list-tree-symbolic"),
+            ("source", "ic-code-symbolic"),
+        ] {
+            if let Some(toggle) = mode.toggle_by_name(name) {
+                tight.add_setter(&toggle, "icon-name", Some(&icon.to_value()));
+                tight.add_setter(&toggle, "label", Some(&None::<String>.to_value()));
+            }
+        }
         tight.add_setter(&back_label, "visible", Some(&false.to_value()));
+        reader.add_breakpoint(snug);
         reader.add_breakpoint(tight);
 
         // the panes, filled by arrange(): the folders beside the rest, the list beside (or over) the reading pane, or
@@ -637,6 +687,8 @@ impl MessagesView {
             narrow_breakpoint,
             picker,
             picker_label,
+            count_label,
+            sort,
             back,
             back_label,
             position,
@@ -980,7 +1032,24 @@ impl MessagesView {
             }
         });
         group.add_action(&move_to);
+        // the list's order, kept while the app runs
+        let sort =
+            gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &self.sort_key().to_variant());
+        let weak = Rc::downgrade(self);
+        sort.connect_activate(move |action, key| {
+            let (Some(view), Some(key)) = (weak.upgrade(), key.and_then(|key| key.str().map(str::to_string))) else {
+                return;
+            };
+            action.set_state(&key.to_variant());
+            if let Some(app) = view.app() {
+                app.messages.borrow_mut().sort = Some(key);
+            }
+            view.update_sort();
+            view.fill_list();
+        });
+        group.add_action(&sort);
         self.root.insert_action_group("msg", Some(&group));
+        self.update_sort();
     }
 
     /// The reading pane's More menu: Move to, Save as .eml, Structure, Source
@@ -1165,7 +1234,7 @@ impl MessagesView {
                 self.split.set_sidebar(None::<&gtk::Widget>);
                 self.folders_paned.set_start_child(Some(&self.folder_pane));
             }
-            let width = app.messages.borrow().folders_width.unwrap_or(200).clamp(160, 280);
+            let width = in_range(app.messages.borrow().folders_width, 200, 160, 280);
             self.folders_paned.set_position(width);
         } else if self.split.sidebar().is_none() {
             self.folders_paned.set_start_child(None::<&gtk::Widget>);
@@ -1187,16 +1256,20 @@ impl MessagesView {
         } else {
             let state = app.messages.borrow();
             let (orientation, position) = match (preferences.reading_pane, tier) {
-                (ReadingPane::Bottom, _) => (gtk::Orientation::Vertical, state.list_height.unwrap_or(230).max(120)),
-                (_, Tier::Wide) => (
-                    gtk::Orientation::Horizontal,
-                    state.list_width.unwrap_or(320).clamp(260, 480),
-                ),
+                (ReadingPane::Bottom, _) => (gtk::Orientation::Vertical, in_range(state.list_height, 230, 120, 600)),
+                (_, Tier::Wide) => (gtk::Orientation::Horizontal, in_range(state.list_width, 320, 260, 480)),
                 _ => (
                     gtk::Orientation::Horizontal,
-                    state.list_width_picker.unwrap_or(300).clamp(260, 480),
+                    in_range(state.list_width_picker, 300, 260, 480),
                 ),
             };
+            // beside the reading pane the list keeps its least width
+            self.list_pane
+                .set_width_request(if orientation == gtk::Orientation::Horizontal {
+                    260
+                } else {
+                    -1
+                });
             self.reading_paned.set_orientation(orientation);
             self.reading_paned.set_start_child(Some(&self.list_pane));
             self.reading_paned.set_end_child(Some(&self.reader));
@@ -1290,11 +1363,31 @@ impl MessagesView {
         self.step_down.set_sensitive(known && at + 1 < count);
     }
 
+    /// The list's order
+    fn sort_key(&self) -> String {
+        self.app()
+            .and_then(|app| app.messages.borrow().sort.clone())
+            .unwrap_or_else(|| "date".to_string())
+    }
+
+    /// "Sort by date" on the sort button
+    fn update_sort(&self) {
+        self.sort.set_label(&words::SORT_BY.replace("{key}", &self.sort_key()));
+    }
+
     /// The picker's words: the account and the folder, "testuser · Inbox"
     fn update_picker(&self) {
         let account = self.account().unwrap_or_default();
         let folder = self.path().map(|path| self.folder_name(&path)).unwrap_or_default();
         self.picker_label.set_label(&format!("{account}  \u{b7}  {folder}"));
+    }
+
+    /// Whether the list has a message with this subject (the UI test)
+    pub fn has_message(&self, subject: &str) -> bool {
+        self.messages
+            .borrow()
+            .iter()
+            .any(|message| message.get("subject").and_then(Value::as_str) == Some(subject))
     }
 
     /// Whether the folder list has a folder of this name (the UI test)
@@ -1458,7 +1551,8 @@ impl MessagesView {
 
     /// Shows the folder's messages the search finds, newest first, and selects the one open
     fn fill_list(&self) {
-        let list = mail::listed(&self.messages.borrow(), &self.search.text());
+        let list = mail::listed(&self.messages.borrow(), &self.search.text(), &self.sort_key());
+        self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
         let uid = self.app().and_then(|app| app.messages.borrow().uid);
         self.reloading.set(true);
         let items: Vec<glib::BoxedAnyObject> = list.iter().cloned().map(glib::BoxedAnyObject::new).collect();
@@ -2042,12 +2136,13 @@ impl MessagesView {
             .left_margin(12)
             .right_margin(12)
             .build();
-        body.update_property(&[gtk::accessible::Property::Label("Message")]);
+        body.update_property(&[gtk::accessible::Property::Label("Message text")]);
+        body.set_widget_name("body");
         let text = body.clone();
         let dialog = edit_dialog(
             &app,
             &format!("New message in {}", self.folder_name(&path)),
-            "Add",
+            "Add message",
             vec![
                 Field::Text("From", "from"),
                 Field::Text("To", "to"),
@@ -2083,8 +2178,16 @@ impl MessagesView {
                 .css_classes(["card"])
                 .build();
             frame.set_overflow(gtk::Overflow::Hidden);
+            // the body's label over it, as the fields have theirs
+            let label = gtk::Label::builder()
+                .label("Message text")
+                .xalign(0.0)
+                .margin_start(12)
+                .css_classes(["dim-label", "caption"])
+                .build();
             if let Some(parent) = group.parent().and_downcast::<gtk::Box>() {
-                parent.insert_child_after(&frame, Some(&group));
+                parent.insert_child_after(&label, Some(&group));
+                parent.insert_child_after(&frame, Some(&label));
             }
         }
         dialog.set_content_width(560);
@@ -2279,6 +2382,13 @@ impl MessagesView {
             app.prompt(heading, None, current, verb, done);
         }
     }
+}
+
+/// A remembered divider, or `default` when there is none or it is out of `min..=max`
+fn in_range(remembered: Option<i32>, default: i32, min: i32, max: i32) -> i32 {
+    remembered
+        .filter(|value| (min..=max).contains(value))
+        .unwrap_or(default)
 }
 
 /// Takes a widget out of the pane or box it is in

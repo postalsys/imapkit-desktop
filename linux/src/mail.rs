@@ -115,16 +115,51 @@ impl Summary {
     }
 }
 
-/// The messages of a folder as the list shows them: newest first, those the search finds
-pub fn listed(messages: &[Value], query: &str) -> Vec<Summary> {
+/// The orders of the list: the date and the size from the largest, the sender and the subject from A
+pub const SORT_KEYS: &[&str] = &["date", "sender", "subject", "size"];
+
+/// The messages of a folder as the list shows them: those the search finds, in the order of `sort` (one of SORT_KEYS,
+/// newest first for anything else); the same key keeps the newer UID first
+pub fn listed(messages: &[Value], query: &str, sort: &str) -> Vec<Summary> {
     let mut list: Vec<Summary> = messages
         .iter()
         .filter_map(Summary::from_value)
         .filter(|summary| summary.matches(query))
         .collect();
-    // ISO dates in UTC sort as text; the same date keeps the newer UID first
-    list.sort_by(|a, b| b.received.cmp(&a.received).then(b.uid.cmp(&a.uid)));
+    let sender = |m: &Summary| {
+        if m.from_name.is_empty() {
+            m.from.to_lowercase()
+        } else {
+            m.from_name.to_lowercase()
+        }
+    };
+    list.sort_by(|a, b| {
+        let order = match sort {
+            "sender" => sender(a).cmp(&sender(b)),
+            "subject" => a.subject.to_lowercase().cmp(&b.subject.to_lowercase()),
+            "size" => b.size.cmp(&a.size),
+            // ISO dates in UTC sort as text
+            _ => b.received.cmp(&a.received),
+        };
+        order.then(b.uid.cmp(&a.uid))
+    });
     list
+}
+
+/// The line over the list: "2 messages, 1 unread"
+pub fn count_line(messages: &[Value]) -> String {
+    let unread = messages
+        .iter()
+        .filter_map(Summary::from_value)
+        .filter(|summary| !summary.seen())
+        .count();
+    let count = messages.len();
+    let total = format!("{count} message{}", if count == 1 { "" } else { "s" });
+    if unread > 0 {
+        format!("{total}, {unread} unread")
+    } else {
+        total
+    }
 }
 
 /// A folder of the folder list (the sidecar's `mailboxes`)
@@ -291,14 +326,24 @@ mod tests {
             ),
         ];
         let uids = |list: Vec<Summary>| list.into_iter().map(|s| s.uid).collect::<Vec<_>>();
-        assert_eq!(uids(listed(&messages, "")), [3, 2, 1]);
-        assert_eq!(uids(listed(&messages, "remote")), [2]);
-        assert_eq!(uids(listed(&messages, "SENDER@example")), [2]);
-        assert_eq!(uids(listed(&messages, "testuser")), [3, 2, 1]);
-        assert!(listed(&messages, "nothing").is_empty());
-        let list = listed(&messages, "");
+        assert_eq!(uids(listed(&messages, "", "date")), [3, 2, 1]);
+        assert_eq!(uids(listed(&messages, "remote", "date")), [2]);
+        assert_eq!(uids(listed(&messages, "SENDER@example", "date")), [2]);
+        assert_eq!(uids(listed(&messages, "testuser", "date")), [3, 2, 1]);
+        assert!(listed(&messages, "nothing", "date").is_empty());
+        let list = listed(&messages, "", "date");
         assert!(list[0].flagged() && !list[0].seen());
         assert!(list[2].seen());
+        let subjects = |sort| {
+            listed(&messages, "", sort)
+                .into_iter()
+                .map(|s| s.subject)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(subjects("subject"), ["Remote pictures", "Same time", "Welcome"]);
+        assert_eq!(subjects("sender")[0], "Welcome");
+        assert_eq!(count_line(&messages), "3 messages, 2 unread");
+        assert_eq!(count_line(&messages[..1]), "1 message");
         assert!(Summary::from_value(&json!({ "subject": "no uid" })).is_none());
     }
 

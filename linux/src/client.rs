@@ -45,6 +45,18 @@ pub fn chunk_lines(text: &str) -> Vec<String> {
     lines
 }
 
+/// How far a wrapped note line goes in, in characters: its leading spaces, and "Label: " when the note starts with
+/// one ("Verification error: ", "Names: "), so it goes on under the value
+pub fn note_lead(text: &str) -> usize {
+    let spaces = text.len() - text.trim_start_matches(' ').len();
+    let rest = &text[spaces..];
+    let label = rest
+        .find(": ")
+        .filter(|at| *at < 40)
+        .map_or(0, |at| rest[..at + 2].chars().count());
+    spaces + label
+}
+
 /// The state line of a `state` event
 pub fn state_text(state: &Value) -> String {
     let flag = |key: &str| state.get(key).and_then(Value::as_bool).unwrap_or(false);
@@ -484,19 +496,23 @@ impl ClientView {
             let adjustment = scroll.vadjustment();
             adjustment.value() + adjustment.page_size() >= adjustment.upper() - 20.0
         });
+        let char_width = self.session.create_pango_layout(Some("C: ")).pixel_size().0 / 3;
         for line in &lines[self.shown.get()..] {
             let mut end = buffer.end_iter();
             // a line break between lines, none after the last, so the session does not scroll past its end
             if buffer.char_count() > 0 {
                 buffer.insert(&mut end, "\n");
             }
-            buffer.insert_with_tags_by_name(&mut end, line.marker(), &["hanging", "marker"]);
-            let mut end = buffer.end_iter();
             let kind = match line.kind.as_str() {
                 "sent" | "data" | "error" => line.kind.as_str(),
                 _ => "info",
             };
-            buffer.insert_with_tags_by_name(&mut end, &line.text, &["hanging", kind]);
+            // a wrapped line goes on under its text; a note's under its value, past its spaces and "Label: "
+            let lead = line.marker().len() + if kind == "info" { note_lead(&line.text) } else { 0 };
+            let hanging = self.hanging_tag(lead as i32 * char_width);
+            buffer.insert_with_tags(&mut end, line.marker(), &[&hanging, &self.tag("marker")]);
+            let mut end = buffer.end_iter();
+            buffer.insert_with_tags(&mut end, &line.text, &[&hanging, &self.tag(kind)]);
         }
         self.shown.set(lines.len());
         if at_end {
@@ -506,17 +522,27 @@ impl ClientView {
         }
     }
 
-    /// The colors of the kinds in the look of the moment, and the hanging indent: a wrapped line goes on under the
-    /// text, not under the marker
-    fn ensure_tags(&self) {
+    /// A tag of the session by its name
+    fn tag(&self, name: &str) -> gtk::TextTag {
         let table = self.session.buffer().tag_table();
-        let tag = |name: &str| {
-            table.lookup(name).unwrap_or_else(|| {
-                let tag = gtk::TextTag::new(Some(name));
-                table.add(&tag);
-                tag
-            })
-        };
+        table.lookup(name).unwrap_or_else(|| {
+            let tag = gtk::TextTag::new(Some(name));
+            table.add(&tag);
+            tag
+        })
+    }
+
+    /// The hanging indent of `width` pixels: Pango's negative indent keeps the first line at the margin and indents
+    /// the rest
+    fn hanging_tag(&self, width: i32) -> gtk::TextTag {
+        let tag = self.tag(&format!("hanging-{width}"));
+        tag.set_indent(-width);
+        tag
+    }
+
+    /// The colors of the kinds in the look of the moment
+    fn ensure_tags(&self) {
+        let tag = |name: &str| self.tag(name);
         let dark = adw::StyleManager::default().is_dark();
         let quiet = if dark {
             gdk::RGBA::new(1.0, 1.0, 1.0, 0.5)
@@ -527,11 +553,6 @@ impl ClientView {
         tag("info").set_foreground_rgba(Some(&quiet));
         tag("sent").set_foreground(Some(if dark { "#78aeed" } else { "#1c71d8" }));
         tag("error").set_foreground(Some(if dark { "#ff7b63" } else { "#c01c28" }));
-        tag("data");
-        let width = self.session.create_pango_layout(Some("C: ")).pixel_size().0;
-        let hanging = tag("hanging");
-        // Pango's hanging indent: a negative indent keeps the first line at the margin and indents the rest
-        hanging.set_indent(-width);
     }
 }
 
@@ -561,6 +582,15 @@ mod tests {
         assert_eq!(chunk_lines("a\r\nb\nc"), ["a", "b", "c"]);
         assert_eq!(chunk_lines("\r\n"), [""]);
         assert!(chunk_lines("").len() == 1);
+    }
+
+    #[test]
+    fn notes_wrap_under_their_values() {
+        assert_eq!(note_lead("    Names: DNS:localhost"), 11);
+        assert_eq!(note_lead("    v:NotBefore: Oct  6"), 17);
+        assert_eq!(note_lead("B6:B5:66:D1"), 0);
+        assert_eq!(note_lead("   SHA-256:"), 3);
+        assert_eq!(note_lead("Connecting to 127.0.0.1:1143..."), 0);
     }
 
     #[test]

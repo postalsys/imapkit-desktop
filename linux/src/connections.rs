@@ -547,8 +547,15 @@ impl ConnectionsView {
     ) {
         let weak = Rc::downgrade(self);
         app.connections.on_change(Some(Rc::new(move || {
-            if let Some(view) = weak.upgrade() {
-                view.refresh();
+            let Some(view) = weak.upgrade() else { return };
+            // a session that opened or closed changes the counters: they follow at once, not with the timer
+            let sessions = view
+                .app
+                .upgrade()
+                .is_some_and(|app| app.connections.sessions_generation.get() != view.shown_sessions.get());
+            view.refresh();
+            if sessions {
+                view.refresh_stats();
             }
         })));
         let on = |button: &gtk::Button, act: fn(&Rc<ConnectionsView>)| {
