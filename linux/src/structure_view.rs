@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::generated::{ThemeColor, structure_colors as colors, words};
 use crate::sections::icon_button;
 use crate::structure::{
-    Part, Problem, Token, TypeColor, WireDoc, descendants, inspector_caption, parent, parts, problem_list,
-    problems_count, total_size, wire_doc, without_joiners,
+    Part, Problem, TypeColor, WireLine, WireText, image_caption, parts, problem_list, problems_count, wire_lines,
+    wire_text, without_joiners,
 };
 
 /// Reads a part's content: its section, Decoded or Raw, and what to do with the sidecar's answer
@@ -143,9 +143,10 @@ pub struct StructureEditor {
     pub inspector: Inspector,
     /// the parts, the Wire layout, and what the editor shows
     pub parts: RefCell<Vec<Part>>,
-    list: RefCell<Value>,
+    /// the sidecar's lines of Wire
+    lines: RefCell<Vec<WireLine>>,
     bodystructure: RefCell<String>,
-    doc: RefCell<WireDoc>,
+    doc: RefCell<WireText>,
     rows: RefCell<Vec<Option<gtk::ListBoxRow>>>,
     envelope_rows: RefCell<Vec<(usize, gtk::ListBoxRow, Vec<gtk::ListBoxRow>)>>,
     folded: RefCell<HashSet<usize>>,
@@ -166,6 +167,10 @@ pub struct StructureEditor {
     on_select: RefCell<Option<SelectionListener>>,
     /// the inspector's request, so an older answer does not replace a newer one
     request: Cell<u64>,
+    /// the problem count's words ("2 warnings, 1 info")
+    count_words: RefCell<String>,
+    /// the section and Raw or Decoded of the inspector's content, asked for or shown (None after another message)
+    content_key: RefCell<Option<(String, bool)>>,
     /// the section of the part selected while the next message loads, so it stays selected there
     kept_section: RefCell<Option<String>>,
 }
@@ -417,11 +422,20 @@ fn clear_list(list: &gtk::ListBox) {
     }
 }
 
-impl StructureEditor {
-    pub fn new() -> Rc<StructureEditor> {
-        ensure_style();
-        // the bar: the modes and Headers, the problem count (it opens the Problems list), then Hints, Filter, Copy and
-        // a menu with Expand all and Collapse all
+/// The editor's bar: the modes and Headers, the problem count (it opens the Problems list), then Hints, Filter, Copy
+/// and a menu with Expand all and Collapse all
+struct Bar {
+    root: gtk::Box,
+    mode: adw::ToggleGroup,
+    problems: gtk::Button,
+    hints: gtk::ToggleButton,
+    find: gtk::Button,
+    copy: gtk::Button,
+    more: gtk::MenuButton,
+}
+
+impl Bar {
+    fn new() -> Bar {
         let mode = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
         for (name, text) in [
             ("outline", words::STRUCTURE_OUTLINE),
@@ -440,11 +454,11 @@ impl StructureEditor {
         problems_content.append(&gtk::Label::builder().css_classes(["caption"]).build());
         let problems = gtk::Button::builder()
             .child(&problems_content)
-            .tooltip_text("Show problems")
+            .tooltip_text(words::SHOW_PROBLEMS)
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
-        crate::a11y::name(&problems, "Show problems");
+        crate::a11y::name(&problems, words::SHOW_PROBLEMS);
         let spacer = gtk::Box::builder().hexpand(true).build();
         let hints = gtk::ToggleButton::builder()
             .child(
@@ -488,19 +502,30 @@ impl StructureEditor {
         bar.append(&copy);
         bar.append(&more);
 
-        let filter = gtk::SearchEntry::builder()
-            .placeholder_text("Filter parts")
-            .hexpand(true)
-            .build();
-        crate::a11y::name(&filter, words::STRUCTURE_FILTER);
-        // Escape closes it, the find button shows and hides it
-        let search_bar = gtk::SearchBar::builder().child(&filter).build();
-        search_bar.connect_entry(&filter);
-        find.connect_clicked({
-            let search_bar = search_bar.clone();
-            move |_| search_bar.set_search_mode(!search_bar.is_search_mode())
-        });
+        Bar {
+            root: bar,
+            mode,
+            problems,
+            hints,
+            find,
+            copy,
+            more,
+        }
+    }
+}
 
+/// The editor's views: Outline (a row per part), Wire (the BODYSTRUCTURE as text, the numbers of the parts in a
+/// gutter of its own), Headers, and the note of a filter that finds nothing
+struct Views {
+    stack: gtk::Stack,
+    outline: gtk::ListBox,
+    wire: gtk::TextView,
+    wire_gutter: gtk::DrawingArea,
+    headers: gtk::ListBox,
+}
+
+impl Views {
+    fn new() -> Views {
         // Outline: a row per part
         let outline = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::Single)
@@ -560,14 +585,25 @@ impl StructureEditor {
         views.add_named(&headers_scroll, Some("headers"));
         views.add_named(&no_match, Some("no-match"));
 
-        let inspector = Inspector::new();
-        inspector.root.set_visible(false);
-        let inspector_scroll = gtk::ScrolledWindow::builder()
-            .child(&inspector.root)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .css_classes(["structure-inspector"])
-            .build();
-        // the Problems list, where the inspector goes
+        Views {
+            stack: views,
+            outline,
+            wire,
+            wire_gutter,
+            headers,
+        }
+    }
+}
+
+/// The Problems list, where the inspector goes: its heading with Close, a row per problem
+struct ProblemsPage {
+    scroll: gtk::ScrolledWindow,
+    rows: gtk::ListBox,
+    close: gtk::Button,
+}
+
+impl ProblemsPage {
+    fn new() -> ProblemsPage {
         let problem_rows = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
@@ -594,6 +630,60 @@ impl StructureEditor {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .css_classes(["structure-inspector"])
             .build();
+        ProblemsPage {
+            scroll: problems_scroll,
+            rows: problem_rows,
+            close: problems_close,
+        }
+    }
+}
+
+impl StructureEditor {
+    pub fn new() -> Rc<StructureEditor> {
+        ensure_style();
+        let Bar {
+            root: bar,
+            mode,
+            problems,
+            hints,
+            find,
+            copy,
+            more,
+        } = Bar::new();
+
+        let filter = gtk::SearchEntry::builder()
+            .placeholder_text("Filter parts")
+            .hexpand(true)
+            .build();
+        crate::a11y::name(&filter, words::STRUCTURE_FILTER);
+        // Escape closes it, the find button shows and hides it
+        let search_bar = gtk::SearchBar::builder().child(&filter).build();
+        search_bar.connect_entry(&filter);
+        find.connect_clicked({
+            let search_bar = search_bar.clone();
+            move |_| search_bar.set_search_mode(!search_bar.is_search_mode())
+        });
+
+        let Views {
+            stack: views,
+            outline,
+            wire,
+            wire_gutter,
+            headers,
+        } = Views::new();
+
+        let inspector = Inspector::new();
+        inspector.root.set_visible(false);
+        let inspector_scroll = gtk::ScrolledWindow::builder()
+            .child(&inspector.root)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .css_classes(["structure-inspector"])
+            .build();
+        let ProblemsPage {
+            scroll: problems_scroll,
+            rows: problem_rows,
+            close: problems_close,
+        } = ProblemsPage::new();
         let lower = gtk::Stack::builder().build();
         lower.add_named(&inspector_scroll, Some("inspector"));
         lower.add_named(&problems_scroll, Some("problems"));
@@ -654,7 +744,7 @@ impl StructureEditor {
             problems_close,
             inspector,
             parts: RefCell::default(),
-            list: RefCell::new(Value::Null),
+            lines: RefCell::default(),
             bodystructure: RefCell::default(),
             doc: RefCell::default(),
             rows: RefCell::default(),
@@ -671,6 +761,8 @@ impl StructureEditor {
             reader: RefCell::default(),
             on_select: RefCell::default(),
             request: Cell::new(0),
+            count_words: RefCell::default(),
+            content_key: RefCell::default(),
             kept_section: RefCell::default(),
         });
         editor.wire_up(&short, &tight);
@@ -704,6 +796,24 @@ impl StructureEditor {
                 }
             });
         }
+        self.connect_bar();
+        self.connect_outline();
+        self.connect_inspector();
+        self.connect_wire();
+        let weak = self.weak();
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            ensure_style();
+            if let Some(editor) = weak.upgrade() {
+                editor.fill_wire();
+                // the type's color in the inspector's head follows the look
+                editor.show_inspector_part();
+            }
+        });
+        self.add_keys();
+    }
+
+    /// The bar: the modes, Hints, the menu's actions, the problem count and the Problems list, Copy, the filter
+    fn connect_bar(self: &Rc<Self>) {
         let weak = self.weak();
         self.mode.connect_active_name_notify(move |_| {
             if let Some(editor) = weak.upgrade() {
@@ -768,6 +878,10 @@ impl StructureEditor {
                 editor.refold();
             }
         });
+    }
+
+    /// Outline: a row selects its part, activated it opens the inspector or the envelope
+    fn connect_outline(self: &Rc<Self>) {
         let weak = self.weak();
         self.outline.connect_row_selected(move |_, row| {
             let Some(editor) = weak.upgrade() else { return };
@@ -789,7 +903,10 @@ impl StructureEditor {
                 editor.toggle_envelope(message);
             }
         });
-        // the inspector: Raw or Decoded, Close; its height is remembered
+    }
+
+    /// The inspector: Raw or Decoded, Close; its height is remembered
+    fn connect_inspector(self: &Rc<Self>) {
         let weak = self.weak();
         self.inspector.decoded.connect_active_name_notify(move |_| {
             if let Some(editor) = weak.upgrade() {
@@ -807,7 +924,11 @@ impl StructureEditor {
                 INSPECTOR_HEIGHT.set((paned.height() - paned.position()).max(80));
             }
         });
-        // Wire: a click selects the part under it, the gutter follows the scroll
+    }
+
+    /// Wire: a click selects the part under it, the gutter's chevrons fold, the gutter follows the scroll, a copy
+    /// leaves the hints out
+    fn connect_wire(self: &Rc<Self>) {
         let weak = self.weak();
         self.wire.buffer().connect_mark_set(move |buffer, iter, mark| {
             if mark.name().as_deref() != Some("insert") {
@@ -847,16 +968,6 @@ impl StructureEditor {
             let text = editor.wire_selection().unwrap_or_else(|| editor.selected_wire());
             view.clipboard().set_text(&text);
         });
-        let weak = self.weak();
-        adw::StyleManager::default().connect_dark_notify(move |_| {
-            ensure_style();
-            if let Some(editor) = weak.upgrade() {
-                editor.fill_wire();
-                // the type's color in the inspector's head follows the look
-                editor.show_inspector_part();
-            }
-        });
-        self.add_keys();
     }
 
     /// The keys: Left and Right fold, Mod+C copies the part's slice, Mod+F filters, Mod+1 and Mod+2 switch modes
@@ -931,10 +1042,11 @@ impl StructureEditor {
                 .take()
                 .and_then(|section| parts.iter().position(|part| part.section == section))
         };
+        self.count_words.replace(problems_count(structure));
         self.show_problem_count(&parts);
         self.parts.replace(parts);
         self.fit_breakpoints();
-        self.list.replace(structure.get("list").cloned().unwrap_or(Value::Null));
+        self.lines.replace(wire_lines(structure));
         self.bodystructure.replace(
             structure
                 .get("bodystructure")
@@ -995,7 +1107,7 @@ impl StructureEditor {
             icon.set_icon_name(worst.map(problem_icon));
             icon.set_visible(worst.is_some());
         }
-        let words = problems_count(parts);
+        let words = self.count_words.borrow().clone();
         let short = self.short_bar.get();
         if let Some(count) = content.last_child().and_downcast::<gtk::Label>() {
             let total = parts.iter().map(|part| part.problems.len()).sum::<usize>();
@@ -1004,9 +1116,9 @@ impl StructureEditor {
         self.problems.set_tooltip_text(Some(&if short {
             words.clone()
         } else {
-            "Show problems".to_string()
+            words::SHOW_PROBLEMS.to_string()
         }));
-        crate::a11y::name(&self.problems, &format!("Show problems, {words}"));
+        crate::a11y::name(&self.problems, &format!("{}, {words}", words::SHOW_PROBLEMS));
         self.problems.set_sensitive(worst.is_some());
         self.problems.set_visible(worst.is_some() || !self.short_bar.get());
     }
@@ -1056,11 +1168,11 @@ impl StructureEditor {
     /// Unfolds the parts around a part, so its row shows
     fn reveal(&self, index: usize) {
         let parts = self.parts.borrow();
-        let mut at = parent(&parts, index);
+        let mut at = parts[index].parent;
         let mut folded = self.folded.borrow_mut();
         while let Some(above) = at {
             folded.remove(&above);
-            at = parent(&parts, above);
+            at = parts[above].parent;
         }
         drop(folded);
         drop(parts);
@@ -1132,7 +1244,7 @@ impl StructureEditor {
         let parts = self.parts.borrow();
         parts
             .get(index)
-            .is_some_and(|part| (part.multipart() || part.message()) && !descendants(&parts, index).is_empty())
+            .is_some_and(|part| (part.multipart() || part.message()) && part.end > index + 1)
     }
 
     /// The rows of the parts, and an Envelope row with its fields under every embedded message
@@ -1140,14 +1252,13 @@ impl StructureEditor {
         self.quiet.set(true);
         clear_list(&self.outline);
         let parts = self.parts.borrow();
-        let total = total_size(&parts);
         let columns = Columns::of(&parts);
         let mut rows = Vec::new();
         let mut envelopes = Vec::new();
         // the envelope's names in one column, as wide as the widest
         let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         for (index, part) in parts.iter().enumerate() {
-            let row = self.part_row(index, part, total, columns, self.narrow.get());
+            let row = self.part_row(index, part, columns, self.narrow.get());
             self.outline.append(&row);
             rows.push(Some(row));
             if part.message() && !part.envelope.is_empty() {
@@ -1177,13 +1288,12 @@ impl StructureEditor {
     /// row no longer fits (deep nesting, long types)
     fn fit_breakpoints(&self) {
         let parts = self.parts.borrow();
-        let total = total_size(&parts);
         let columns = Columns::of(&parts);
         let widest = parts
             .iter()
             .enumerate()
             .map(|(index, part)| {
-                let row = self.part_row(index, part, total, columns, 0);
+                let row = self.part_row(index, part, columns, 0);
                 row.measure(gtk::Orientation::Horizontal, -1).0
             })
             .max()
@@ -1197,7 +1307,7 @@ impl StructureEditor {
     /// A part's row: the gutter (number, fold arrow, problem), the indent guides, then the type chip, the type and
     /// the encoding, size and size bar in a trailing column of their own on the first line, and the details whole on
     /// the second, wrapping. In a pane too narrow for that the measures get a line of their own under the type
-    fn part_row(&self, index: usize, part: &Part, total: u64, columns: Columns, narrow: Narrow) -> gtk::ListBoxRow {
+    fn part_row(&self, index: usize, part: &Part, columns: Columns, narrow: Narrow) -> gtk::ListBoxRow {
         let color = part.color();
         let first = gtk::Box::builder().spacing(6).height_request(22).build();
         let chip = gtk::Box::builder()
@@ -1211,7 +1321,7 @@ impl StructureEditor {
         let kind = label(&part.kind, &["structure-type", &format!("type-{}", color.name())]);
         first.append(&kind);
         kind.set_hexpand(true);
-        let trailing = measures(part, total, columns);
+        let trailing = measures(part, columns);
         let details = label(&part.details, &["dim-label"]);
         details.set_wrap(true);
         details.set_wrap_mode(pango::WrapMode::WordChar);
@@ -1243,7 +1353,7 @@ impl StructureEditor {
             &content,
         );
         row.set_widget_name(&format!("part-{index}"));
-        crate::a11y::name(&row, &part.spoken());
+        crate::a11y::name(&row, &part.label);
         row
     }
 
@@ -1300,7 +1410,7 @@ impl StructureEditor {
         if fold {
             if foldable && !folded {
                 self.toggle_fold(index);
-            } else if let Some(up) = parent(&self.parts.borrow(), index) {
+            } else if let Some(up) = self.parts.borrow()[index].parent {
                 self.select(Some(up), true);
             }
         } else if foldable && folded {
@@ -1317,8 +1427,8 @@ impl StructureEditor {
         let mut hidden = vec![false; parts.len()];
         for index in folded.iter() {
             if *index < parts.len() {
-                for under in descendants(&parts, *index) {
-                    hidden[under] = true;
+                for under in hidden.iter_mut().take(parts[*index].end).skip(index + 1) {
+                    *under = true;
                 }
             }
         }
@@ -1328,10 +1438,10 @@ impl StructureEditor {
             for (index, part) in parts.iter().enumerate() {
                 if part.matches(&filter) {
                     found[index] = true;
-                    let mut at = parent(&parts, index);
+                    let mut at = parts[index].parent;
                     while let Some(up) = at {
                         found[up] = true;
-                        at = parent(&parts, up);
+                        at = parts[up].parent;
                     }
                 }
             }
@@ -1412,12 +1522,7 @@ impl StructureEditor {
             .position(|part| part.filename.as_deref() == Some(file));
         if let Some(index) = index {
             // its folds open, so its row shows
-            let mut at = parent(&self.parts.borrow(), index);
-            while let Some(up) = at {
-                self.folded.borrow_mut().remove(&up);
-                at = parent(&self.parts.borrow(), up);
-            }
-            self.refold();
+            self.reveal(index);
             self.select(Some(index), false);
         }
     }
@@ -1539,28 +1644,15 @@ impl StructureEditor {
     fn fill_wire(&self) {
         self.wire_tags();
         let folded = self.folded.borrow().clone();
-        let doc = wire_doc(
-            &self.list.borrow(),
-            &self.parts.borrow(),
-            self.hints.is_active(),
-            &folded,
-        );
+        let doc = wire_text(&self.lines.borrow(), self.hints.is_active(), &folded);
         self.wire_folds.replace(folded);
         self.quiet.set(true);
         let buffer = self.wire.buffer();
         buffer.set_text("");
-        for (text, token) in &doc.runs {
+        for (text, tag) in &doc.runs {
             let mut end = buffer.end_iter();
-            let name = match token {
-                Token::Plain => None,
-                Token::Bracket => Some("bracket".to_string()),
-                Token::Number => Some("number".to_string()),
-                Token::Nil => Some("nil".to_string()),
-                Token::Type(kind) => Some(format!("type-{}", kind.name())),
-                Token::Hint => Some("hint".to_string()),
-            };
-            match name {
-                Some(name) => buffer.insert_with_tags_by_name(&mut end, text, &[&name]),
+            match tag {
+                Some(name) => buffer.insert_with_tags_by_name(&mut end, text, &[name]),
                 None => buffer.insert(&mut end, text),
             }
         }
@@ -1744,14 +1836,14 @@ impl StructureEditor {
                 .css_classes(["problem"])
                 .build();
             line.append(&icon);
-            let text = label(&problem.text(), &[]);
+            let text = label(&problem.text, &[]);
             text.set_wrap(true);
             text.set_wrap_mode(pango::WrapMode::WordChar);
             text.set_hexpand(true);
             line.append(&text);
             let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
             row.set_widget_name(&format!("problem-{index}"));
-            crate::a11y::name(&row, &format!("{number}, {}: {}", problem.level_word(), problem.text()));
+            crate::a11y::name(&row, &format!("{number}, {}: {}", problem.level_word(), problem.text));
             self.problem_rows.append(&row);
         }
         drop(parts);
@@ -1876,13 +1968,12 @@ impl StructureEditor {
         }
         clear_box(&inspector.command);
         clear_box(&inspector.problems);
-        // the content of the part before goes at once, so it never shows under another part
-        self.clear_content();
         let part = self
             .selected
             .get()
             .and_then(|index| self.parts.borrow().get(index).cloned());
         let Some(part) = part else {
+            self.clear_content();
             inspector
                 .title
                 .set_label(&glib::markup_escape_text(words::STRUCTURE_NO_PART));
@@ -1917,7 +2008,7 @@ impl StructureEditor {
             });
             icon.add_css_class("problem");
             line.append(&icon);
-            let words_label = label(&format!("{}: {}", problem.level_word(), problem.text()), &[]);
+            let words_label = label(&format!("{}: {}", problem.level_word(), problem.text), &[]);
             words_label.set_wrap(true);
             line.append(&words_label);
             inspector.problems.append(&line);
@@ -1931,6 +2022,7 @@ impl StructureEditor {
     fn clear_content(&self) {
         // an answer on its way is for the content before: it is dropped
         self.request.set(self.request.get() + 1);
+        self.content_key.replace(None);
         let inspector = &self.inspector;
         inspector.text.buffer().set_text("");
         inspector.hex.buffer().set_text("");
@@ -1956,7 +2048,14 @@ impl StructureEditor {
             return;
         };
         let decoded = self.inspector.decoded.active_name().as_deref() == Some("decoded");
+        // the content asked for (or shown) already: no second request. Another part's goes at once, so it never
+        // shows under this one
+        let key = (part.section.clone(), decoded);
+        if self.content_key.borrow().as_ref() == Some(&key) {
+            return;
+        }
         self.clear_content();
+        self.content_key.replace(Some(key));
         let request = self.request.get() + 1;
         self.request.set(request);
         let weak = self.weak();
@@ -1978,6 +2077,8 @@ impl StructureEditor {
         let answer = match reply {
             Ok(answer) => answer,
             Err(error) => {
+                // a selection of the part again asks again
+                self.content_key.replace(None);
                 inspector.note.set_label(&error);
                 inspector.content.set_visible_child_name("note");
                 inspector.truncated.set_visible(false);
@@ -1988,10 +2089,7 @@ impl StructureEditor {
             .truncated
             .set_visible(answer.get("truncated").and_then(Value::as_bool).unwrap_or(false));
         let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("");
-        let size = answer.get("size").and_then(Value::as_u64).unwrap_or(0);
-        inspector
-            .caption
-            .set_label(&inspector_caption(text("fetch"), size, text("type"), None));
+        inspector.caption.set_label(text("caption"));
         match text("kind") {
             "image" => {
                 let octets = glib::base64_decode(text("base64"));
@@ -2003,12 +2101,9 @@ impl StructureEditor {
                             .picture
                             .set_size_request(shown.width().min(320), shown.height().min(240));
                         inspector.picture.set_paintable(Some(&shown));
-                        inspector.caption.set_label(&inspector_caption(
-                            text("fetch"),
-                            size,
-                            text("type"),
-                            Some((texture.width(), texture.height())),
-                        ));
+                        inspector
+                            .caption
+                            .set_label(&image_caption(text("caption"), texture.width(), texture.height()));
                         inspector.content.set_visible_child_name("image");
                     }
                     Err(error) => {
@@ -2023,12 +2118,7 @@ impl StructureEditor {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .map(|row| {
-                        let offset = row.get("offset").and_then(Value::as_u64).unwrap_or(0);
-                        let hex = row.get("hex").and_then(Value::as_str).unwrap_or("");
-                        let printable = row.get("text").and_then(Value::as_str).unwrap_or("");
-                        format!("{offset:08x}  {hex:<47}  {printable}")
-                    })
+                    .filter_map(|row| row.get("line").and_then(Value::as_str).map(str::to_string))
                     .collect();
                 if rows.is_empty() {
                     inspector.note.set_label(words::PART_EMPTY);
@@ -2122,7 +2212,7 @@ fn gutter(number: &str, fold: Option<&gtk::Button>, problems: &[Problem], column
         icon.add_css_class("problem");
         let all: Vec<String> = problems
             .iter()
-            .map(|problem| format!("{}: {}", problem.level_word(), problem.text()))
+            .map(|problem| format!("{}: {}", problem.level_word(), problem.text))
             .collect();
         icon.set_tooltip_text(Some(&all.join("\n")));
     }
@@ -2153,7 +2243,7 @@ fn fold_button(name: &str) -> gtk::Button {
 
 /// The trailing column: the encoding whole, the size and a thin bar of it against the whole message. A multipart
 /// keeps the room empty, so the column lines up
-fn measures(part: &Part, total: u64, columns: Columns) -> gtk::Box {
+fn measures(part: &Part, columns: Columns) -> gtk::Box {
     let measures = gtk::Box::builder().spacing(6).build();
     let leaf = !part.multipart();
     let encoding = label(
@@ -2186,9 +2276,7 @@ fn measures(part: &Part, total: u64, columns: Columns) -> gtk::Box {
         .build();
     if leaf {
         track.add_css_class("structure-track");
-        let width = ((size as f64 / total as f64) * f64::from(BAR))
-            .round()
-            .clamp(2.0, f64::from(BAR)) as i32;
+        let width = (part.share * f64::from(BAR)).round().clamp(2.0, f64::from(BAR)) as i32;
         track.append(
             &gtk::Box::builder()
                 .width_request(width)
