@@ -213,6 +213,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         folders.outlineTableColumn = column
         folders.headerView = nil
         folders.style = .sourceList
+        // the folders on the window's background, as the list beside them, not on a slab of the source list's gray
+        folders.backgroundColor = .clear
         folders.floatsGroupRows = false
         folders.rowSizeStyle = .default
         folders.indentationPerLevel = 12

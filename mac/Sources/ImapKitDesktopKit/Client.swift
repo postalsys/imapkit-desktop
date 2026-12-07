@@ -12,6 +12,12 @@ protocol FullSectionView: AnyObject {
     var view: NSView { get }
     /// The section is no longer shown
     func stop()
+    /// Items the window's toolbar shows while the section does, at its trailing end
+    var toolbarItems: [NSToolbarItem] { get }
+}
+
+extension FullSectionView {
+    var toolbarItems: [NSToolbarItem] { [] }
 }
 
 @MainActor
@@ -21,7 +27,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     private let preset = NSPopUpButton()
     private let host = NSTextField(string: "127.0.0.1")
     private let port = NSTextField(string: "")
-    private let tls = NSButton(checkboxWithTitle: "TLS", target: nil, action: nil)
+    private let tls = NSButton(checkboxWithTitle: Words.clientTls, target: nil, action: nil)
     private let connect = NSButton(title: "Connect", target: nil, action: nil)
     private let state = NSTextField(labelWithString: "Not connected")
     private let session = NSTextView()

@@ -3,7 +3,7 @@
 import AppKit
 
 @MainActor
-public final class MainWindowController: NSWindowController, NSWindowDelegate {
+public final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     private unowned let app: AppController
     private let split = NSSplitViewController()
     let sidebar: SidebarViewController
@@ -37,6 +37,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         // a toolbar of its own, so the title sits in the section's half and the sidebar reaches the top
         let toolbar = NSToolbar(identifier: "Main")
         toolbar.displayMode = .iconOnly
+        toolbar.delegate = self
         window.toolbar = toolbar
         // the split view controller sized the window to fit its minimum; the first start opens it at its full size
         if !window.setFrameUsingName("MainWindow") {
@@ -49,6 +50,32 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: toolbar
+
+    /// the section's items in the toolbar, after a flexible space so they sit at its trailing end
+    private var sectionItems: [NSToolbarItem] = []
+
+    private func showToolbarItems(_ items: [NSToolbarItem]) {
+        guard let toolbar = window?.toolbar else { return }
+        while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
+        sectionItems = items
+        guard !items.isEmpty else { return }
+        toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: 0)
+        for (index, item) in items.enumerated() {
+            toolbar.insertItem(withItemIdentifier: item.itemIdentifier, at: index + 1)
+        }
+    }
+
+    public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        sectionItems.first { $0.itemIdentifier == itemIdentifier }
+    }
+
+    public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+
+    public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.flexibleSpace] + sectionItems.map(\.itemIdentifier)
+    }
 
     /// Shows a section and selects it in the sidebar
     public func select(_ section: Section) {
@@ -68,6 +95,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let info = sections.first(where: { $0.id == section }) else { return }
         content.show(info, app: app)
         content.refresh()
+        showToolbarItems(content.fullSection?.toolbarItems ?? [])
         window?.title = info.title
         window?.subtitle = ""
     }
@@ -306,8 +334,8 @@ final class ServerStatusView: NSView {
         // the sidecar's line: where IMAP listens, why the start failed, or that it does not listen
         detail.stringValue = state.detail
         button.title = state.server == .running ? Words.stop : Words.start
-        // Start is what the user came for while the server does not run
-        button.bezelColor = state.server == .running ? nil : .controlAccentColor
+        // Start is what the user came for while the server does not run: the prominent, accent-filled button
+        button.tintProminence = state.server == .running ? .automatic : .primary
         button.isEnabled = state.server != .starting
         setAccessibilityLabel("Server, \(label.stringValue)")
     }

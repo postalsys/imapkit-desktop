@@ -9,18 +9,24 @@ import AppKit
 final class FormGroupView: NSStackView {
     let box = NSStackView()
 
-    init(title: String, description: String?, accessory: NSView? = nil) {
+    let heading: NSTextField
+
+    /// `accessoryFills` puts the accessory in the heading's place, across the group (the search of Extensions)
+    init(title: String, description: String?, accessory: NSView? = nil, accessoryFills: Bool = false) {
+        heading = NSTextField(labelWithString: title)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 6
 
-        let heading = NSTextField(labelWithString: title)
         heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         heading.setAccessibilityRole(.staticText)
         let top = NSStackView(views: [heading])
         top.orientation = .horizontal
-        if let accessory {
+        if let accessory, accessoryFills {
+            top.setViews([accessory], in: .leading)
+            accessory.widthAnchor.constraint(equalTo: top.widthAnchor).isActive = true
+        } else if let accessory {
             top.addView(accessory, in: .trailing)
         }
         addArrangedSubview(top)
@@ -106,14 +112,13 @@ final class RowView: NSView {
     let titleLabel: NSTextField
     let descriptionLabel: NSTextField?
 
-    /// `content` takes the place of the title and description, for a row of links
-    init(title: String, description: String?, control: NSView?, content: NSView? = nil) {
+    init(title: String, description: String?, control: NSView?) {
         titleLabel = NSTextField(labelWithString: title)
         descriptionLabel = description.map { NSTextField(wrappingLabelWithString: $0) }
         super.init(frame: .zero)
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 0
-        let texts = NSStackView(views: [content ?? titleLabel])
+        let texts = NSStackView(views: [titleLabel])
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 2
@@ -187,25 +192,40 @@ final class SettingRow {
             field.widthAnchor.constraint(equalToConstant: width).isActive = true
             return field
         }
-        func withUnit(_ field: NSView) -> NSView {
-            guard let unit = row.unit else { return field }
-            let label = NSTextField(labelWithString: unit)
-            label.textColor = .secondaryLabelColor
-            let stack = NSStackView(views: [field, label])
+        /// A number field of one width with a fixed column after it, left-aligned, for its unit or its switch: the
+        /// fields of a group line up on both edges
+        func withColumn(_ field: NSView, _ after: NSView?) -> NSView {
+            let column = NSView()
+            column.widthAnchor.constraint(equalToConstant: Self.unitColumn).isActive = true
+            if let after {
+                after.translatesAutoresizingMaskIntoConstraints = false
+                column.addSubview(after)
+                NSLayoutConstraint.activate([
+                    after.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+                    after.centerYAnchor.constraint(equalTo: column.centerYAnchor),
+                    after.topAnchor.constraint(greaterThanOrEqualTo: column.topAnchor),
+                ])
+            }
+            let stack = NSStackView(views: [field, column])
             stack.spacing = 6
             return stack
         }
+        func unit() -> NSView? {
+            row.unit.map { unit in
+                let label = NSTextField(labelWithString: unit)
+                label.textColor = .secondaryLabelColor
+                return label
+            }
+        }
         switch row.kind {
         case .toggle:
-            return NSSwitch()
+            return Self.switchControl()
         case .port:
-            return numberField(width: 72)
+            return withColumn(numberField(width: Self.numberWidth), nil)
         case .optionalPort:
-            let stack = NSStackView(views: [numberField(width: 72), NSSwitch()])
-            stack.spacing = 10
-            return stack
+            return withColumn(numberField(width: Self.numberWidth), Self.switchControl())
         case .number:
-            return withUnit(numberField(width: 120))
+            return withColumn(numberField(width: Self.numberWidth), unit())
         case .text:
             let field = row.secret ? NSSecureTextField() : NSTextField()
             field.widthAnchor.constraint(equalToConstant: 220).isActive = true
@@ -218,6 +238,17 @@ final class SettingRow {
             }
             return popup
         }
+    }
+
+    /// every number field is this wide, and the column after it for the unit or a switch
+    static let numberWidth: CGFloat = 120
+    static let unitColumn: CGFloat = 64
+
+    /// A switch of a row, the mini size System Settings uses
+    static func switchControl() -> NSSwitch {
+        let toggle = NSSwitch()
+        toggle.controlSize = .mini
+        return toggle
     }
 
     private func bind(_ view: NSView) {

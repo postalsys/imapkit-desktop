@@ -67,7 +67,7 @@ import Testing
 
 @Test func theCountersSayOneSession() {
     let one = statsLine(["sessions": 1, "logins": 1, "commands": ["total": 1, "NO": 0, "BAD": 0]])
-    #expect(one.hasPrefix("1 session  \u{00B7}  1 login  \u{00B7}  1 command (0 NO, 0 BAD)"))
+    #expect(one.hasPrefix("IMAP: 1 session  \u{00B7}  1 login  \u{00B7}  1 command (0 NO, 0 BAD)"))
     let two = statsLine(["sessions": 2, "logins": 0, "commands": ["total": 6]])
-    #expect(two.hasPrefix("2 sessions  \u{00B7}  0 logins  \u{00B7}  6 commands"))
+    #expect(two.hasPrefix("IMAP: 2 sessions  \u{00B7}  0 logins  \u{00B7}  6 commands"))
 }

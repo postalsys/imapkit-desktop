@@ -21,7 +21,8 @@ final class SectionContent: NSObject {
             return
         }
         for group in page.groups {
-            let form = FormGroupView(title: group.title, description: group.description, accessory: accessory(group))
+            // the search of Extensions takes the heading's place (the section's title says it already)
+            let form = FormGroupView(title: group.title, description: group.description, accessory: accessory(group), accessoryFills: group.custom == "extensions")
             if let custom = group.custom {
                 build(custom, into: form)
             } else {
@@ -62,6 +63,8 @@ final class SectionContent: NSObject {
         case "script":
             let load = button("Load\u{2026}") { [weak self] in self?.loadScript() }
             let clear = button("Clear") { [weak self] in self?.app.edit("script", []) }
+            // nothing to clear without rules
+            refreshers.append { [weak self, weak clear] in clear?.isEnabled = !(self?.items("script").isEmpty ?? true) }
             let reference = button(Words.ruleReference) { NSWorkspace.shared.open(URL(string: Words.ruleReferenceUrl)!) }
             let stack = NSStackView(views: [reference, clear, load])
             stack.spacing = 8
@@ -145,13 +148,15 @@ final class SectionContent: NSObject {
 
     private func setItems(_ key: String, _ items: [[String: Any]]) { app.edit(key, items) }
 
-    /// A sheet of fields over the main window: `fields` are (label, key, choices or nil, secret); `check` answers the
-    /// words of what is wrong, or nil to accept
-    private func editSheet(title: String, fields: [(String, String, [Choice]?, Bool)], values: [String: Any], check: @escaping ([String: Any]) -> String?, done: @escaping ([String: Any]) -> Void) {
+    /// A sheet of fields over the main window: `fields` are (label, key, choices or nil, secret); `primary` is its
+    /// button, enabled while `ready` holds for the values as typed; `check` answers the words of what is wrong, or nil
+    /// to accept
+    private func editSheet(title: String, primary: String = "OK", fields: [(String, String, [Choice]?, Bool)], values: [String: Any],
+                           ready: (([String: Any]) -> Bool)? = nil, check: @escaping ([String: Any]) -> String?, done: @escaping ([String: Any]) -> Void) {
         guard let window = app.mainWindow.window else { return }
         let alert = NSAlert()
         alert.messageText = title
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: primary)
         alert.addButton(withTitle: "Cancel")
         var controls: [(String, NSControl, [Choice]?)] = []
         let grid = NSGridView(numberOfColumns: 2, rows: 0)
@@ -196,7 +201,19 @@ final class SectionContent: NSObject {
             }
             return result
         }
-        // OK checks the values first and keeps the sheet open with the reason when they do not do
+        if let ready {
+            // the button follows the typing; the observer goes with the sheet
+            let update = { alert.buttons[0].isEnabled = ready(read()) }
+            update()
+            let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
+                guard let field = note.object as? NSTextField else { return }
+                MainActor.assumeIsolated {
+                    if controls.contains(where: { $0.1 === field }) { update() }
+                }
+            }
+            objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        // the primary button checks the values first and keeps the sheet open with the reason when they do not do
         alert.buttons[0].onClick {
             let result = read()
             if let problem = check(result) {
@@ -261,13 +278,21 @@ final class SectionContent: NSObject {
     private func editAccount(_ index: Int?) {
         let users = items("users")
         let current = index.map { users[$0] } ?? [:]
+        let validName = { (values: [String: Any]) -> Bool in
+            let name = values["username"] as? String ?? ""
+            return !name.isEmpty && !name.contains(where: \.isWhitespace)
+        }
         editSheet(title: index == nil ? "Add test account" : "Edit test account",
+                  primary: index == nil ? "Add" : "OK",
                   fields: [("User name", "username", nil, false), ("Password", "password", nil, false)],
                   values: current,
+                  ready: validName,
                   check: { values in
                       let name = values["username"] as? String ?? ""
-                      if name.isEmpty || name.contains(where: \.isWhitespace) { return "A user name has no spaces, like alice@example.com." }
-                      if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) { return "There is already an account \(name)." }
+                      if !validName(values) { return "A user name has no spaces, like alice@example.com." }
+                      if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) {
+                          return Words.accountExists.replacingOccurrences(of: "{name}", with: name)
+                      }
                       if (values["password"] as? String ?? "").isEmpty { return "The account needs a password." }
                       return nil
                   }) { [weak self] values in
@@ -288,7 +313,7 @@ final class SectionContent: NSObject {
             return self.app.state.quirks.map { quirk in
                 let name = quirk["name"] as? String ?? ""
                 let title = quirk["title"] as? String ?? name
-                let toggle = NSSwitch()
+                let toggle = SettingRow.switchControl()
                 toggle.state = selected.contains(name) ? .on : .off
                 toggle.setAccessibilityLabel(title)
                 toggle.identifier = NSUserInterfaceItemIdentifier(name)
@@ -516,22 +541,35 @@ final class SectionContent: NSObject {
         return services.first { $0["id"] as? String == "rest" }?["address"] as? String
     }
 
-    /// The reference of the REST API on imapkit.com, and the OpenAPI document of the server while the REST API listens
+    /// The reference of the REST API on imapkit.com, and the OpenAPI document of the server while the REST API listens:
+    /// a row each with what it opens, or why it can not, under its title
     private func restReferenceGroup(_ form: FormGroupView) {
-        let reference = LinkButton(Words.apiReference) { NSWorkspace.shared.open(URL(string: Words.apiReferenceUrl)!) }
-        reference.toolTip = Words.apiReferenceUrl
-        let openapi = LinkButton(Words.openapiDocument) { [weak self] in
+        func row(_ title: String, _ open: @escaping () -> Void) -> (RowView, NSButton) {
+            let button = NSButton(image: NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "Open \(title)") ?? NSImage(),
+                                  target: nil, action: nil)
+            button.isBordered = false
+            button.imageScaling = .scaleProportionallyUpOrDown
+            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+            button.contentTintColor = .controlAccentColor
+            button.toolTip = "Open \(title)"
+            button.onClick(open)
+            let view = RowView(title: title, description: "", control: button)
+            form.add(view)
+            return (view, button)
+        }
+        let (reference, _) = row(Words.apiReference) { NSWorkspace.shared.open(URL(string: Words.apiReferenceUrl)!) }
+        reference.descriptionLabel?.stringValue = Words.apiReferenceUrl
+        let (openapi, button) = row(Words.openapiDocument) { [weak self] in
             guard let url = self?.openapiURL else { return }
             NSWorkspace.shared.open(url)
         }
-        let links = NSStackView(views: [reference, openapi])
-        links.spacing = 24
-        form.add(RowView(title: "", description: nil, control: nil, content: links))
-        refreshers.append { [weak self] in
-            guard let self else { return }
+        refreshers.append { [weak self, weak openapi] in
+            guard let self, let openapi else { return }
             let url = self.openapiURL
-            openapi.isEnabled = url != nil
-            openapi.toolTip = url?.absoluteString ?? "Enable the REST API and restart the server to get it."
+            button.isEnabled = url != nil
+            button.contentTintColor = url != nil ? .controlAccentColor : .tertiaryLabelColor
+            openapi.titleLabel.textColor = url != nil ? .labelColor : .tertiaryLabelColor
+            openapi.descriptionLabel?.stringValue = url?.absoluteString ?? Words.openapiOff
         }
     }
 
@@ -553,7 +591,8 @@ final class SectionContent: NSObject {
     private func extensionsAccessory() -> NSView {
         let search = NSSearchField()
         search.placeholderString = Words.search
-        search.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        search.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         search.sendsSearchStringImmediately = true
         let presets = NSPopUpButton(frame: .zero, pullsDown: true)
         presets.addItem(withTitle: "Presets")
@@ -648,7 +687,7 @@ final class SectionContent: NSObject {
         var lines = [info["summary"] as? String ?? ""]
         if let loadedBy = info["loadedBy"] as? String { lines.append("Loaded by \(loadedBy).") }
         if let other = info["conflictsWith"] as? String { lines.append("Can not run together with \(other), the server refuses to start.") }
-        let toggle = NSSwitch()
+        let toggle = SettingRow.switchControl()
         toggle.state = selected || info["loadedBy"] is String ? .on : .off
         // an extension another one loads is on while that one is
         toggle.isEnabled = !(info["loadedBy"] is String)
@@ -686,9 +725,12 @@ final class SectionContent: NSObject {
             built = []
             let groups = app.overview?["clientSettings"] as? [[String: Any]] ?? []
             for group in groups {
-                let heading = RowView(title: group["title"] as? String ?? "", description: nil, control: nil)
+                // a group that only comes with the restart says so, quieter
+                let pendingGroup = group["pending"] as? Bool == true
+                let heading = RowView(title: group["title"] as? String ?? "", description: pendingGroup ? Words.afterRestartGroup : nil, control: nil)
                 heading.titleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
                 heading.titleLabel.textColor = .secondaryLabelColor
+                heading.descriptionLabel?.textColor = .tertiaryLabelColor
                 form.add(heading)
                 built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
                 for row in group["rows"] as? [[String: String]] ?? [] {
@@ -706,7 +748,9 @@ final class SectionContent: NSObject {
                     }
                     let control = NSStackView(views: [text, copyButton])
                     control.spacing = 10
-                    form.add(RowView(title: row["label"] ?? "", description: nil, control: control))
+                    // the value the server listens on now, and under the title the one the restart brings
+                    let pending = row["pending"].map { Words.afterRestart.replacingOccurrences(of: "{value}", with: $0) }
+                    form.add(RowView(title: row["label"] ?? "", description: pending, control: control))
                     built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
                 }
             }
@@ -719,32 +763,6 @@ final class SectionContent: NSObject {
 func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
-}
-
-/// A link in the accent color, as System Settings shows links in its groups; gray while it is disabled
-@MainActor
-final class LinkButton: NSButton {
-    convenience init(_ title: String, _ handler: @escaping () -> Void) {
-        self.init(title: title, target: nil, action: nil)
-        isBordered = false
-        onClick(handler)
-        update()
-    }
-
-    override var isEnabled: Bool {
-        didSet { update() }
-    }
-
-    private func update() {
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: isEnabled ? NSColor.linkColor : NSColor.tertiaryLabelColor,
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-        ])
-    }
-
-    override func resetCursorRects() {
-        if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
-    }
 }
 
 /// The bar over every section while the settings differ from the running ones: Restart applies them, Discard drops them
@@ -818,3 +836,12 @@ extension NSButton {
         }
     }
 }
+
+/// Removes a notification observer when the sheet that keeps it goes away
+private final class SheetObserver {
+    let token: NSObjectProtocol
+    init(_ token: NSObjectProtocol) { self.token = token }
+    deinit { NotificationCenter.default.removeObserver(token) }
+}
+
+private var sheetObserverKey: UInt8 = 0

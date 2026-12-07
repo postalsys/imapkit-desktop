@@ -47,18 +47,38 @@ final class UITest {
             check(false, "a window for \(name)")
             return
         }
-        window.orderFrontRegardless()
-        window.displayIfNeeded()
-        await pause(0.6)
+        // the window is active (key and main) in every picture, so the accent colors and the default buttons show; a
+        // picture taken while another app took the focus is taken again
+        let active = {
+            NSApp.isActive && window.isMainWindow && (window.isKeyWindow || window.attachedSheet?.isKeyWindow == true)
+        }
         let file = out.appendingPathComponent("\(name).png")
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
-        do {
-            try capture.run()
-            while capture.isRunning { await pause(0.05) }
-        } catch {}
-        check(capture.terminationStatus == 0 && FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
+        var taken = false
+        for _ in 0..<5 {
+            if !active() {
+                // the test is started from a terminal, which stays the active app for a cooperative activate(): the
+                // test takes the focus as a user's click would
+                NSApp.activate(ignoringOtherApps: true)
+                (window.attachedSheet ?? window).makeKeyAndOrderFront(nil)
+                let end = Date().addingTimeInterval(5)
+                while !active() && Date() < end { await pause(0.1) }
+            }
+            window.orderFrontRegardless()
+            window.displayIfNeeded()
+            await pause(0.6)
+            guard active() else { continue }
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
+            do {
+                try capture.run()
+                while capture.isRunning { await pause(0.05) }
+            } catch {}
+            taken = capture.terminationStatus == 0 && active()
+            if taken { break }
+        }
+        check(taken, "the window is active for \(name)")
+        check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
         // the picture can take in a child window of a control (a search field's) beyond the window: cut to the window
         let scale = window.backingScaleFactor
         if let image = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
@@ -147,13 +167,20 @@ final class UITest {
         await wait("Add opens a sheet") { window.attachedSheet != nil }
         guard let sheet = window.attachedSheet else { return }
         let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
-        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == "OK" }
-        fields.first?.stringValue = "testuser"
-        fields.last?.stringValue = "secret"
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add" }
+        check(ok?.isEnabled == false, "Add is disabled until the name is valid")
+        func typed(_ field: NSTextField?, _ text: String) {
+            field?.stringValue = text
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+        }
+        typed(fields.first, "testuser")
+        typed(fields.last, "secret")
+        check(ok?.isEnabled == true, "a valid name enables Add")
         ok?.performClick(nil)
-        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains("There is already an account testuser.") }
+        let taken = Words.accountExists.replacingOccurrences(of: "{name}", with: "testuser")
+        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains(taken) }
         await shot(sheet, "mac-light-accounts-sheet")
-        fields.first?.stringValue = "alice@example.com"
+        typed(fields.first, "alice@example.com")
         ok?.performClick(nil)
         await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
         await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
@@ -180,9 +207,15 @@ final class UITest {
         if let table = views(NSTableView.self, in: window.contentView!).first {
             table.selectRowIndexes([0], byExtendingSelection: false)
         }
+        let toolbar = { window.toolbar?.items.map(\.label) ?? [] }
+        check(toolbar().contains("Disconnect") && toolbar().contains("Clear closed"), "the session's actions are in the toolbar")
+        await wait("Disconnect is enabled for the open session") { window.toolbar?.items.first { $0.label == "Disconnect" }?.isEnabled == true }
         await shot(window, "mac-light-connections-session")
         input.fileHandleForWriting.write(Data("c LOGOUT\r\n".utf8))
         await wait("the session closes") { text(in: window.contentView!).contains("Closed") }
+        app.mainWindow.select(.client)
+        check(!toolbar().contains("Disconnect"), "the toolbar leaves the actions to Connections")
+        app.mainWindow.select(.connections)
         client.terminate()
     }
 
@@ -339,7 +372,8 @@ final class UITest {
             view.reader.mode == .structure && !structure.view.isHidden && structure.outline.numberOfRows > 0
         }
         check(text(in: structure.view).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
-        check(text(in: view.reader.view).contains("Copy BODYSTRUCTURE"), "Copy BODYSTRUCTURE is in the pane's bar")
+        check(views(NSButton.self, in: view.reader.view).contains { $0.accessibilityLabel() == "Copy BODYSTRUCTURE" && !$0.isHidden },
+              "Copy BODYSTRUCTURE is in the pane's bar")
         await shot(window, "mac-light-messages-structure")
         structure.switcher.selectedSegment = 1
         structure.switchTab()
@@ -433,6 +467,9 @@ final class UITest {
                     let closed = app.connections.ordered.filter { $0.closed && $0.kind == "imap" }.count
                     check(closed >= 2 && table.rows(in: table.visibleRect).length >= app.connections.ordered.count,
                           "the list shows every session, the closed IMAP ones too")
+                    if let log = views(NSTextView.self, in: window.contentView!).first, let clip = log.enclosingScrollView?.contentView {
+                        check(clip.bounds.maxY >= log.frame.height - 30, "the log shows its newest line")
+                    }
                 }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
             }

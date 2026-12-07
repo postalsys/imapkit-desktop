@@ -99,13 +99,13 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
     }
 
     /// Part, Size, Lines and Encoding keep their widths, Type and Details share what the pane has left (Type at least
-    /// 120 points, a narrow pane scrolls to Encoding and Details)
+    /// 96 points, a narrow pane scrolls to Encoding and Details)
     private func fitColumns() {
         guard let width = outline.enclosingScrollView?.contentView.bounds.width, width > 0 else { return }
         let fixed = ["part", "size", "lines", "encoding"].compactMap { outline.tableColumn(withIdentifier: .init($0))?.width }.reduce(0, +)
         let spacing = outline.intercellSpacing.width * CGFloat(outline.numberOfColumns) + 24
         let rest = width - fixed - spacing
-        outline.tableColumn(withIdentifier: .init("type"))?.width = max(120, (rest * 0.5).rounded())
+        outline.tableColumn(withIdentifier: .init("type"))?.width = max(96, (rest * 0.5).rounded())
         outline.tableColumn(withIdentifier: .init("details"))?.width = max(120, (rest * 0.5).rounded())
     }
 
@@ -137,12 +137,12 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
     private func partsView() -> NSView {
         // numbers line up on the right, as in Finder's Size column
         // Size and Lines come right after Type, so a narrow pane still shows them and scrolls to the rest
-        for (id, title, width, right) in [("part", "Part", 80.0, false), ("type", "Type", 160.0, false), ("size", "Size", 64.0, true),
+        for (id, title, width, right) in [("part", "Part", 64.0, false), ("type", "Type", 160.0, false), ("size", "Size", 64.0, true),
                                           ("lines", "Lines", 44.0, true), ("encoding", "Encoding", 76.0, false), ("details", "Details", 200.0, false)] {
             outline.addTableColumn(column(id, title, width: width, right: right))
         }
         outline.outlineTableColumn = outline.tableColumns[0]
-        outline.intercellSpacing.width = 10
+        outline.intercellSpacing.width = 8
         outline.dataSource = self
         outline.delegate = self
         outline.setAccessibilityLabel("Parts")
