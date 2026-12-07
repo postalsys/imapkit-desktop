@@ -6,31 +6,31 @@ Messages > Structure shows a message the way IMAP describes it to a client. Toda
 
 1. **One editor, two modes.** Structure has **Outline** (one row per part, for reading) and **Wire** (the BODYSTRUCTURE pretty-printed, for checking what a client parses). Both modes share the gutter, folding, the selection and the inspector. **Headers** stays a separate tab next to the two modes. The current Parts and BODYSTRUCTURE tabs go away.
 2. **Colors: both kinds, one palette.**
-   - Every media type has a color: text, image, audio and video, application, message, multipart. It shows as a chip and a size bar in Outline and as the type token in Wire.
-   - Wire colors the syntax as well: strings, numbers, NIL dimmed, brackets.
-   - The pair of brackets around the caret or the selected part is highlighted.
-   - The palette is defined once (in `shell/ui.toml`) with light and dark values, each at least WCAG AA on its background.
-   - Color is never the only signal: the type is always written out.
+    - Every media type has a color: text, image, audio and video, application, message, multipart. It shows as a chip and a size bar in Outline and as the type token in Wire.
+    - Wire colors the syntax as well: strings, numbers, NIL dimmed, brackets.
+    - The pair of brackets around the caret or the selected part is highlighted.
+    - The palette is defined once (in `shell/ui.toml`) with light and dark values, each at least WCAG AA on its background.
+    - Color is never the only signal: the type is always written out.
 3. **Inlay hints in Wire, on by default, with a toggle.** The positional fields get dim labels before their values (`size: 15`, `lines: 1`, `encoding: "BASE64"`, `md5:`, `disposition:`, `language:`, `location:`). The toggle sits in the editor bar and is remembered. Copy always copies the plain list, without the hints.
 4. **Each shell builds the editor itself**, natively: NSTextView or NSOutlineView on the Mac, GtkTextView or GtkListView on Linux, and the Windows 11 look controls with DirectWrite on Windows. What keeps the three in step:
-   - The sidecar sends the structure already parsed, as data, so no shell parses IMAP.
-   - The palette, the hint names and the words come from the shared tables.
-   - A shared set of fixture messages has golden expectations that each shell's tests check.
+    - The sidecar sends the structure already parsed, as data, so no shell parses IMAP.
+    - The palette, the hint names and the words come from the shared tables.
+    - A shared set of fixture messages has golden expectations that each shell's tests check.
 5. **The inspector sits under the editor.** It is resizable and can be closed, and its height is remembered. For the selected part it shows:
-   - its FETCH names with Copy;
-   - a ready command with Copy;
-   - the part's content as Raw (as `BODY[n]` gives it) and Decoded (as `BINARY[n]` gives it), with text as text, images as images, and anything else as hex.
+    - its FETCH names with Copy;
+    - a ready command with Copy;
+    - the part's content as Raw (as `BODY[n]` gives it) and Decoded (as `BINARY[n]` gives it), with text as text, images as images, and anything else as hex.
 6. **Size bars.** In Outline, each part has a thin bar scaled to the whole message, so big attachments stand out. Wire shows numbers only.
 7. **Interactions in scope:**
-   - the FETCH command for a part;
-   - a part's content;
-   - links with the Message view: selecting an image or attachment in Structure highlights it in Message, and the other way round;
-   - folding (multiparts and envelopes, Expand all, Collapse all);
-   - search, a filter by type, file name or Content-ID.
+    - the FETCH command for a part;
+    - a part's content;
+    - links with the Message view: selecting an image or attachment in Structure highlights it in Message, and the other way round;
+    - folding (multiparts and envelopes, Expand all, Collapse all);
+    - search, a filter by type, file name or Content-ID.
 8. **Also in scope:**
-   - the ENVELOPE of an embedded message, shown as labeled rows and folded by default;
-   - a Problems lane;
-   - a set of fixture messages that users can import.
+    - the ENVELOPE of an embedded message, shown as labeled rows and folded by default;
+    - a Problems lane;
+    - a set of fixture messages that users can import.
 9. **Not in scope:** switching Wire to the shorter BODY form or to message/global sessions. That can come later.
 
 ## What it looks like
@@ -79,56 +79,57 @@ Wire mode, hints on (dim labels):
 
 ## Colors
 
-| Kind | Light | Dark | Where |
-| --- | --- | --- | --- |
-| text/* | #0B62C4 | #7AB8FF | chip, bar, type token |
-| image/* | #7A3FD1 | #C59BFF | chip, bar, type token |
-| audio/*, video/* | #0A7A80 | #4FD1D9 | chip, bar, type token |
-| application/* | #B34700 | #FFA867 | chip, bar, type token |
-| message/* | #1C7C3A | #5FD483 | chip, bar, type token |
-| multipart/* | #5B6470 | #9AA4B0 | chip, type token (no bar) |
-| strings (Wire) | ink | ink | |
-| numbers (Wire) | #0B5394 | #9CC8FF | |
-| NIL (Wire) | ink at 45% | ink at 45% | |
-| hints | ink at 45%, italic | ink at 45%, italic | |
-| matching brackets | accent background at 18% | accent background at 25% | |
+| Kind              | Light                    | Dark                     | Where                     |
+| ----------------- | ------------------------ | ------------------------ | ------------------------- |
+| text/*            | #0B62C4                  | #7AB8FF                  | chip, bar, type token     |
+| image/*           | #7A3FD1                  | #C59BFF                  | chip, bar, type token     |
+| audio/_, video/_  | #0A7A80                  | #4FD1D9                  | chip, bar, type token     |
+| application/*     | #B34700                  | #FFA867                  | chip, bar, type token     |
+| message/*         | #1C7C3A                  | #5FD483                  | chip, bar, type token     |
+| multipart/*       | #5B6470                  | #9AA4B0                  | chip, type token (no bar) |
+| strings (Wire)    | ink                      | ink                      |                           |
+| numbers (Wire)    | #0B5394                  | #9CC8FF                  |                           |
+| NIL (Wire)        | ink at 45%               | ink at 45%               |                           |
+| hints             | ink at 45%, italic       | ink at 45%, italic       |                           |
+| matching brackets | accent background at 18% | accent background at 25% |                           |
 
 The values are a starting point. The UX review checks contrast on all three platforms in both themes, and the final values go into `shell/ui.toml` (`[colors.structure]`), so `scripts/gen-shells.mjs` writes them into each shell.
 
 ## Sidecar
 
 - `messageStructure` already gives `bodystructure` (the wire string), `structure` (the tree) and `headers`. It will also give:
-  - `list`: the BODYSTRUCTURE as nested JSON (strings, numbers, null, arrays), so that no shell parses IMAP;
-  - per part, its `fetch` names (`BODY[1.2]`, `BODY[1.2.MIME]`; for message parts `HEADER` and `TEXT`), its `cid` references, its `envelope` (message parts) and its `problems`;
-  - `uid` and `mailbox`, for the ready command.
+    - `list`: the BODYSTRUCTURE as nested JSON (strings, numbers, null, arrays), so that no shell parses IMAP;
+    - per part, its `fetch` names (`BODY[1.2]`, `BODY[1.2.MIME]`; for message parts `HEADER` and `TEXT`), its `cid` references, its `envelope` (message parts) and its `problems`;
+    - `uid` and `mailbox`, for the ready command.
 - New `messagePart { path, uid, part, decoded }` returns the part's content. It is capped at 1 MB with `truncated: true`. Text is decoded to UTF-8 with its charset, and an image comes back as base64 with its type. The decoding is ImapKit's own BINARY decoding, so it matches what a client gets.
 - Problems are computed once, in the sidecar, with tests:
 
-| Problem | Level |
-| --- | --- |
-| text part without a charset | info |
-| inline part without a Content-ID in a multipart/related | warning |
-| `cid:` reference in the HTML that no part matches | warning |
-| part with a Content-ID that nothing references | info |
-| file name only in the `name` parameter, not in Content-Disposition | info |
-| empty part (size 0) | info |
-| nesting deeper than 10 levels | warning |
-| unknown Content-Transfer-Encoding | warning |
-| multipart with a single part | info |
+| Problem                                                            | Level   |
+| ------------------------------------------------------------------ | ------- |
+| text part without a charset                                        | info    |
+| inline part without a Content-ID in a multipart/related            | warning |
+| `cid:` reference in the HTML that no part matches                  | warning |
+| part with a Content-ID that nothing references                     | info    |
+| file name only in the `name` parameter, not in Content-Disposition | info    |
+| empty part (size 0)                                                | info    |
+| nesting deeper than 10 levels                                      | warning |
+| unknown Content-Transfer-Encoding                                  | warning |
+| multipart with a single part                                       | info    |
 
 The words of each problem come from `shell/ui.toml`.
 
 ## Each shell
 
-| | Mac | Linux | Windows |
-| --- | --- | --- | --- |
-| Outline | NSOutlineView with a custom row view: gutter, indent guides, chip, size bar | GtkListView over a GtkTreeListModel, the same row layout | ListView in the look.cpp style, owner-drawn rows |
-| Wire | NSTextView with attributes; the hints as text attachments that copy as nothing | GtkTextView with tags; the hints in a non-copyable tag | RichEdit or DirectWrite text, the hints excluded from copy |
-| Gutter | NSRulerView | a GtkTextView gutter (`set_gutter`) | a drawn margin |
-| Inspector | NSSplitView, the lower pane | GtkPaned | a splitter |
-| Images | NSImageView | GtkPicture | WIC into a bitmap |
+|           | Mac                                                                            | Linux                                                    | Windows                                                    |
+| --------- | ------------------------------------------------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------------- |
+| Outline   | NSOutlineView with a custom row view: gutter, indent guides, chip, size bar    | GtkListView over a GtkTreeListModel, the same row layout | ListView in the look.cpp style, owner-drawn rows           |
+| Wire      | NSTextView with attributes; the hints as text attachments that copy as nothing | GtkTextView with tags; the hints in a non-copyable tag   | RichEdit or DirectWrite text, the hints excluded from copy |
+| Gutter    | NSRulerView                                                                    | a GtkTextView gutter (`set_gutter`)                      | a drawn margin                                             |
+| Inspector | NSSplitView, the lower pane                                                    | GtkPaned                                                 | a splitter                                                 |
+| Images    | NSImageView                                                                    | GtkPicture                                               | WIC into a bitmap                                          |
 
 Keyboard, the same on all three:
+
 - Up and Down move between parts.
 - Left and Right fold and unfold.
 - Return opens the inspector.
@@ -141,6 +142,7 @@ Screen readers read each part as "1.2.2, image/png, inline, logo.png, 12 bytes, 
 ## Fixture messages
 
 `shell/fixtures/structure/` holds about 12 `.eml` files:
+
 - every pattern above: mixed, alternative and related;
 - a forward chain three deep;
 - multipart/signed (S/MIME and PGP), and multipart/encrypted;
@@ -167,7 +169,7 @@ Messages > Import sample messages (on the folder menu) adds them to a folder. Ea
 
 - **Three implementations of one editor.** The golden files and a shared picture review keep them together, and the data comes from one place.
 - **Decoded content is untrusted.**
-  - Text shows as plain text, never as HTML. An HTML part's decoded text is source.
-  - Images are decoded natively, only PNG, JPEG, GIF and WebP, and their size is capped.
-  - Anything else shows as hex.
+    - Text shows as plain text, never as HTML. An HTML part's decoded text is source.
+    - Images are decoded natively, only PNG, JPEG, GIF and WebP, and their size is capped.
+    - Anything else shows as hex.
 - **Big messages:** Outline and Wire draw only what is visible, and messagePart is capped at 1 MB.

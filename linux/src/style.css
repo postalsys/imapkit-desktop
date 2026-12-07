@@ -82,7 +82,7 @@
 }
 
 .appearance-switcher checkbutton radio:checked {
-    -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+    -gtk-icon-source: -gtk-icontheme('object-select-symbolic');
     background-color: var(--accent-bg-color);
     color: var(--accent-fg-color);
 }
