@@ -59,10 +59,25 @@ describe('overview', () => {
         assert.equal('Or port' in values(result, 'Incoming mail (IMAP)'), false);
     });
 
-    it('gives the client settings a shell is about to apply, the services stay those of the running server', () => {
-        const result = overview({ ...DEFAULT_CONFIG, imapPort: 2143 }, running, { pending: true });
-        assert.equal(values(result, 'Incoming mail (IMAP)').Port, '2143');
+    it('keeps the values the server listens on while a restart is pending, with the new ones as pending', () => {
+        const draft = { ...DEFAULT_CONFIG, imapPort: 2143, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } };
+        const result = overview(draft, running, { pending: true, applied: DEFAULT_CONFIG });
+        const imap = result.clientSettings.find(group => group.title === 'Incoming mail (IMAP)');
+        const port = imap.rows.find(row => row.label === 'Port');
+        assert.deepEqual([port.value, port.pending], ['1143', '2143']);
+        assert.equal(imap.rows.find(row => row.label === 'Server').pending, undefined);
         assert.equal(result.services[0].address, '127.0.0.1:1143');
+        // OAuth only comes with the restart: shown as pending, left out of Copy all
+        const oauth = result.clientSettings.find(group => group.title.startsWith('OAuth'));
+        assert.equal(oauth.pending, true);
+        assert.match(result.text, /Port: 1143/);
+        assert.doesNotMatch(result.text, /OAuth|2143/);
+    });
+
+    it('follows the settings while the server is stopped, with nothing pending', () => {
+        const result = overview({ ...DEFAULT_CONFIG, imapPort: 2143 }, { running: false }, { pending: true });
+        assert.equal(values(result, 'Incoming mail (IMAP)').Port, '2143');
+        assert.ok(result.clientSettings.every(group => !group.pending && group.rows.every(row => !('pending' in row))));
     });
 
     it('adds the OAuth sign-in and the REST API when they are on', () => {

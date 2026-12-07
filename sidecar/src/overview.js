@@ -26,12 +26,13 @@ const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${
 
 /**
  * The overview: the services, the email client settings in groups of label and value rows, and all of them as text.
- * The services are where the server listens now (while it runs), the client settings follow the settings given,
- * which may be ones the shell has not applied yet
+ * While the server runs, the services and the client settings are what it listens on now, and with `pending` the
+ * rows that the restart changes carry their new value
  *
  * @param {Object} config The settings (the saved ones, or the ones the shell is about to apply)
  * @param {Object} status The status of the server, `{ running, host, imapPort, ... }`
- * @param {Object} [options] `{ hostname }` for tests
+ * @param {Object} [options] `{ pending, applied, hostname }`: `config` waits for a restart, `applied` is the settings
+ *   the server runs with, `hostname` for tests
  * @return {Object} `{ running, services: [{ id, name, address, detail }], clientSettings: [{ title, rows: [{ label, value }] }], text }`
  */
 export function overview(config, status, options = {}) {
@@ -64,12 +65,32 @@ export function overview(config, status, options = {}) {
         now.restPort && { id: 'rest', name: 'REST API', address: (running && status.restUrl) || `http://${withPort(now.listen, now.restPort)}/v1/`, detail: '' }
     ].filter(Boolean);
 
-    const live = running && !options.pending;
-    const { host, imap, imaps, smtp } = live ? now : ports(false);
-    const issuer = issuerOf(live ? now : ports(false), live);
+    // while the server runs, the client settings are what it listens on now; a setting that changes at the restart
+    // shows as `pending` on its row (the value after the restart), a group that only comes with it as pending
+    const draft = ports(false);
+    const settingsNow = running ? groupsOf(options.applied || config, now, issuerOf(now, true)) : groupsOf(config, draft, issuerOf(draft, false));
+    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, draft, issuerOf(draft, false))) : settingsNow;
+
+    const text = clientSettings
+        .filter(group => !group.pending)
+        .map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n'))
+        .join('\n\n');
+    return { running, services, clientSettings, text };
+}
+
+/**
+ * The email client settings of some settings at some ports
+ *
+ * @param {Object} config The settings (users, smtp.requireAuth)
+ * @param {Object} p The client host and the ports, `{ host, imap, imaps, smtp }`
+ * @param {String|null} issuer The OAuth issuer, null without OAuth
+ * @return {Array} `[{ title, rows: [{ label, value }] }]`
+ */
+function groupsOf(config, p, issuer) {
+    const { host, imap, imaps, smtp } = p;
     const user = (config.users || [])[0];
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
-    const clientSettings = [
+    return [
         {
             title: 'Incoming mail (IMAP)',
             rows: [
@@ -106,7 +127,25 @@ export function overview(config, status, options = {}) {
             ]
         }
     ].filter(Boolean);
+}
 
-    const text = clientSettings.map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n')).join('\n\n');
-    return { running, services, clientSettings, text };
+/**
+ * The settings now with what the restart changes: `pending` on a row whose value changes, and the groups that only
+ * come with the restart marked `pending`
+ *
+ * @param {Array} now The client settings now
+ * @param {Array} after The client settings after the restart
+ * @return {Array} the client settings
+ */
+function withPending(now, after) {
+    const changed = now.map(group => {
+        const next = after.find(other => other.title === group.title);
+        const rows = group.rows.map(row => {
+            const value = next && next.rows.find(other => other.label === row.label);
+            return value && value.value !== row.value ? { ...row, pending: value.value } : row;
+        });
+        return { ...group, rows };
+    });
+    const added = after.filter(group => !now.some(other => other.title === group.title)).map(group => ({ ...group, pending: true }));
+    return changed.concat(added);
 }

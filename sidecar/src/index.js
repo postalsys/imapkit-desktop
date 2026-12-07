@@ -304,7 +304,7 @@ const methods = {
 
     // with `config`, the overview of settings the shell has not applied yet
     overview: params =>
-        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), { pending: !!params.config }),
+        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), { pending: !!params.config, applied: server.config }),
 
     start: async params => {
         const config = params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config;

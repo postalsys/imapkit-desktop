@@ -139,7 +139,7 @@ nullable = true
 min = 0
 max = 2147483647
 unit = "bytes"
-empty = "64 MB"
+empty = "67108864"
 title = "Largest literal"
 description = "Empty uses the default, 64 MB."
 
@@ -244,7 +244,7 @@ title = "Sending"
 key = "smtp.requireAuth"
 kind = "toggle"
 title = "Require a login to send mail"
-description = "Mail without one gets 530, so no mail counts as incoming."
+description = "Mail sent without logging in is refused with 530."
 
 [[pages.groups.rows]]
 key = "smtp.maxSize"
@@ -285,10 +285,11 @@ enabled_by = "oauth.enabled"
 key = "oauth.consent"
 kind = "choice"
 title = "Sign-ins"
+description = "Always allow redirects with a code right away, always deny with access_denied."
 choices = [
-    { value = "prompt", label = "Ask: show the consent page in the browser" },
-    { value = "approve", label = "Always allow: redirect with a code right away" },
-    { value = "deny", label = "Always deny: redirect with access_denied" },
+    { value = "prompt", label = "Ask on a consent page" },
+    { value = "approve", label = "Always allow" },
+    { value = "deny", label = "Always deny" },
 ]
 enabled_by = "oauth.enabled"
 
@@ -299,7 +300,7 @@ min = 1
 max = 31536000
 unit = "seconds"
 title = "Access tokens last"
-description = "A short time tests the refresh of a client."
+description = "Set it short to test how a client refreshes its token."
 enabled_by = "oauth.enabled"
 
 [[pages.groups.rows]]
@@ -348,7 +349,7 @@ key = "rest.token"
 kind = "text"
 secret = true
 title = "Token"
-description = "Optional. Requests then need Authorization: Bearer with it."
+description = "Optional. With a token, every request needs Authorization: Bearer <token>."
 enabled_by = "rest.enabled"
 
 [[pages.groups]]
