@@ -1,0 +1,360 @@
+# The settings forms: for each section, its groups and their rows, in order. Every shell builds these with one generic
+# row builder (an exhaustive switch over kind), so a new kind fails the build of a shell that does not draw it.
+#
+# key    the setting's path in the sidecar's settings (docs/protocol.md), dots between levels. Every change of a
+#        setting restarts the server (the restart bar); preferences that apply at once are not rows here.
+#        A port's default is the one of sidecar/src/defaults.js
+# kind   toggle     a switch, true or false
+#        port       a TCP port, 1 to 65535
+#        optional_port  a port with a switch on its row: off saves 0, on saves the last port or the default
+#        number     a whole number from min to max; with nullable, empty saves null (no limit)
+#        text       a line of text; with secret, shown as dots until revealed
+#        choice     one of choices, a drop-down
+# enabled_by  the key of a toggle that has to be on for this row to be enabled
+# Groups whose rows are custom (lists, tables, the extension and quirk switches) are drawn by each shell's section
+# code and only named here, with custom = "<name>".
+
+[[pages]]
+section = "overview"
+
+[[pages.groups]]
+id = "status"
+custom = "status"
+title = "Status"
+
+[[pages.groups]]
+id = "listening"
+title = "Listening"
+
+[[pages.groups.rows]]
+key = "host"
+kind = "choice"
+title = "Listen on"
+description = "Other computers can connect only when the server listens on all network interfaces."
+choices = [
+    { value = "127.0.0.1", label = "This computer only" },
+    { value = "0.0.0.0", label = "All network interfaces" },
+]
+
+[[pages.groups.rows]]
+key = "imapPort"
+kind = "port"
+title = "IMAP port"
+description = "Plain IMAP that a client upgrades with STARTTLS."
+
+[[pages.groups.rows]]
+key = "imapsPort"
+kind = "optional_port"
+title = "IMAPS port"
+description = "IMAP with TLS from the first byte (SSL/TLS)."
+
+[[pages.groups.rows]]
+key = "smtpPort"
+kind = "optional_port"
+title = "SMTP port"
+description = "Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts."
+
+[[pages.groups]]
+id = "client_settings"
+custom = "client_settings"
+title = "Email client settings"
+description = "The certificate is self-signed for localhost, the email client has to accept it."
+
+[[pages]]
+section = "accounts"
+
+[[pages.groups]]
+id = "accounts"
+custom = "accounts"
+title = "Test accounts"
+description = "Incoming mail that names no account goes to the first one."
+
+[[pages]]
+section = "extensions"
+
+[[pages.groups]]
+id = "extensions"
+custom = "extensions"
+title = "Extensions"
+
+[[pages]]
+section = "limits"
+
+[[pages.groups]]
+id = "limits"
+title = "Limits"
+description = "Empty sets no limit. Going over one gets the error a real server sends."
+
+[[pages.groups.rows]]
+key = "limits.appendLimit"
+kind = "number"
+nullable = true
+min = 0
+max = 2147483647
+unit = "bytes"
+title = "Largest message"
+description = "Needs APPENDLIMIT."
+needs = ["APPENDLIMIT"]
+
+[[pages.groups.rows]]
+key = "limits.quotaStorage"
+kind = "number"
+nullable = true
+min = 0
+max = 2147483647
+unit = "KB"
+title = "Quota, storage"
+description = "Needs QUOTA."
+needs = ["QUOTA"]
+
+[[pages.groups.rows]]
+key = "limits.quotaMessages"
+kind = "number"
+nullable = true
+min = 0
+max = 2147483647
+unit = "messages"
+title = "Quota, messages"
+description = "Needs QUOTA."
+needs = ["QUOTA"]
+
+[[pages.groups.rows]]
+key = "limits.quotaSoft"
+kind = "toggle"
+title = "Quota only warns"
+description = "An untagged NO [OVERQUOTA], the command still succeeds."
+needs = ["QUOTA"]
+
+[[pages.groups.rows]]
+key = "limits.messageLimit"
+kind = "number"
+nullable = true
+min = 1
+max = 2147483647
+unit = "messages"
+title = "Messages per command"
+description = "Needs MESSAGELIMIT or SAVELIMIT, the default is 1000."
+needs = ["MESSAGELIMIT", "SAVELIMIT"]
+
+[[pages.groups.rows]]
+key = "limits.maxLiteralSize"
+kind = "number"
+nullable = true
+min = 0
+max = 2147483647
+unit = "bytes"
+title = "Largest literal"
+description = "The default is 67108864."
+
+[[pages.groups]]
+id = "id"
+title = "ID response"
+description = "What the server answers to ID (RFC 2971). Empty fields are left out."
+
+[[pages.groups.rows]]
+key = "id.enabled"
+kind = "toggle"
+title = "Answer with these values instead of ID NIL"
+
+[[pages.groups.rows]]
+key = "id.values.name"
+kind = "text"
+title = "name"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.version"
+kind = "text"
+title = "version"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.os"
+kind = "text"
+title = "os"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.os-version"
+kind = "text"
+title = "os-version"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.vendor"
+kind = "text"
+title = "vendor"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.support-url"
+kind = "text"
+title = "support-url"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.address"
+kind = "text"
+title = "address"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.date"
+kind = "text"
+title = "date"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.command"
+kind = "text"
+title = "command"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.arguments"
+kind = "text"
+title = "arguments"
+enabled_by = "id.enabled"
+
+[[pages.groups.rows]]
+key = "id.values.environment"
+kind = "text"
+title = "environment"
+enabled_by = "id.enabled"
+
+[[pages]]
+section = "faults"
+
+[[pages.groups]]
+id = "quirks"
+custom = "quirks"
+title = "Quirks of known servers"
+
+[[pages.groups]]
+id = "script"
+custom = "script"
+title = "Script rules"
+description = "Rules that refuse or delay commands, cut responses short or drop connections."
+
+[[pages]]
+section = "smtp"
+
+[[pages.groups]]
+id = "smtp"
+title = "Sending"
+
+[[pages.groups.rows]]
+key = "smtp.requireAuth"
+kind = "toggle"
+title = "Require a login to send mail"
+description = "Mail without one gets 530, so no mail counts as incoming."
+
+[[pages.groups.rows]]
+key = "smtp.maxSize"
+kind = "number"
+nullable = true
+min = 0
+max = 2147483647
+unit = "bytes"
+title = "Largest message"
+description = "Advertised with SIZE, larger mail gets 552."
+
+[[pages.groups]]
+id = "rejected"
+custom = "rejected_recipients"
+title = "Rejected recipients"
+description = "RCPT TO for a matching address gets the reply code and text, * matches anything."
+
+[[pages]]
+section = "oauth"
+
+[[pages.groups]]
+id = "provider"
+title = "Provider"
+
+[[pages.groups.rows]]
+key = "oauth.enabled"
+kind = "toggle"
+title = "Enable the OAuth provider"
+description = "Turns on the XOAUTH2 and OAUTHBEARER extensions too."
+
+[[pages.groups.rows]]
+key = "oauth.port"
+kind = "port"
+title = "Port"
+enabled_by = "oauth.enabled"
+
+[[pages.groups.rows]]
+key = "oauth.consent"
+kind = "choice"
+title = "Sign-ins"
+choices = [
+    { value = "prompt", label = "Ask: show the consent page in the browser" },
+    { value = "approve", label = "Always allow: redirect with a code right away" },
+    { value = "deny", label = "Always deny: redirect with access_denied" },
+]
+enabled_by = "oauth.enabled"
+
+[[pages.groups.rows]]
+key = "oauth.tokenLifetime"
+kind = "number"
+min = 1
+max = 31536000
+unit = "seconds"
+title = "Access tokens last"
+description = "A short time tests the refresh of a client."
+enabled_by = "oauth.enabled"
+
+[[pages.groups.rows]]
+key = "oauth.alwaysRefresh"
+kind = "toggle"
+title = "Give a refresh token to every sign-in"
+description = "Like Google. Otherwise only for the offline_access scope."
+enabled_by = "oauth.enabled"
+
+[[pages.groups]]
+id = "next_sign_in"
+custom = "oauth_queue"
+title = "Next sign-in"
+
+[[pages.groups]]
+id = "clients"
+custom = "oauth_clients"
+title = "Clients"
+description = "Redirects go to loopback (127.0.0.1, localhost) on any port."
+
+[[pages.groups]]
+id = "tokens"
+custom = "oauth_tokens"
+title = "Issued tokens"
+
+[[pages]]
+section = "rest"
+
+[[pages.groups]]
+id = "rest"
+title = "REST API"
+
+[[pages.groups.rows]]
+key = "rest.enabled"
+kind = "toggle"
+title = "Enable the REST API"
+
+[[pages.groups.rows]]
+key = "rest.port"
+kind = "port"
+title = "Port"
+enabled_by = "rest.enabled"
+
+[[pages.groups.rows]]
+key = "rest.token"
+kind = "text"
+secret = true
+title = "Token"
+description = "Optional. Requests then need Authorization: Bearer with it."
+enabled_by = "rest.enabled"
+
+[[pages.groups]]
+id = "rest_address"
+custom = "rest_address"
+title = "Address"
