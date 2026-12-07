@@ -2,7 +2,7 @@
 // it, text decoded with its charset, the four image types by their signature, hex for the rest, at most 1 MB
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { messagePart, renderContent, hexRows, imageType, readsAsText, MAX_CONTENT } from '../src/part-content.js';
+import { messagePart, messageParts, renderContent, hexRows, imageType, readsAsText, MAX_CONTENT } from '../src/part-content.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const mime = lines => Buffer.from(['From: a@example.com', 'Subject: test', 'MIME-Version: 1.0'].concat(lines, '').join('\r\n'), 'latin1');
@@ -73,10 +73,19 @@ describe('the content of a part', () => {
     it('gives anything else as hex rows of 16 octets', async () => {
         const octets = Buffer.from([...Array(20).keys()].map(n => n + 0x3e));
         assert.deepStrictEqual(hexRows(octets), [
-            { offset: 0, hex: '3e 3f 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d', text: '>?@ABCDEFGHIJKLM' },
-            { offset: 16, hex: '4e 4f 50 51', text: 'NOPQ' }
+            {
+                offset: 0,
+                hex: '3e 3f 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d',
+                text: '>?@ABCDEFGHIJKLM',
+                line: '00000000  3e 3f 40 41 42 43 44 45 46 47 48 49 4a 4b 4c 4d  >?@ABCDEFGHIJKLM'
+            },
+            // a short row's text stays in the column of the others
+            { offset: 16, hex: '4e 4f 50 51', text: 'NOPQ', line: '00000010  4e 4f 50 51' + ' '.repeat(36) + '  NOPQ' }
         ]);
-        assert.deepStrictEqual(hexRows(Buffer.from([0x00, 0x7f, 0x80, 0x0a])), [{ offset: 0, hex: '00 7f 80 0a', text: '....' }]);
+        assert.deepStrictEqual(
+            hexRows(Buffer.from([0x00, 0x7f, 0x80, 0x0a])).map(row => [row.hex, row.text]),
+            [['00 7f 80 0a', '....']]
+        );
         const binary = single(['Content-Type: application/octet-stream', 'Content-Transfer-Encoding: base64'], 'AAECAwQFBgcICQoLDA0ODxAR');
         const part = await messagePart(binary, '1', true);
         assert.deepStrictEqual([part.kind, part.size, part.rows.length, part.rows[1].hex], ['hex', 18, 2, '10 11']);
@@ -86,6 +95,29 @@ describe('the content of a part', () => {
             [(await messagePart(status, '1', true)).kind, (await messagePart(status, '1', true)).text],
             ['text', 'Action: failed\r\nStatus: 5.1.1']
         );
+    });
+
+    it('gives the caption of the content in the words of the tables', async () => {
+        const binary = single(['Content-Type: image/png', 'Content-Transfer-Encoding: base64'], PNG.toString('base64'));
+        assert.strictEqual((await messagePart(binary, '1', true)).caption, `BINARY[1], ${PNG.length} bytes, image/png`);
+        const big = single(['Content-Type: text/plain'], 'x'.repeat(2048));
+        assert.strictEqual((await messagePart(big, '1', false)).caption, 'BODY[1], 2.0 KB, text/plain');
+    });
+
+    it('describes a message once while its parts are read, again when the message or its place changes', () => {
+        const message = mime(['Content-Type: text/plain', '', 'x']);
+        const parts = messageParts(message, { mailbox: 'INBOX', uid: 1 });
+        // a copy of the same source, as the control API gives it every time
+        assert.strictEqual(messageParts(Buffer.from(message), { mailbox: 'INBOX', uid: 1 }), parts);
+        assert.notStrictEqual(messageParts(message, { mailbox: 'INBOX', uid: 2 }), parts);
+        const again = messageParts(message, { mailbox: 'INBOX', uid: 1 });
+        assert.notStrictEqual(again, parts);
+        assert.deepStrictEqual(
+            again.map(part => part.section),
+            parts.map(part => part.section)
+        );
+        // the same place with another source: the message was replaced
+        assert.notStrictEqual(messageParts(mime(['Content-Type: text/html', '', 'x']), { mailbox: 'INBOX', uid: 1 }), again);
     });
 
     it('reads text without control characters as text', () => {

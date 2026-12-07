@@ -85,7 +85,7 @@ function tables() {
                 picker_max_height: 520,
                 bottom: { list_percent: 50, reader_min: 240 }
             },
-            words: { start: 'Start' },
+            words: { start: 'Start', part_truncated: 'Truncated at 1 MB' },
             ...structureTables()
         },
         settings: {
@@ -184,7 +184,13 @@ const refused = [
     ['an empty hint name', t => (t.ui.structure_hints.size = ''), /\[structure_hints\] size has no words/],
     ['a problem of the sidecar without words', t => delete t.ui.structure_problems.empty_part, /no words for the problem empty_part of the sidecar/],
     ['words for a problem the sidecar does not know', t => (t.ui.structure_problems.too_big = 'Too big'), /words for too_big, which the sidecar does not know/],
-    ['a dash in the words of a problem', t => (t.ui.structure_problems.empty_part = 'Empty \u2013 part'), /dashes/]
+    ['a dash in the words of a problem', t => (t.ui.structure_problems.empty_part = 'Empty \u2013 part'), /dashes/],
+    [
+        "a nesting depth that is not the sidecar's",
+        t => (t.ui.structure_problems.deep_nesting = 'Nested deeper than 12 levels'),
+        /does not name 10, the MAX_DEPTH/
+    ],
+    ["a content limit that is not the sidecar's", t => (t.ui.words.part_truncated = 'Truncated at 2 MB'), /does not name 1 MB, the MAX_CONTENT/]
 ];
 
 for (const [name, change, message] of refused) {

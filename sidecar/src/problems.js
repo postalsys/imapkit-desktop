@@ -24,5 +24,8 @@ export const STRUCTURE_PROBLEMS = {
     single_part_multipart: 'info'
 };
 
-// parts deeper than this get deep_nesting
+// parts deeper than this get deep_nesting; the words of deep_nesting name the number, gen-shells checks it
 export const MAX_DEPTH = 10;
+// messagePart gives at most this many octets of a part (part-content.js); the words part_truncated name it in MB,
+// gen-shells checks it
+export const MAX_CONTENT = 1024 * 1024;

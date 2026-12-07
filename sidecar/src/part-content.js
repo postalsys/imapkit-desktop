@@ -11,8 +11,11 @@
 import charset from 'libmime/lib/charset.js';
 import { analyze, isLeaf } from './structure.js';
 import { fetchSections } from './imap-data.js';
+import { MAX_CONTENT } from './problems.js';
+import { byteSize } from './stats.js';
+import { words } from './ui-tables.js';
 
-export const MAX_CONTENT = 1024 * 1024;
+export { MAX_CONTENT };
 // a section the Structure view gives a part: a part number, TEXT, or the TEXT of an embedded message
 const SECTION = /^(?:[1-9]\d{0,8}(?:\.[1-9]\d{0,8})*(?:\.TEXT)?|TEXT)$/;
 // the encodings that leave the octets as they are (RFC 2045 section 6.2)
@@ -40,18 +43,17 @@ export function imageType(octets) {
  * The octets as rows of 16, the way a hex viewer shows them
  *
  * @param {Buffer} octets Content
- * @return {Array} `[{ offset, hex, text }]`: the offset of the row, its octets as two hex digits each joined with
- *   spaces, and as printable ASCII with "." for the rest
+ * @return {Array} `[{ offset, hex, text, line }]`: the offset of the row, its octets as two hex digits each joined
+ *   with spaces, as printable ASCII with "." for the rest, and the three as the row a hex viewer shows,
+ *   "%08x  hex  text" with the hex of a short row padded
  */
 export function hexRows(octets) {
     const rows = [];
     for (let offset = 0; offset < octets.length; offset += 16) {
         const row = octets.subarray(offset, offset + 16);
-        rows.push({
-            offset,
-            hex: [...row].map(octet => octet.toString(16).padStart(2, '0')).join(' '),
-            text: [...row].map(octet => (octet >= 0x20 && octet < 0x7f ? String.fromCharCode(octet) : '.')).join('')
-        });
+        const hex = [...row].map(octet => octet.toString(16).padStart(2, '0')).join(' ');
+        const text = [...row].map(octet => (octet >= 0x20 && octet < 0x7f ? String.fromCharCode(octet) : '.')).join('');
+        rows.push({ offset, hex, text, line: `${offset.toString(16).padStart(8, '0')}  ${hex.padEnd(47)}  ${text}` });
     }
     return rows;
 }
@@ -135,6 +137,27 @@ export function renderContent(octets, { type, encoding, parameters = {}, binary 
     return Object.assign(result, { kind: 'hex', rows: hexRows(cut) });
 }
 
+// the parts of the message messagePart read last, so moving between its parts or toggling Raw and Decoded does not
+// describe it again: `{ mailbox, uid, raw, parts }`
+let lastMessage = null;
+
+/**
+ * The parts of a message as analyze() gives them, from the last call when it was the same message
+ *
+ * @param {Buffer} raw Message source
+ * @param {Object} [where] `{ mailbox, uid }`
+ * @return {Array} the parts
+ */
+export function messageParts(raw, { mailbox = null, uid = null } = {}) {
+    const last = lastMessage;
+    if (last && last.mailbox === mailbox && last.uid === uid && last.raw.equals(raw)) {
+        return last.parts;
+    }
+    const { parts } = analyze(raw);
+    lastMessage = { mailbox, uid, raw, parts };
+    return parts;
+}
+
 /**
  * The content of a part, Raw or Decoded
  *
@@ -142,11 +165,12 @@ export function renderContent(octets, { type, encoding, parameters = {}, binary 
  * @param {String} section A `section` of messageStructure()
  * @param {Boolean} decoded Decoded (BINARY) rather than Raw (BODY). BINARY applies to leaf parts only, a multipart
  *   or an embedded message comes as BODY gives it either way
- * @return {Promise<Object>} `{ section, type, fetch, decoded }` and the fields of renderContent()
+ * @param {Object} [where] `{ mailbox, uid }`, where the message is: with the source they tell the message again
+ * @return {Promise<Object>} `{ section, type, fetch, decoded, caption }` and the fields of renderContent()
  */
-export async function messagePart(raw, section, decoded) {
+export async function messagePart(raw, section, decoded, where = {}) {
     const name = typeof section === 'string' ? section : '';
-    const { parts } = analyze(raw);
+    const parts = messageParts(raw, where);
     const part = SECTION.test(name) ? parts.find(entry => entry.section === name) : null;
     if (!part) {
         const known = parts.map(entry => entry.section);
@@ -180,7 +204,13 @@ export async function messagePart(raw, section, decoded) {
         throw err;
     }
     return Object.assign(
-        { section: part.section, type: part.type, fetch: item, decoded: binary },
+        {
+            section: part.section,
+            type: part.type,
+            fetch: item,
+            decoded: binary,
+            caption: words('inspector_caption', { fetch: item, size: byteSize(octets.length), type: part.type })
+        },
         renderContent(octets, { type: part.type, encoding: part.encoding, parameters: part.parameters, binary, leaf: isLeaf(part) })
     );
 }

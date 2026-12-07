@@ -436,7 +436,7 @@ const methods = {
             : mailboxStructure(server.control, params.path, params.uid),
 
     // the content of one part, as BODY[n] (raw) or BINARY[n] (decoded) gives it
-    messagePart: params => messagePart(messageOf(params.path, params.uid).raw, params.part, !!params.decoded),
+    messagePart: params => messagePart(messageOf(params.path, params.uid).raw, params.part, !!params.decoded, { mailbox: params.path, uid: params.uid }),
 
     setFlags: params =>
         params.path === OUTBOX
