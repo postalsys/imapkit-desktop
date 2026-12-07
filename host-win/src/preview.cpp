@@ -167,6 +167,14 @@ void Preview::Create(HWND parent, std::function<void(const std::wstring&)> onErr
 }
 
 void Preview::Configure() {
+    // a DPI the UI test forced: the page drawn at that scale too, not the screen's
+    if (UINT forced = look::ForcedDpi()) {
+        ComPtr<ICoreWebView2Controller3> scaled;
+        if (SUCCEEDED(controller_.As(&scaled))) {
+            scaled->put_ShouldDetectMonitorScaleChanges(FALSE);
+            scaled->put_RasterizationScale(forced / 96.0);
+        }
+    }
     ComPtr<ICoreWebView2Settings> settings;
     view_->get_Settings(&settings);
     settings->put_IsScriptEnabled(FALSE);

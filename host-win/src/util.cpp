@@ -1,6 +1,8 @@
 // String and window helpers
 #include "app.h"
 
+#include <oleacc.h>
+
 #include <richedit.h>
 
 #include <shlwapi.h>
@@ -124,7 +126,7 @@ void StreamInto(HWND edit, const std::string& rtf, bool append) {
     // at the end (or with nothing to scroll) before: at the end after
     SCROLLINFO info = {sizeof(info), SIF_ALL};
     bool scrolls = GetScrollInfo(edit, SB_VERT, &info) && info.nPage > 0 && info.nMax >= static_cast<int>(info.nPage);
-    bool atEnd = !scrolls || info.nPos + static_cast<int>(info.nPage) >= info.nMax - look::Scale(20, GetDpiForWindow(edit));
+    bool atEnd = !scrolls || info.nPos + static_cast<int>(info.nPage) >= info.nMax - look::Scale(20, look::WindowDpi(edit));
     POINT place = {};
     SendMessageW(edit, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&place));
     SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
@@ -236,4 +238,52 @@ bool WriteTextFile(const std::wstring& file, const std::wstring& text) {
     bool ok = WriteFile(handle, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr) && written == utf8.size();
     CloseHandle(handle);
     return ok;
+}
+
+namespace {
+
+// the shared annotation service, made on first use on the window thread
+IAccPropServices* Annotations() {
+    static IAccPropServices* services = nullptr;
+    if (!services) {
+        CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&services));
+    }
+    return services;
+}
+
+}  // namespace
+
+void AccessibleName(HWND control, const std::wstring& name) {
+    if (IAccPropServices* services = Annotations()) {
+        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name.c_str());
+    }
+}
+
+void AccessibleRowName(HWND list, int row, const std::wstring& name) {
+    if (IAccPropServices* services = Annotations()) {
+        services->SetHwndPropStr(list, static_cast<DWORD>(OBJID_CLIENT), static_cast<DWORD>(row + 1), PROPID_ACC_NAME, name.c_str());
+    }
+}
+
+void AccessibleTab(HWND control, bool selected) {
+    if (IAccPropServices* services = Annotations()) {
+        VARIANT role = {};
+        role.vt = VT_I4;
+        role.lVal = ROLE_SYSTEM_PAGETAB;
+        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_ROLE, role);
+        VARIANT state = {};
+        state.vt = VT_I4;
+        state.lVal = STATE_SYSTEM_FOCUSABLE | STATE_SYSTEM_SELECTABLE | (selected ? STATE_SYSTEM_SELECTED : 0);
+        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_STATE, state);
+    }
+}
+
+void AccessibleGroup(HWND control, const std::wstring& name) {
+    if (IAccPropServices* services = Annotations()) {
+        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name.c_str());
+        VARIANT role = {};
+        role.vt = VT_I4;
+        role.lVal = ROLE_SYSTEM_GROUPING;
+        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_ROLE, role);
+    }
 }

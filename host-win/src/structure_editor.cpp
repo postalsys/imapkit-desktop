@@ -280,6 +280,13 @@ struct StructureEditor::Impl {
         image = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_OWNERDRAW, 0, 0, 0, 0, host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STRUCT_IMAGE)), instance, nullptr);
         problemList = ui::Label(host, L"", IDC_STRUCT_PROBLEM_LIST, SS_LEFT | SS_NOPREFIX);
         problemRows = List(IDC_STRUCT_PROBLEM_ROWS, gen::words::StructureProblemsTitle);
+        AccessibleGroup(host, gen::words::ViewStructure);
+        // the lists' names for screen readers (a list box takes none from its window's words)
+        AccessibleName(outline, gen::words::StructureOutline);
+        AccessibleName(wire, gen::words::StructureWire);
+        AccessibleName(headers, gen::words::StructureHeaders);
+        AccessibleName(problemRows, gen::words::StructureProblemsTitle);
+        AccessibleName(filter, kFilterPlaceholder);
         SendMessageW(hints, BM_SETCHECK, g_hints ? BST_CHECKED : BST_UNCHECKED, 0);
         ThemeChanged();
     }
@@ -1120,6 +1127,7 @@ struct StructureEditor::Impl {
     void UpdateBar() {
         auto segment = [&](HWND button, bool on) {
             SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(on ? fonts.semibold : fonts.text), FALSE);
+            AccessibleTab(button, on);
             InvalidateRect(button, nullptr, FALSE);
         };
         segment(outlineTab, g_mode == Mode::Outline);

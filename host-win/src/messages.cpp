@@ -1474,6 +1474,7 @@ struct MessagesView::Impl {
             ShowWindow(views[i], open ? SW_SHOWNA : SW_HIDE);
             // the selected item's words semibold, the others plain
             SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == static_cast<int>(view) ? fonts.semibold : fonts.text), FALSE);
+            AccessibleTab(views[i], i == static_cast<int>(view));
         }
         bool structure = open && view == ReaderView::Structure && structureUid == shownUid;
         ShowWindow(editor.hwnd(), structure ? SW_SHOWNA : SW_HIDE);
@@ -2401,6 +2402,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
                                  LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT,
                              0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_LIST)), GetModuleHandleW(nullptr), nullptr);
     DragAcceptFiles(v.list, TRUE);
+    AccessibleName(v.list, L"Messages");
     SetWindowSubclass(v.list, Impl::ListProc, 0, reinterpret_cast<DWORD_PTR>(&v));
     SetWindowSubclass(v.folders, Impl::FolderProc, 0, reinterpret_cast<DWORD_PTR>(&v));
     // the flyout lies over the list's controls: they do not draw over it

@@ -47,6 +47,17 @@ void JsonSet(json& root, const std::string& path, const json& value);
 // a JSON value as words: a string as it is, anything else as JSON
 std::wstring JsonWords(const json& value);
 void CopyToClipboard(HWND owner, const std::wstring& text);
+
+// ---- screen readers (util.cpp): what UI Automation and MSAA read of a control, through Dynamic Annotation ----
+
+// a control's name, for one without a label before it (a field with only a placeholder, a list, a drop-down)
+void AccessibleName(HWND control, const std::wstring& name);
+// a list box row's name (its count after its words)
+void AccessibleRowName(HWND list, int row, const std::wstring& name);
+// an item of a segmented control (a page tab), and whether it is the selected one
+void AccessibleTab(HWND control, bool selected);
+// a region with a name (a pane of its own a user tabs to), read as a group
+void AccessibleGroup(HWND control, const std::wstring& name);
 // "1 session", "2 sessions"
 std::wstring Plural(long long count, const wchar_t* word);
 // `text` with each {name} of `values` filled in

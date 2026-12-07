@@ -233,7 +233,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     editor.fields = &fields;
     editor.values = &values;
     editor.check = &check;
-    editor.dpi = GetDpiForWindow(root);
+    editor.dpi = look::WindowDpi(root);
     editor.font = look::MakeFont(10.5, FW_NORMAL, editor.dpi);
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
 
