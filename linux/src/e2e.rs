@@ -456,6 +456,46 @@ impl Test {
         })
         .await;
 
+        // Structure: the parts with their section numbers, the header fields, the BODYSTRUCTURE
+        if let Some(view) = self.messages_view() {
+            view.structure();
+        }
+        let dialog = || {
+            descendants::<adw::Dialog>(self.app.main().window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        self.wait("Structure opens its dialog", || {
+            dialog().is_some_and(|_| self.shows("text/html"))
+        })
+        .await;
+        self.shot("linux-light-messages-structure").await;
+        let stack =
+            || dialog().and_then(|dialog| descendants::<adw::ViewStack>(dialog.upcast_ref()).into_iter().next());
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("headers");
+        }
+        self.wait("Headers lists the header fields", || self.shows("Subject"))
+            .await;
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("bodystructure");
+        }
+        self.check(
+            descendants::<gtk::TextView>(self.app.main().window.upcast_ref())
+                .iter()
+                .any(|text| {
+                    let buffer = text.buffer();
+                    buffer
+                        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                        .contains("\"TEXT\" \"HTML\"")
+                }),
+            "Structure has the BODYSTRUCTURE a FETCH sends",
+        );
+        if let Some(dialog) = dialog() {
+            dialog.close();
+        }
+        self.wait("the dialog closes", || dialog().is_none()).await;
+
         if let Some(view) = self.messages_view() {
             view.toggle_flag();
         }
@@ -722,8 +762,13 @@ async fn capture(window: &gtk::Window) -> Option<gdk::Texture> {
     }
     let snapshot = gtk::Snapshot::new();
     paint_window(window, &snapshot, width, height).await;
-    // WebKit draws its views itself: their pictures go over GTK's drawing of the window
-    for view in descendants::<webkit::WebView>(window.upcast_ref()) {
+    // WebKit draws its views itself: their pictures go over GTK's drawing of the window, but a dialog covers the
+    // views of the window under it
+    let dialog = descendants::<adw::Dialog>(window.upcast_ref())
+        .into_iter()
+        .find(|dialog| dialog.is_mapped());
+    let top: gtk::Widget = dialog.map_or_else(|| window.clone().upcast(), |dialog| dialog.upcast());
+    for view in descendants::<webkit::WebView>(&top) {
         draw_web_view(&snapshot, &view, window).await;
     }
     for popover in descendants::<gtk::Popover>(window.upcast_ref()) {

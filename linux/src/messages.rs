@@ -2,10 +2,8 @@
 //! their unread counts, then the Outbox), the message list (newest first, searched by sender, subject and
 //! recipients) over the reading pane (the header, for the Outbox the SMTP envelope, the bar for blocked pictures,
 //! the attachments and the message in a locked-down web view, web.rs). New Mail, Import (also by dropping .eml
-//! files), Delete, Mark read or unread, Flag, Move to, Source and Save as .eml; folders made, renamed and deleted from
-//! the folder list. The folders collapse into an overlay on a narrow window.
-//!
-//! TODO: the Structure view (the BODYSTRUCTURE tree and the headers) needs a new imapkit release; no UI for it yet.
+//! files), Delete, Mark read or unread, Flag, Move to, Structure (structure.rs), Source and Save as .eml; folders made,
+//! renamed and deleted from the folder list. The folders collapse into an overlay on a narrow window.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -654,6 +652,7 @@ impl MessagesView {
         add("toggle-read", |view| view.toggle_read());
         add("toggle-flag", |view| view.toggle_flag());
         add("save", |view| view.save_eml());
+        add("structure", |view| view.structure());
         add("source", |view| view.source());
         add("search", |view| {
             view.search.grab_focus();
@@ -669,11 +668,12 @@ impl MessagesView {
         self.root.insert_action_group("msg", Some(&group));
     }
 
-    /// The reading pane's More menu: Move to, Save as .eml, Source
+    /// The reading pane's More menu: Move to, Save as .eml, Structure, Source
     fn more_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         menu.append_submenu(Some("Move to"), &self.move_menu());
         menu.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
+        menu.append(Some("Structure"), Some("msg.structure"));
         menu.append(Some("Source"), Some("msg.source"));
         menu
     }
@@ -709,6 +709,7 @@ impl MessagesView {
         let others = gio::Menu::new();
         others.append_submenu(Some("Move to"), &self.move_menu());
         others.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
+        others.append(Some("Structure"), Some("msg.structure"));
         others.append(Some("Source"), Some("msg.source"));
         menu.append_section(None, &others);
         let delete = gio::Menu::new();
@@ -1254,6 +1255,28 @@ impl MessagesView {
                 "Could not save the attachments",
             );
         });
+    }
+
+    /// Structure: the message the way IMAP describes it (its parts with their section numbers, its header fields and
+    /// its BODYSTRUCTURE)
+    pub fn structure(&self) {
+        let (Some(path), Some(selected), Some(app)) = (self.path(), self.selected(), self.app()) else {
+            return;
+        };
+        let weak = Rc::downgrade(&app);
+        self.call(
+            "messageStructure",
+            json!({ "path": path, "uid": selected.uid }),
+            move |reply| {
+                let Some(app) = weak.upgrade() else { return };
+                match reply {
+                    Ok(structure) => {
+                        crate::structure::dialog(&selected.subject, &structure).present(Some(&app.main().window))
+                    }
+                    Err(error) => app.alert("Could not show the structure", Some(&error.message)),
+                }
+            },
+        );
     }
 
     /// Source: the message as it is, in a locked-down web view of its own

@@ -16,6 +16,7 @@ mod sections;
 mod shortcuts;
 mod sidecar;
 mod state;
+mod structure;
 mod web;
 mod window;
 

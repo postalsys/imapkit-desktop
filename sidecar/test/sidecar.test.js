@@ -103,6 +103,10 @@ describe('sidecar', () => {
         const parsed = await sidecar.call('message', { path: '\\Outbox', uid: sent.uid });
         assert.deepStrictEqual(parsed.envelope, { from: 'me@example.com', to: ['you@example.com', 'hidden@example.com'] });
         assert.strictEqual(parsed.user, 'testuser');
+        // the Structure view of a message that is in no mailbox
+        const outboxStructure = await sidecar.call('messageStructure', { path: '\\Outbox', uid: sent.uid });
+        assert.strictEqual(outboxStructure.structure.type, 'text/plain');
+        assert.ok(outboxStructure.headers.some(field => field.name === 'Subject' && field.value === 'Sent by a client'));
         // opening it marks it read, like in a mailbox
         await sidecar.call('message', { path: '\\Outbox', uid: sent.uid, markSeen: true });
         assert.deepStrictEqual(await sidecar.call('outboxStatus'), { messages: 1, unseen: 0 });

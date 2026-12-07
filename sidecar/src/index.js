@@ -25,6 +25,7 @@ import { summarize, parseMessage, sourceDocument, readAttachment, readAttachment
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
+import { mailboxStructure, sourceStructure } from './structure.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
@@ -382,6 +383,10 @@ const methods = {
     },
 
     messageSource: params => ({ sourceHtml: sourceDocument(messageOf(params.path, params.uid).raw) }),
+
+    // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
+    messageStructure: params =>
+        params.path === OUTBOX ? sourceStructure(outbox.get(params.uid).raw) : mailboxStructure(server.control, params.path, params.uid),
 
     setFlags: params =>
         params.path === OUTBOX
