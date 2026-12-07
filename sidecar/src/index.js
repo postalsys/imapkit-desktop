@@ -27,7 +27,7 @@ import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
 import { statsLine } from './stats.js';
 import { mailboxStructure, sourceStructure } from './structure.js';
-import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
+import { APPEARANCES, READING_PANES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
 // kept in step with the version of the app (package.json at the root of the repository)
@@ -282,7 +282,9 @@ function childPath(parent, name) {
 // what each preference accepts
 const PREFERENCE_CHECKS = {
     appearance: [value => APPEARANCES.includes(value), 'appearance is one of ' + APPEARANCES.join(', ')],
-    messagesAsSent: [value => typeof value === 'boolean', 'messagesAsSent is true or false']
+    messagesAsSent: [value => typeof value === 'boolean', 'messagesAsSent is true or false'],
+    readingPane: [value => READING_PANES.includes(value), 'readingPane is one of ' + READING_PANES.join(', ')],
+    showFolders: [value => typeof value === 'boolean', 'showFolders is true or false']
 };
 
 let preferences = Object.assign({}, DEFAULT_PREFERENCES, readJson(preferencesFile, {}));

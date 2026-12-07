@@ -97,6 +97,7 @@ key = "mod+4"
 # The submenus of the commands: the letter of each in the Windows menu
 [submenus]
 Appearance = { access_key = "A" }
+"Reading pane" = { access_key = "R" }
 
 # The commands of the menus. menu is file, view, help or app (the Mac's application menu); a command without a menu
 # is only on a button or a key. A [commands.windows], [commands.mac] or [commands.linux] table replaces fields on that
@@ -193,6 +194,39 @@ menu = "view"
 access_key = "M"
 check = { preference = "messagesAsSent", value = true }
 separator_before = true
+
+[[commands]]
+id = "reading_pane_right"
+label = "Right"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "right" }
+separator_before = true
+
+[[commands]]
+id = "reading_pane_bottom"
+label = "Bottom"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "bottom" }
+
+[[commands]]
+id = "reading_pane_off"
+label = "Off"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "off" }
+
+[[commands]]
+id = "show_folders"
+label = "Show folders"
+menu = "view"
+check = { preference = "showFolders", value = true }
+
+[[commands]]
+id = "focus_message"
+label = "Focus on message"
+menu = "view"
 
 [[commands]]
 id = "check_updates"
