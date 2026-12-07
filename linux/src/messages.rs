@@ -1174,25 +1174,41 @@ impl MessagesView {
 
     /// The position of the message selected when it is one
     fn selected_position(&self) -> Option<u32> {
-        let positions = self.selected_positions();
-        (positions.len() == 1).then(|| positions[0])
+        let set = self.selection.selection();
+        (set.size() == 1).then(|| set.nth(0))
+    }
+
+    /// How many messages are selected
+    fn selected_count(&self) -> u64 {
+        self.selection.selection().size()
+    }
+
+    /// The UID of the message at `position` in the list
+    fn uid_at(&self, position: u32) -> Option<u64> {
+        self.model
+            .item(position)
+            .and_downcast::<glib::BoxedAnyObject>()
+            .map(|object| object.borrow::<Summary>().uid)
     }
 
     /// The UIDs of the messages selected
     fn selected_uids(&self) -> Vec<u64> {
-        self.selected_all().iter().map(|message| message.uid).collect()
+        self.selected_positions()
+            .into_iter()
+            .filter_map(|position| self.uid_at(position))
+            .collect()
     }
 
     /// The selection changed: one message opens, several show how many; the UID of the one open
     fn selection_changed(&self) -> Option<u64> {
-        let all = self.selected_all();
-        let uid = (all.len() == 1).then(|| all[0].uid);
+        let count = self.selected_count();
+        let uid = self.selected_position().and_then(|position| self.uid_at(position));
         if let Some(app) = self.app() {
             app.messages.borrow_mut().uid = uid;
         }
-        if all.len() > 1 {
+        if count > 1 {
             self.shown.replace(None);
-            self.many.set_title(&format!("{} messages selected", all.len()));
+            self.many.set_title(&format!("{count} messages selected"));
             self.reading.set_visible_child_name("many");
             self.update_buttons();
             return None;
@@ -1726,7 +1742,7 @@ impl MessagesView {
         let list = mail::listed(&self.messages.borrow(), &self.search.text());
         self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
         let uid = self.app().and_then(|app| app.messages.borrow().uid);
-        let before = self.selected_uids();
+        let before: HashSet<u64> = self.selected_uids().into_iter().collect();
         self.reloading.set(true);
         let items: Vec<glib::BoxedAnyObject> = list.iter().cloned().map(glib::BoxedAnyObject::new).collect();
         self.model.splice(0, self.model.n_items(), &items);
@@ -1756,7 +1772,7 @@ impl MessagesView {
                     self.update_buttons();
                 }
             }
-            None if self.selected_all().len() > 1 => {
+            None if self.selected_count() > 1 => {
                 self.selection_changed();
             }
             None => self.open(None),
@@ -1764,17 +1780,24 @@ impl MessagesView {
     }
 
     /// Selects the message at `index` again, or else the messages of `before` that the list still has
-    fn reselect(&self, list: &[Summary], index: Option<usize>, before: &[u64]) {
-        self.selection.unselect_all();
+    fn reselect(&self, list: &[Summary], index: Option<usize>, before: &HashSet<u64>) {
+        let set = gtk::Bitset::new_empty();
         if let Some(index) = index {
-            self.selection.select_item(index as u32, true);
-            return;
-        }
-        for (position, message) in list.iter().enumerate() {
-            if before.contains(&message.uid) {
-                self.selection.select_item(position as u32, false);
+            set.add(index as u32);
+        } else {
+            for (position, message) in list.iter().enumerate() {
+                if before.contains(&message.uid) {
+                    set.add(position as u32);
+                }
             }
         }
+        self.restore_selection(&set);
+    }
+
+    /// Makes `set` the selection, in one change
+    fn restore_selection(&self, set: &gtk::Bitset) {
+        let mask = gtk::Bitset::new_range(0, self.model.n_items());
+        self.selection.set_selection(set, &mask);
     }
 
     /// A store event of the account: taken together with those of the next 120 ms
@@ -1837,7 +1860,8 @@ impl MessagesView {
                 message["flags"] = change.get("flags").cloned().unwrap_or(Value::Null);
             }
         }
-        let selected = self.selected_positions();
+        // a copy: the model's own set follows the rows replaced below
+        let selected = self.selection.selection().copy();
         self.reloading.set(true);
         for position in 0..self.model.n_items() {
             let Some(object) = self.model.item(position).and_downcast::<glib::BoxedAnyObject>() else {
@@ -1849,9 +1873,7 @@ impl MessagesView {
                 self.model.splice(position, 1, &[glib::BoxedAnyObject::new(summary)]);
             }
         }
-        for position in selected {
-            self.selection.select_item(position, false);
-        }
+        self.restore_selection(&selected);
         self.reloading.set(false);
         // opening a message marks it read: the count over the list follows
         self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
@@ -2123,70 +2145,59 @@ impl MessagesView {
 
     // What is done to a message
 
-    fn set_flag(&self, flag: &str, on: bool) {
-        let (Some(path), uids) = (self.path(), self.selected_uids()) else {
-            return;
-        };
+    /// Calls `method` for the messages `uids` of the open folder, `params` with the folder and the UIDs added; its
+    /// error shows under `failed`, the heading for one message and for several. False when there is nothing to change
+    fn change_messages(&self, method: &str, uids: Vec<u64>, mut params: Value, failed: [&'static str; 2]) -> bool {
+        let Some(path) = self.path() else { return false };
         if uids.is_empty() {
-            return;
+            return false;
         }
-        self.change(
+        let heading = if uids.len() == 1 { failed[0] } else { failed[1] };
+        params["path"] = json!(path);
+        params["uids"] = json!(uids);
+        self.change(method, params, heading);
+        true
+    }
+
+    fn set_flag(&self, uids: Vec<u64>, flag: &str, on: bool) {
+        self.change_messages(
             "setFlags",
-            json!({ "path": path, "uids": uids, "flags": [flag], "mode": if on { "add" } else { "remove" } }),
-            "Could not change the flags",
+            uids,
+            json!({ "flags": [flag], "mode": if on { "add" } else { "remove" } }),
+            ["Could not change the flags"; 2],
         );
     }
 
     /// Flags the messages selected, or takes the flag off when every one has it
     pub fn toggle_flag(&self) {
         let all = self.selected_all();
-        if !all.is_empty() {
-            self.set_flag("\\Flagged", !all.iter().all(Summary::flagged));
-        }
+        let on = !all.iter().all(Summary::flagged);
+        self.set_flag(all.iter().map(|message| message.uid).collect(), "\\Flagged", on);
     }
 
     /// Marks the messages selected read, or unread when every one is read
     pub fn toggle_read(&self) {
         let all = self.selected_all();
-        if !all.is_empty() {
-            self.set_flag("\\Seen", !all.iter().all(Summary::seen));
-        }
+        let on = !all.iter().all(Summary::seen);
+        self.set_flag(all.iter().map(|message| message.uid).collect(), "\\Seen", on);
     }
 
     /// Delete: to Trash, or for good in Trash and the Outbox
     pub fn delete(&self) {
-        let (Some(path), uids) = (self.path(), self.selected_uids()) else {
-            return;
-        };
-        if uids.is_empty() {
-            return;
-        }
-        if let Some(app) = self.app() {
+        let failed = ["Could not delete the message", "Could not delete the messages"];
+        if self.change_messages("deleteMessages", self.selected_uids(), json!({}), failed)
+            && let Some(app) = self.app()
+        {
             app.messages.borrow_mut().uid = None;
         }
-        let failed = if uids.len() == 1 {
-            "Could not delete the message"
-        } else {
-            "Could not delete the messages"
-        };
-        self.change("deleteMessages", json!({ "path": path, "uids": uids }), failed);
     }
 
     fn move_to(&self, target: &str) {
-        let (Some(path), uids) = (self.path(), self.selected_uids()) else {
-            return;
-        };
-        if uids.is_empty() {
-            return;
-        }
-        let failed = if uids.len() == 1 {
-            "Could not move the message"
-        } else {
-            "Could not move the messages"
-        };
-        self.change(
+        let failed = ["Could not move the message", "Could not move the messages"];
+        self.change_messages(
             "moveMessages",
-            json!({ "path": path, "uids": uids, "target": target }),
+            self.selected_uids(),
+            json!({ "target": target }),
             failed,
         );
     }

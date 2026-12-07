@@ -5,6 +5,7 @@
 //! failed checks, and the exit code is 1 when one failed.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -154,10 +155,10 @@ impl Test {
         self.wait("Overview lists the client settings", || self.shows("testuser"))
             .await;
         let port = self.port();
-        self.check(
-            self.shows(&format!("127.0.0.1:{port}")),
-            "Overview shows where IMAP listens",
-        );
+        self.wait("Overview shows where IMAP listens", || {
+            self.shows(&format!("127.0.0.1:{port}"))
+        })
+        .await;
         let login = descendants::<adw::ActionRow>(main.window.upcast_ref())
             .into_iter()
             .find(|row| row.title() == "Login");
@@ -200,30 +201,6 @@ impl Test {
         );
         self.wait("the restart bar goes", || !main.restart_bar.reveals_child())
             .await;
-    }
-
-    /// F6: from the sidebar to the section's first control and back
-    async fn next_pane(&self) {
-        let main = self.app.main().clone();
-        main.select(Section::Overview);
-        if let Some(row) = main.list.selected_row() {
-            row.grab_focus();
-        }
-        let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
-        self.wait("the sidebar has the focus", || {
-            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
-        })
-        .await;
-        main.next_pane();
-        self.wait("F6 moves to the section", || {
-            focus().is_some_and(|widget| !widget.is_ancestor(&main.list) && widget.is_ancestor(&main.split))
-        })
-        .await;
-        main.next_pane();
-        self.wait("F6 moves back to the sidebar", || {
-            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
-        })
-        .await;
     }
 
     /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
@@ -839,17 +816,30 @@ impl Test {
             missing.is_empty(),
             &format!("{}: every control has a name {missing:?}", info.title),
         );
-        // F6 from the sidebar into the section, and back
+        self.next_pane(info).await;
+    }
+
+    /// F6: from the sidebar to the section's first control and back
+    async fn next_pane(&self, info: &crate::generated::SectionInfo) {
+        let main = self.app.main().clone();
         if let Some(row) = main.list.selected_row() {
             row.grab_focus();
         }
-        main.next_pane();
         let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
-        let inside = focus().is_some_and(|widget| widget.is_ancestor(&main.split) && !widget.is_ancestor(&main.list));
-        self.check(inside, &format!("{}: F6 moves the focus into the section", info.title));
+        self.wait(&format!("{}: the sidebar has the focus", info.title), || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
         main.next_pane();
-        let back = focus().is_some_and(|widget| widget.is_ancestor(&main.list));
-        self.check(back, &format!("{}: F6 moves it back to the sidebar", info.title));
+        self.wait(&format!("{}: F6 moves the focus into the section", info.title), || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.split) && !widget.is_ancestor(&main.list))
+        })
+        .await;
+        main.next_pane();
+        self.wait(&format!("{}: F6 moves it back to the sidebar", info.title), || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
     }
 
     /// Opens a message of the folder open by its subject, in Structure, and waits for its parts
@@ -1200,7 +1190,6 @@ impl Test {
         self.app.set_preferences(json!({ "appearance": "light" }));
         self.wait("the appearance is light", || !adw::StyleManager::default().is_dark())
             .await;
-        self.next_pane().await;
         self.overview().await;
         self.extensions().await;
         self.accounts().await;
@@ -1568,7 +1557,7 @@ fn deliver(port: u16) -> std::io::Result<()> {
 /// a navigation view's back button) are theirs to name and are not walked into
 fn unnamed(root: &gtk::Widget) -> Vec<String> {
     let mut found = Vec::new();
-    walk_unnamed(root, &mut found);
+    walk_unnamed(root, &crate::a11y::named(), &mut found);
     found
 }
 
@@ -1590,7 +1579,7 @@ fn has_words(widget: &gtk::Widget) -> bool {
     false
 }
 
-fn walk_unnamed(widget: &gtk::Widget, found: &mut Vec<String>) {
+fn walk_unnamed(widget: &gtk::Widget, named: &HashSet<gtk::Widget>, found: &mut Vec<String>) {
     if !widget.is_visible() {
         return;
     }
@@ -1605,7 +1594,7 @@ fn walk_unnamed(widget: &gtk::Widget, found: &mut Vec<String>) {
         || widget.is::<gtk::DropDown>();
     // the back button of a navigation view, libadwaita's own
     let toolkit = widget.has_css_class("back");
-    if control && !toolkit && !crate::a11y::is_named(widget) && !has_words(widget) {
+    if control && !toolkit && !named.contains(widget) && !has_words(widget) {
         found.push(format!(
             "{} {:?} {:?}",
             widget.type_().name(),
@@ -1626,7 +1615,7 @@ fn walk_unnamed(widget: &gtk::Widget, found: &mut Vec<String>) {
     }
     let mut child = widget.first_child();
     while let Some(at) = child {
-        walk_unnamed(&at, found);
+        walk_unnamed(&at, named, found);
         child = at.next_sibling();
     }
 }
