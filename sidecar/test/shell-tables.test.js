@@ -113,6 +113,7 @@ const refused = [
     ['an access key that is no letter', t => (t.ui.commands[0].access_key = 'Ctrl'), /access key/],
     ['a submenu that [submenus] does not list', t => (t.ui.commands[2].submenu = 'Theme'), /does not list/],
     ['a custom group with rows', t => (t.settings.pages[0].groups[0].custom = 'list'), /custom and has rows/],
+    ['an unknown custom group', t => t.settings.pages[0].groups.push({ id: 'x', title: 'X', custom: 'charts' }), /unknown custom group charts/],
     ['a placeholder on a row that is never empty', t => (t.settings.pages[0].groups[0].rows[0].empty = '10'), /only a nullable number/]
 ];
 

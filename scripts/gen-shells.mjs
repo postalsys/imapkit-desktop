@@ -26,6 +26,20 @@ const KINDS = ['toggle', 'port', 'optional_port', 'number', 'text', 'choice'];
 const KEY_NAMES = /^([A-Z0-9]|period|comma|F[1-9]|F1[0-2])$/;
 // the counts of the sidecar a section can show after its title (the counts event)
 const BADGES = ['openSessions', 'outboxUnread'];
+// the custom groups every shell draws with code of its own; a new one needs that code in all three first
+const CUSTOM_GROUPS = [
+    'client_settings',
+    'accounts',
+    'extensions',
+    'quirks',
+    'script',
+    'rejected_recipients',
+    'oauth_queue',
+    'oauth_clients',
+    'oauth_tokens',
+    'rest_address',
+    'rest_reference'
+];
 // the values each preference takes, for the check of a command
 const PREFERENCE_VALUES = { appearance: APPEARANCES, messagesAsSent: [true, false], readingPane: READING_PANES, showFolders: [true, false] };
 
@@ -117,6 +131,7 @@ export function validate(ui, settings) {
         for (const group of page.groups) {
             if (!group.title) fail(`group ${group.id} has no title`);
             if (group.custom && group.rows) fail(`group ${group.id} is custom and has rows`);
+            if (group.custom && !CUSTOM_GROUPS.includes(group.custom)) fail(`group ${group.id} is the unknown custom group ${group.custom}`);
             if (!group.custom && !(group.rows || []).length) fail(`group ${group.id} has no rows`);
             for (const row of group.rows || []) {
                 if (!row.key || !row.title) fail(`a row of ${group.id} has no key or title`);
