@@ -79,6 +79,10 @@ Each pull request brings one section to all three shells, with its UI test steps
 11. **Client:** the plaintext client with TLS details, STARTTLS, history.
 12. **The menus:** File (import, export, reset mailboxes), View, Help (Third-Party Notices, Check for Updates, About), each platform's own conventions (the Mac's app menu and Settings window, the libadwaita primary menu).
 
+## Phase 2b: the Structure editor
+
+The Structure tab of Messages becomes one IDE-style editor (Outline and Wire, the gutter of section numbers, colors, inlay hints, folding, search, the inspector with FETCH commands and part content, links with the Message view, the Problems lane and fixture messages), on all three platforms, as `docs/structure-view-plan.md` describes. It is part of the goal and of 1.0: it starts once Phase 2 is merged into `next`, in its own pull request with the usual loop (tests, the UX review until nothing is left, /simplify, /security-review, prettier, CI green).
+
 ## Phase 3: polish and release
 
 1. **Accessibility:** every view used with the keyboard alone, names and roles for screen readers (UI Automation, NSAccessibility, AT-SPI), Windows' high contrast; checked by steps in the UI tests.
