@@ -56,14 +56,18 @@ export function overview(config, status, options = {}) {
     // while the server runs, the client settings are what it listens on now; a setting that changes at the restart
     // shows as `pending` on its row (the value after the restart), a group that only comes with it as pending
     const users = config.users || [];
-    const chosen = users.find(user => user.username === options.account) || users[0];
+    // the user of that name in a list of users, the first one when it is not there
+    const pick = (list = [], name) => list.find(user => user.username === name) || list[0];
+    const chosen = pick(users, options.account);
     const account = chosen ? chosen.username : null;
-    const settingsNow = groupsOf(running ? options.applied || config : config, ports(running), account);
-    let clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false), account)) : settingsNow;
+    const configNow = running ? options.applied || config : config;
+    const settingsNow = groupsOf(configNow, ports(running), pick(configNow.users, account));
+    const afterRestart = running && options.pending ? groupsOf(config, ports(false), chosen) : null;
+    let clientSettings = afterRestart ? withPending(settingsNow, afterRestart) : settingsNow;
     // an account picked that only the unsaved settings have: its group comes with the restart, it renames no other
     const applied = (options.applied && options.applied.users) || users;
-    if (running && options.pending && options.account === account && !applied.some(user => user.username === account)) {
-        const added = groupsOf(config, ports(false), account).find(group => group.id === 'account');
+    if (afterRestart && options.account === account && !applied.some(user => user.username === account)) {
+        const added = afterRestart.find(group => group.id === 'account');
         clientSettings = clientSettings.map(group => (group.id === 'account' ? { ...added, pending: true } : group));
     }
 
@@ -77,15 +81,13 @@ export function overview(config, status, options = {}) {
 /**
  * The email client settings of some settings at some ports
  *
- * @param {Object} config The settings (users, smtp.requireAuth)
+ * @param {Object} config The settings (smtp.requireAuth)
  * @param {Object} p The client host, the ports and the OAuth issuer, `{ host, imap, imaps, smtp, issuer }`
- * @param {String|null} account The user name of the account the Account group shows, the first one when it is gone
+ * @param {Object} [user] The account the Account group shows, `{ username, password }`, no group without one
  * @return {Array} `[{ id, title, rows: [{ id, label, value }] }]`
  */
-function groupsOf(config, p, account) {
+function groupsOf(config, p, user) {
     const { host, imap, imaps, smtp, issuer } = p;
-    const users = config.users || [];
-    const user = users.find(other => other.username === account) || users[0];
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
     return [
         {
