@@ -225,6 +225,7 @@ void ApplyPreferences(const json& preferences) {
         return;
     }
     g_state.preferences = preferences;
+    MessagesLookChanged();
     std::string appearance = JsonString(preferences, "appearance");
     look::SetAppearance(appearance == "light" ? look::Appearance::Light : appearance == "dark" ? look::Appearance::Dark : look::Appearance::System);
 }
@@ -250,6 +251,8 @@ void OnSidecarEvent(const std::string& name, const json& data) {
         ConnectionsTrace(data);
     } else if (name == "client") {
         ClientEvent(data);
+    } else if (name == "store") {
+        MessagesStoreEvent(data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }
@@ -907,6 +910,10 @@ HWND MainWindow() {
     return g_main;
 }
 
+bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t* action) {
+    return Ask(g_main, title.c_str(), text, action, gen::words::Cancel, TD_WARNING_ICON);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // --data-dir <folder> keeps the settings and mailboxes there instead of %APPDATA%\ImapKitDesktop
     int argc = 0;
@@ -962,7 +969,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (TranslateAcceleratorW(hwnd, keys, &msg)) {
             continue;
         }
-        if (IsDialogMessageW(hwnd, &msg)) {
+        // the keyboard of the window the message is for: Tab, Escape (the message source closes)
+        HWND root = msg.hwnd ? GetAncestor(msg.hwnd, GA_ROOT) : hwnd;
+        if (IsDialogMessageW(root ? root : hwnd, &msg)) {
             continue;
         }
         TranslateMessage(&msg);

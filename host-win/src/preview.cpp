@@ -1,6 +1,7 @@
-// WebView2 for message bodies. The documents come from the sidecar with a Content-Security-Policy that allows only
-// embedded images; on top of that scripts are off, every http(s) request is refused here and links open in the
-// default browser instead of in the pane
+// WebView2 for message bodies and sources. The documents come from the sidecar with a Content-Security-Policy that
+// allows only embedded images; on top of that scripts, dev tools and the context menu are off, every request but
+// data: (and http(s) images once the user asked for the pictures of that message) is refused here, navigation is
+// cancelled, links open in the default browser (http, https and mailto only) and no window opens
 #include "preview.h"
 
 #include <shellapi.h>
@@ -34,38 +35,106 @@ std::wstring UserDataFolder() {
     return folder;
 }
 
+// the reader's default look for a document of the sidecar: Segoe UI and margins like the header's, put right after
+// the Content-Security-Policy, so the message's own styles come later and win. A document without the policy is
+// returned as it is (the policy has to stay the first thing in the head)
+std::wstring ReaderDocument(const std::wstring& html) {
+    size_t policy = html.find(L"http-equiv=\"Content-Security-Policy\"");
+    size_t end = policy == std::wstring::npos ? std::wstring::npos : html.find(L'>', policy);
+    if (end == std::wstring::npos) {
+        return html;
+    }
+    return html.substr(0, end + 1) + L"<style>html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}</style>" +
+           html.substr(end + 1);
+}
+
+}  // namespace
+
+Preview::~Preview() {
+    *alive_ = false;
+    if (controller_) {
+        controller_->Close();
+    }
+}
+
+namespace {
+
+// one WebView2 environment for every preview of the app: a second one on the same user data folder can not make
+// controllers. The previews that ask while it is being made wait for it
+ComPtr<ICoreWebView2Environment> g_environment;
+bool g_creating = false;
+std::vector<std::function<void(ICoreWebView2Environment*)>> g_waiting;
+
+void WithEnvironment(std::function<void(ICoreWebView2Environment*)> done) {
+    if (g_environment) {
+        done(g_environment.Get());
+        return;
+    }
+    g_waiting.push_back(std::move(done));
+    if (g_creating) {
+        return;
+    }
+    g_creating = true;
+    std::wstring folder = UserDataFolder();
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        nullptr, folder.c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT result, ICoreWebView2Environment* environment) {
+            g_creating = false;
+            if (SUCCEEDED(result)) {
+                g_environment = environment;
+            }
+            auto waiting = std::move(g_waiting);
+            g_waiting.clear();
+            for (auto& callback : waiting) {
+                callback(g_environment.Get());
+            }
+            return S_OK;
+        }).Get());
+    if (FAILED(hr)) {
+        g_creating = false;
+        auto waiting = std::move(g_waiting);
+        g_waiting.clear();
+        for (auto& callback : waiting) {
+            callback(nullptr);
+        }
+    }
+}
+
 }  // namespace
 
 void Preview::Create(HWND parent, std::function<void(const std::wstring&)> onError) {
     parent_ = parent;
     onError_ = std::move(onError);
-    std::wstring folder = UserDataFolder();
-    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-        nullptr, folder.c_str(), nullptr,
-        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([this](HRESULT result, ICoreWebView2Environment* environment) {
-            if (FAILED(result) || !environment) {
-                onError_(L"The WebView2 runtime is not available, message bodies can not be shown.");
-                return S_OK;
-            }
-            environment_ = environment;
-            environment->CreateCoreWebView2Controller(
-                parent_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                             [this](HRESULT created, ICoreWebView2Controller* controller) {
-                                 if (FAILED(created) || !controller) {
-                                     onError_(L"Creating the WebView2 failed.");
-                                     return S_OK;
-                                 }
-                                 controller_ = controller;
-                                 controller_->get_CoreWebView2(&view_);
-                                 Configure();
-                                 return S_OK;
-                             })
-                             .Get());
-            return S_OK;
-        }).Get());
-    if (FAILED(hr)) {
-        onError_(L"The WebView2 runtime is not available, message bodies can not be shown.");
-    }
+    std::shared_ptr<bool> alive = alive_;
+    WithEnvironment([this, alive](ICoreWebView2Environment* environment) {
+        if (!*alive) {
+            return;
+        }
+        if (!environment) {
+            onError_(L"The WebView2 runtime is not available, message bodies can not be shown.");
+            return;
+        }
+        environment_ = environment;
+        environment->CreateCoreWebView2Controller(
+            parent_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([this, alive](HRESULT created, ICoreWebView2Controller* controller) {
+                         if (!*alive) {
+                             // the pane went away while the WebView2 was made
+                             if (controller) {
+                                 controller->Close();
+                             }
+                             return S_OK;
+                         }
+                         if (FAILED(created) || !controller) {
+                             wchar_t code[16];
+                             swprintf_s(code, L"%08X", static_cast<unsigned>(created));
+                             onError_(L"Creating the WebView2 failed (" + std::wstring(code) + L").");
+                             return S_OK;
+                         }
+                         controller_ = controller;
+                         controller_->get_CoreWebView2(&view_);
+                         Configure();
+                         return S_OK;
+                     }).Get());
+    });
 }
 
 void Preview::Configure() {
@@ -75,6 +144,7 @@ void Preview::Configure() {
     settings->put_AreDefaultScriptDialogsEnabled(FALSE);
     settings->put_IsWebMessageEnabled(FALSE);
     settings->put_AreDevToolsEnabled(FALSE);
+    settings->put_AreDefaultContextMenusEnabled(FALSE);
     settings->put_IsStatusBarEnabled(FALSE);
     settings->put_IsZoomControlEnabled(TRUE);
 
@@ -88,10 +158,10 @@ void Preview::Configure() {
             request->get_Uri(&uri);
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
             args->get_ResourceContext(&context);
-            // images from the network only when the user asked for them, never anything else
-            bool allowed = remoteImages_ && context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE &&
-                           (StartsWith(uri, L"http://") || StartsWith(uri, L"https://"));
-            if (!allowed && (StartsWith(uri, L"http://") || StartsWith(uri, L"https://") || StartsWith(uri, L"ftp://") || StartsWith(uri, L"file:"))) {
+            // embedded data, and images from the network only when the user asked for them; never anything else
+            bool allowed = StartsWith(uri, L"data:") || (remoteImages_ && context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE &&
+                                                         (StartsWith(uri, L"http://") || StartsWith(uri, L"https://")));
+            if (!allowed) {
                 ComPtr<ICoreWebView2WebResourceResponse> response;
                 environment_->CreateWebResourceResponse(nullptr, 403, L"Blocked", L"", &response);
                 args->put_Response(response.Get());
@@ -128,15 +198,49 @@ void Preview::Configure() {
             return S_OK;
         }).Get(),
         nullptr);
+    view_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
+                                       finished_++;
+                                       if (onFinish) {
+                                           onFinish();
+                                       }
+                                       return S_OK;
+                                   }).Get(),
+                                   nullptr);
 
+    ApplyLook();
     controller_->put_Bounds(bounds_);
     controller_->put_IsVisible(IsWindowVisible(parent_) ? TRUE : FALSE);
-    // moved out first: Show() clears pending_, which would empty the document it is given
-    std::wstring pending = std::move(pending_);
-    if (pending.empty()) {
-        Clear();
-    } else {
+    if (hasPending_) {
+        hasPending_ = false;
+        // moved out first: Show() would clear what it is given
+        std::wstring pending = std::move(pending_);
         Show(pending, remoteImages_);
+    } else {
+        Clear();
+    }
+}
+
+void Preview::SetLook(bool dark) {
+    if (dark != dark_) {
+        dark_ = dark;
+        ApplyLook();
+    }
+}
+
+void Preview::ApplyLook() {
+    if (!view_ || !controller_) {
+        return;
+    }
+    // the documents pick their look by prefers-color-scheme; the background is theirs (sidecar/src/dark.js)
+    ComPtr<ICoreWebView2_13> view13;
+    ComPtr<ICoreWebView2Profile> profile;
+    if (SUCCEEDED(view_.As(&view13)) && SUCCEEDED(view13->get_Profile(&profile))) {
+        profile->put_PreferredColorScheme(dark_ ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+    }
+    ComPtr<ICoreWebView2Controller2> controller2;
+    if (SUCCEEDED(controller_.As(&controller2))) {
+        COREWEBVIEW2_COLOR color = dark_ ? COREWEBVIEW2_COLOR{255, 0x1E, 0x1F, 0x22} : COREWEBVIEW2_COLOR{255, 255, 255, 255};
+        controller2->put_DefaultBackgroundColor(color);
     }
 }
 
@@ -144,21 +248,19 @@ void Preview::Show(const std::wstring& html, bool remoteImages) {
     remoteImages_ = remoteImages;
     if (!view_) {
         pending_ = html;
+        hasPending_ = true;
         return;
     }
-    pending_.clear();
     if (html.size() > kMaxDocument) {
         view_->NavigateToString(
-            L"<!doctype html><html><body style=\"font:10pt Arial\"><p>This message is too large to preview. Use <b>Source</b> to see "
-            L"it.</p></body></html>");
+            L"<!doctype html><html><body style=\"font:14px 'Segoe UI'\"><p>This message is too large to preview. Use <b>Source</b> to see it.</p></body></html>");
         return;
     }
-    view_->NavigateToString(html.c_str());
+    view_->NavigateToString(ReaderDocument(html).c_str());
 }
 
 void Preview::Clear() {
-    // white like the documents of messages, also when Windows uses dark mode
-    Show(L"<!doctype html><html><head><meta name=\"color-scheme\" content=\"light\"><style>html{background:#fff}</style></head><body></body></html>");
+    Show(L"<!doctype html><html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body></body></html>");
 }
 
 void Preview::SetVisible(bool visible) {

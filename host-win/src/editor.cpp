@@ -11,7 +11,8 @@ const wchar_t* kEditorClass = L"ImapKitDesktopEditor";
 constexpr int kFirstField = 100;
 constexpr int kError = 50;
 // sizes at 96 DPI
-constexpr int kWidth = 420;
+// the width of the form at 96 DPI, given by EditDialog
+int g_width = 420;
 constexpr int kPadding = 24;
 constexpr int kFooter = 80;
 
@@ -22,6 +23,7 @@ struct Editor {
     std::vector<HWND> controls;
     HWND error = nullptr;
     HWND title = nullptr;
+    HWND note = nullptr;
     std::vector<HWND> labels;
     HFONT titleFont = nullptr;
     HFONT font = nullptr;
@@ -50,15 +52,23 @@ struct Editor {
 
     // the window's height for its fields and, when there is one, the reason under them
     int Layout(HWND window) {
-        int width = Px(kWidth) - 2 * Px(kPadding);
+        int width = Px(g_width) - 2 * Px(kPadding);
         int y = Px(kPadding);
         int titleHeight = look::TextHeight(title, titleFont, GetWindowString(title), width);
         MoveWindow(title, Px(kPadding), y, width, titleHeight, FALSE);
-        y += titleHeight + Px(16);
+        y += titleHeight + Px(note ? 4 : 16);
+        if (note) {
+            int noteHeight = look::TextHeight(note, font, GetWindowString(note), width);
+            MoveWindow(note, Px(kPadding), y, width, noteHeight, FALSE);
+            y += noteHeight + Px(14);
+        }
         for (size_t i = 0; i < controls.size(); i++) {
             MoveWindow(labels[i], Px(kPadding), y, width, Px(18), FALSE);
             y += Px(22);
-            if ((*fields)[i].choices.empty()) {
+            if ((*fields)[i].multiline) {
+                MoveWindow(controls[i], Px(kPadding) + Px(8), y + Px(6), width - Px(16), Px(160), FALSE);
+                y += Px(172) + Px(14);
+            } else if ((*fields)[i].choices.empty()) {
                 // the field's frame lies 8 pixels around its words (ui::FieldFrame)
                 MoveWindow(controls[i], Px(kPadding) + Px(8), y + Px(6), width - Px(16), Px(20), FALSE);
                 y += Px(32) + Px(14);
@@ -79,7 +89,7 @@ struct Editor {
         int ring = ui::RingSpace(dpi);
         int top = footer + (Px(kFooter) - buttonHeight) / 2;
         MoveWindow(GetDlgItem(window, IDOK), Px(kPadding) - ring, top, buttonWidth, buttonHeight, FALSE);
-        MoveWindow(GetDlgItem(window, IDCANCEL), Px(kWidth) - Px(kPadding) + ring - buttonWidth, top, buttonWidth, buttonHeight, FALSE);
+        MoveWindow(GetDlgItem(window, IDCANCEL), Px(g_width) - Px(kPadding) + ring - buttonWidth, top, buttonWidth, buttonHeight, FALSE);
         footer_ = footer;
         InvalidateRect(window, nullptr, TRUE);
         return footer + Px(kFooter);
@@ -90,7 +100,7 @@ struct Editor {
 
 void Resize(HWND window, Editor& editor) {
     int height = editor.Layout(window);
-    RECT frame = {0, 0, editor.Px(kWidth), height};
+    RECT frame = {0, 0, editor.Px(g_width), height};
     AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)), FALSE,
                              static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE)), editor.dpi);
     RECT now;
@@ -181,7 +191,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 }  // namespace
 
 bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
-                const std::function<std::wstring(const json&)>& check) {
+                const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note) {
+    g_width = width;
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW wc = {};
     if (!GetClassInfoW(instance, kEditorClass, &wc)) {
@@ -202,7 +213,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, title.c_str(), style, 0, 0, editor.Px(kWidth), editor.Px(200), root,
+    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, title.c_str(), style, 0, 0, editor.Px(g_width), editor.Px(200), root,
                                   nullptr, instance, nullptr);
     SetWindowLongPtrW(dialog, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&editor));
     auto make = [&](HWND control, HFONT font) {
@@ -210,13 +221,16 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         return control;
     };
     editor.title = make(ui::Label(dialog, title, 0, SS_LEFT), editor.titleFont);
+    if (!note.empty()) {
+        editor.note = make(ui::Label(dialog, note, 0, SS_LEFT), labelFont);
+    }
     for (size_t i = 0; i < fields.size(); i++) {
         const EditorField& field = fields[i];
         editor.labels.push_back(make(ui::Label(dialog, field.label, 0, SS_LEFTNOWORDWRAP), labelFont));
         HWND control;
         int id = kFirstField + static_cast<int>(i);
         if (field.choices.empty()) {
-            control = make(ui::Field(dialog, id), editor.font);
+            control = make(ui::Field(dialog, id, field.multiline ? ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL : 0), editor.font);
             SetWindowTextW(control, JsonWords(values.value(field.key, json(""))).c_str());
         } else {
             control = make(ui::Choice(dialog, id), editor.font);
@@ -232,7 +246,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         editor.controls.push_back(control);
     }
     editor.error = make(ui::Label(dialog, L"", kError, SS_LEFT), labelFont);
-    make(ui::Button(dialog, L"OK", IDOK, look::ButtonKind::Accent), labelFont);
+    make(ui::Button(dialog, accept, IDOK, look::ButtonKind::Accent), labelFont);
     make(ui::Button(dialog, gen::words::Cancel, IDCANCEL), labelFont);
     Resize(dialog, editor);
 
@@ -240,8 +254,8 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     RECT ownerRect, frame;
     GetWindowRect(root, &ownerRect);
     GetWindowRect(dialog, &frame);
-    int width = frame.right - frame.left, height = frame.bottom - frame.top;
-    SetWindowPos(dialog, nullptr, ownerRect.left + (ownerRect.right - ownerRect.left - width) / 2, ownerRect.top + (ownerRect.bottom - ownerRect.top - height) / 3, 0, 0,
+    int frameWidth = frame.right - frame.left, frameHeight = frame.bottom - frame.top;
+    SetWindowPos(dialog, nullptr, ownerRect.left + (ownerRect.right - ownerRect.left - frameWidth) / 2, ownerRect.top + (ownerRect.bottom - ownerRect.top - frameHeight) / 3, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER);
     EnableWindow(root, FALSE);
     ShowWindow(dialog, SW_SHOW);

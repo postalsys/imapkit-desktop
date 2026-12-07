@@ -55,6 +55,10 @@ bool WriteTextFile(const std::wstring& file, const std::wstring& text);
 // the chosen file, empty when cancelled. `filter` is a GetOpenFileName filter ("Name\0*.ext\0")
 std::wstring OpenFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
 std::wstring SaveFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter, const wchar_t* extension, const std::wstring& name);
+// the chosen files, several can be selected
+std::vector<std::wstring> OpenFilesDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
+// a folder chosen in the folder dialog, empty when cancelled
+std::wstring FolderDialog(HWND owner, const wchar_t* title);
 
 // a field of EditDialog: its label, the key of its value, and the choices of a drop-down (value, words) instead of a
 // text field
@@ -62,11 +66,15 @@ struct EditorField {
     std::wstring label;
     std::string key;
     std::vector<std::pair<std::string, std::wstring>> choices;
+    // a text of several lines (the text of a new message)
+    bool multiline = false;
 };
 // a modal form over `owner` with a field each: OK checks the values with `check`, which answers what is wrong (the
 // form stays open and says it) or nothing; true and the values when they were accepted (editor.cpp)
 bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
-                const std::function<std::wstring(const json&)>& check);
+                const std::function<std::wstring(const json&)>& check, const wchar_t* accept = L"OK", int width = 420, const std::wstring& note = L"");
+// a question with the button of its action and Cancel, true for the action (main.cpp)
+bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t* action);
 
 // ---- the sidecar process (sidecar.cpp) ----
 
@@ -166,6 +174,8 @@ int TrayMenu(HWND hwnd, const std::vector<TrayItem>& items);
 
 // the coverage of icon `name` (an icon of the tables, e.g. "home") drawn at `size` pixels, empty when it has none
 look::AlphaMask IconMask(const char* name, int size);
+// the same, made once for each name and size
+const look::AlphaMask& CachedIcon(const std::string& name, int size);
 
 // ---- the parts of the main window ----
 
@@ -193,6 +203,10 @@ HWND Field(HWND parent, int id, DWORD style = 0);
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style = SS_LEFT);
 HWND Choice(HWND parent, int id);
 bool IsButton(HWND control);
+// a toolbar's button: its icon (of shell/icons) only, `name` is its tooltip and what screen readers read
+HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id);
+// changes the icon and the name of an icon button (a toggle that says what a click does)
+void SetIcon(HWND button, const char* icon, const std::wstring& name);
 // the button becomes the primary action (accent) or a standard one
 void SetButtonKind(HWND button, look::ButtonKind kind);
 // a button's width for its words, and the height of every button, with the room of the focus ring
@@ -230,6 +244,28 @@ enum ControlId {
     IDC_CLIENT_HOST = 446,
     IDC_CLIENT_PORT = 447,
     IDC_CLIENT_TLS = 448,
+    IDC_MSG_ACCOUNT = 460,   // Messages: the account
+    IDC_MSG_FOLDERS = 461,   // its folders and the Outbox
+    IDC_MSG_LIST = 462,      // the messages of the folder
+    IDC_MSG_SEARCH = 463,    // the search over them
+    IDC_MSG_SORT = 464,      // the order of the list
+    IDC_MSG_TITLE = 465,     // the folder's name and its counts
+    IDC_MSG_COMPOSE = 470,   // the toolbar: New message
+    IDC_MSG_IMPORT = 471,    // Import .eml files
+    IDC_MSG_DELETE = 472,    // Delete
+    IDC_MSG_READ = 473,      // Mark as read or unread
+    IDC_MSG_FLAG = 474,      // Flag or unflag
+    IDC_MSG_MOVE = 475,      // Move to
+    IDC_MSG_SAVE = 476,      // Save as .eml
+    IDC_MSG_SOURCE = 477,    // Show source
+    IDC_MSG_FROM = 480,      // the reading pane: the sender
+    IDC_MSG_SUBJECT = 481,   // the subject
+    IDC_MSG_DETAILS = 482,   // To, Cc, Date and the SMTP envelope
+    IDC_MSG_EMPTY = 483,     // No message selected
+    IDC_MSG_REMOTE = 484,    // Pictures from the internet are blocked.
+    IDC_MSG_PICTURES = 485,  // Show pictures
+    IDC_MSG_SAVE_ALL = 486,  // Save all attachments
+    IDC_MSG_ATTACHMENT = 490,  // the first attachment's button, the others after it
     IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 
@@ -416,6 +452,11 @@ public:
     virtual bool Notify(NMHDR* /*header*/, LRESULT& /*result*/) { return false; }
     virtual std::vector<RECT> Cards() const = 0;
     virtual std::vector<HWND> Fields() const = 0;
+    // what it draws itself over the cards (lines between panes, an InfoBar), and where its labels lie on an InfoBar
+    virtual void Paint(look::Canvas& /*canvas*/) {}
+    virtual bool OnNote(HWND /*label*/) const { return false; }
+    // its labels in the quiet color
+    virtual bool Quiet(HWND /*label*/) const { return false; }
 };
 
 class ConnectionsView : public FullView {
@@ -434,6 +475,38 @@ public:
 
 private:
     struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// ---- Messages (messages.cpp) ----
+
+// a store event of the sidecar: the open Messages section refreshes what changed
+void MessagesStoreEvent(const json& data);
+// the preference that shows messages as sent changed
+void MessagesLookChanged();
+
+class MessagesView : public FullView {
+public:
+    MessagesView(HWND parent, const Fonts& fonts);
+    ~MessagesView() override;
+    void Layout(const RECT& area) override;
+    void SetFonts(const Fonts& fonts) override;
+    void Refresh() override;
+    bool Command(int id, int code) override;
+    bool Notify(NMHDR* header, LRESULT& result) override;
+    std::vector<RECT> Cards() const override;
+    std::vector<HWND> Fields() const override;
+    void Paint(look::Canvas& canvas) override;
+    bool OnNote(HWND label) const override;
+    bool Quiet(HWND label) const override;
+    // WM_DRAWITEM and WM_MEASUREITEM of its lists, true when handled
+    bool DrawItem(const DRAWITEMSTRUCT& item);
+
+    struct Impl;
+
+private:
+    friend void MessagesStoreEvent(const json& data);
+    friend void MessagesLookChanged();
     std::unique_ptr<Impl> impl_;
 };
 

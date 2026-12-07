@@ -121,8 +121,9 @@ private:
     int stride_ = 0;
 };
 
-// a button as WinUI draws it: the standard one (a face over what it lies on) or the accent one (the primary action)
-enum class ButtonKind { Standard, Accent };
+// a button as WinUI draws it: the standard one (a face over what it lies on), the accent one (the primary action) or
+// the subtle one of a toolbar (a tint only under the mouse)
+enum class ButtonKind { Standard, Accent, Subtle };
 struct ControlState {
     bool hot = false;
     bool pressed = false;

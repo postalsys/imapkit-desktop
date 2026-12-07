@@ -32,6 +32,16 @@ IWICImagingFactory* Wic() {
 
 }  // namespace
 
+const look::AlphaMask& CachedIcon(const std::string& name, int size) {
+    static std::map<std::pair<std::string, int>, look::AlphaMask> cache;
+    auto key = std::make_pair(name, size);
+    auto found = cache.find(key);
+    if (found == cache.end()) {
+        found = cache.emplace(key, IconMask(name.c_str(), size)).first;
+    }
+    return found->second;
+}
+
 look::AlphaMask IconMask(const char* name, int size) {
     look::AlphaMask mask;
     HRSRC resource = FindResourceW(nullptr, Widen(name).c_str(), RT_RCDATA);
