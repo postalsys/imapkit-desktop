@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Mac app, build/mac/ImapKit Desktop.app, on this Mac: the Swift package in mac/, then the bundle with the
 # pinned node binary and the sidecar with its production dependencies (scripts/stage-sidecar.sh), the icons of
-# shell/icons as PDFs, the app icon from shell/app-icon-mac.svg and Info.plist.
+# shell/icons as PDFs, the app icon from shell/app-icon-mac.svg, Info.plist and THIRD-PARTY-NOTICES.txt.
 #
 #   scripts/mac-build.sh            a release build, signed ad hoc to run here
 #   CONFIG=debug scripts/mac-build.sh
@@ -48,6 +48,8 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$RES/AppIcon.icns"
 cp LICENSE "$RES/LICENSE.txt"
+# the license texts of Node.js and the npm packages, for Help > Third-party notices
+node scripts/notices.mjs "$RES" "$(tr -d '[:space:]' <scripts/node-version)" "build/node/$(tr -d '[:space:]' <scripts/node-version)-darwin-arm64/LICENSE" mac >/dev/null
 
 # ad hoc, to run on this Mac; node first, the bundle's seal covers it
 codesign --force -s - "$RES/node/node"

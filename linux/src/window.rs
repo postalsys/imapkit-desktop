@@ -64,7 +64,7 @@ impl StatusView {
         root.append(&dot);
         root.append(&text);
         root.append(&button);
-        root.update_property(&[gtk::accessible::Property::Label("Server")]);
+        crate::a11y::name(&root, "Server");
         StatusView {
             root,
             dot,
@@ -156,6 +156,7 @@ impl MainWindow {
             .primary(true)
             .tooltip_text("Main menu")
             .build();
+        crate::a11y::name(&menu_button, "Main menu");
         if let Some(popover) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
             popover.add_child(&appearance_switcher(), APPEARANCE_SWITCHER);
         }
@@ -170,7 +171,7 @@ impl MainWindow {
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
             .build();
-        list.update_property(&[gtk::accessible::Property::Label("Sections")]);
+        crate::a11y::name(&list, "Sections");
         let mut rows = Vec::new();
         for info in SECTIONS {
             let (row, count) = section_row(info);
@@ -220,6 +221,7 @@ impl MainWindow {
             .tooltip_text("Show sidebar")
             .visible(false)
             .build();
+        crate::a11y::name(&show_sidebar, "Show sidebar");
         header.pack_start(&show_sidebar);
         toolbar.add_top_bar(&header);
         let (restart_bar, restart, discard) = restart_bar();
@@ -442,12 +444,11 @@ impl MainWindow {
                 Some(count) => {
                     row.count.set_label(&count);
                     row.count.set_visible(true);
-                    row.row
-                        .update_property(&[gtk::accessible::Property::Label(&format!("{title}, {count}"))]);
+                    crate::a11y::name(&row.row, &format!("{title}, {count}"));
                 }
                 None => {
                     row.count.set_visible(false);
-                    row.row.update_property(&[gtk::accessible::Property::Label(title)]);
+                    crate::a11y::name(&row.row, title);
                 }
             }
         }
@@ -492,7 +493,7 @@ fn restart_bar() -> (gtk::Revealer, gtk::Button, gtk::Button) {
     bar.append(&text);
     bar.append(&discard);
     bar.append(&restart);
-    bar.update_property(&[gtk::accessible::Property::Label(words::RESTART_BAR)]);
+    crate::a11y::name(&bar, words::RESTART_BAR);
     let revealer = gtk::Revealer::builder()
         .child(&bar)
         .transition_type(gtk::RevealerTransitionType::SlideDown)
@@ -519,7 +520,7 @@ fn section_row(info: &SectionInfo) -> (gtk::ListBoxRow, gtk::Label) {
     line.append(&title);
     line.append(&count);
     let row = gtk::ListBoxRow::builder().child(&line).name(info.name).build();
-    row.update_property(&[gtk::accessible::Property::Label(info.title)]);
+    crate::a11y::name(&row, info.title);
     (row, count)
 }
 
@@ -546,11 +547,7 @@ fn appearance_switcher() -> gtk::Box {
             .tooltip_text(info.label)
             .css_classes([value.as_str()])
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{} {}",
-            words::APPEARANCE,
-            info.label
-        ))]);
+        crate::a11y::name(&button, &format!("{} {}", words::APPEARANCE, info.label));
         match &first {
             Some(first) => button.set_group(Some(first)),
             None => first = Some(button.clone()),

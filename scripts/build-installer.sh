@@ -21,7 +21,8 @@ echo "Building ImapKit Desktop ${VERSION} on ${WIN_HOST}"
 ./scripts/win-build.sh
 ssh "$WIN_HOST" "$WIN_DIR\\scripts\\win-package.cmd"
 
-rm -rf dist
+# only what this builds: the packages of the other platforms (scripts/release.sh) stay in dist
+rm -rf dist/ImapKitDesktop dist/ImapKitDesktop-Setup.exe
 mkdir -p dist
 ssh "$WIN_HOST" "tar -czf - -C $WIN_DIR_FWD/dist ImapKitDesktop" | tar -xzf - -C dist
 

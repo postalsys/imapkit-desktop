@@ -12,12 +12,14 @@ final class SettingsWindowController: NSWindowController {
         self.app = app
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
+        window.autorecalculatesKeyViewLoop = true
         super.init(window: window)
 
         for value in Appearance.allCases {
             appearance.addItem(withTitle: Self.title(value))
             appearance.lastItem?.representedObject = value.rawValue
         }
+        appearance.setAccessibilityName(Words.appearance)
         appearance.target = self
         appearance.action = #selector(changeAppearance)
         asSent.title = commands.first { $0.id == .messagesAsSent }?.label ?? ""

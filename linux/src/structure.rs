@@ -38,7 +38,7 @@ fn boxed_list(name: &str) -> gtk::ListBox {
     list.add_css_class("boxed-list");
     // the card ends with its last row
     list.set_valign(gtk::Align::Start);
-    list.update_property(&[gtk::accessible::Property::Label(name)]);
+    crate::a11y::name(&list, name);
     list
 }
 
@@ -85,7 +85,7 @@ impl StructurePane {
             .left_margin(12)
             .right_margin(12)
             .build();
-        text.update_property(&[gtk::accessible::Property::Label("BODYSTRUCTURE")]);
+        crate::a11y::name(&text, "BODYSTRUCTURE");
         text.add_css_class("card");
         let stack = adw::ViewStack::new();
         stack.add_titled(&page(&parts), Some("parts"), "Parts");

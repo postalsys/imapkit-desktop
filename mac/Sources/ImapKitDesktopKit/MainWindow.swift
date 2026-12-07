@@ -20,6 +20,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.minSize = NSSize(width: 720, height: 500)
         window.setFrameAutosaveName("MainWindow")
         window.toolbarStyle = .unified
+        // Tab goes through the sidebar and the section in the order they show, also after a section is rebuilt
+        window.autorecalculatesKeyViewLoop = true
         window.titlebarSeparatorStyle = .automatic
         super.init(window: window)
         window.delegate = self
@@ -54,11 +56,30 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         split.splitView.setPosition(220, ofDividerAt: 0)
         sidebar.onSelect = { [weak self] section in self?.show(section) }
+        // F6 moves between the sidebar and the section, as on Windows and Linux
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.keyCode == 97, event.window === self.window,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad]).isEmpty else { return event }
+            self.toggleFocus()
+            return nil
+        }
         select(.overview)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    private var keyMonitor: Any?
+
+    /// Focus to the sidebar's list, or from there to the first control of the section
+    func toggleFocus() {
+        guard let window else { return }
+        if let responder = window.firstResponder as? NSView, responder.isDescendant(of: sidebar.view) {
+            window.makeFirstResponder(content.firstKeyView)
+        } else {
+            window.makeFirstResponder(sidebar.list)
+        }
+    }
 
     /// The size of a first start: 1280 x 800 where it takes at most 85% of the screen's visible area
     static func firstSize(_ screen: NSScreen?) -> NSSize {
@@ -128,6 +149,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
     private unowned let app: AppController
     private let outline = NSOutlineView()
+    var list: NSView { outline }
     let status = ServerStatusView()
     var onSelect: ((Section) -> Void)?
     private var selecting = false
@@ -153,7 +175,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outline.rowSizeStyle = .default
         outline.dataSource = self
         outline.delegate = self
-        outline.setAccessibilityLabel("Sections")
+        outline.setAccessibilityName("Sections")
 
         let scroll = NSScrollView()
         scroll.documentView = outline
@@ -275,7 +297,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        cell.setAccessibilityLabel(badge.stringValue.isEmpty ? info.title : "\(info.title), \(badge.stringValue)")
+        cell.setAccessibilityName(badge.stringValue.isEmpty ? info.title : "\(info.title), \(badge.stringValue)")
         return cell
     }
 
@@ -401,7 +423,9 @@ final class ServerStatusView: NSView {
         // Start is what the user came for while the server does not run: the prominent, accent-filled button
         button.tintProminence = state.server == .running ? .automatic : .primary
         button.isEnabled = state.server != .starting
-        setAccessibilityLabel("Server, \(label.stringValue)")
+        // read as "Server, Running, IMAP 127.0.0.1:1143"; the button says what it does
+        setAccessibilityName(["Server", label.stringValue, detail.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        button.setAccessibilityName(state.server == .running ? "Stop the server" : "Start the server")
     }
 }
 
@@ -560,6 +584,17 @@ final class SectionContainerController: NSViewController {
         updateInsets()
         scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The first control of the section that takes the keyboard, for F6
+    var firstKeyView: NSView? {
+        let root = fullView?.view ?? scroll.documentView
+        func first(_ view: NSView) -> NSView? {
+            if view.canBecomeKeyView, !view.isHiddenOrHasHiddenAncestor { return view }
+            for sub in view.subviews { if let found = first(sub) { return found } }
+            return nil
+        }
+        return root.flatMap(first)
     }
 
     func refresh() {
