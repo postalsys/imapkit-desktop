@@ -20,7 +20,7 @@ use crate::mail::{self, Folder, OUTBOX, Summary};
 use crate::sections::{Field, edit_dialog, icon_button};
 use crate::sidecar::Reply;
 use crate::state::ReadingPane;
-use crate::structure::StructurePane;
+use crate::structure_view::StructureEditor;
 use crate::web::DocumentView;
 use crate::window::{SectionView, icon_name};
 
@@ -237,10 +237,11 @@ pub struct MessagesView {
     /// Message, Structure or Source, at the top of the reading pane
     pub mode: adw::ToggleGroup,
     modes: gtk::Stack,
-    pub copy_bodystructure: gtk::Button,
     /// Source's Wrap lines
     pub wrap_lines: gtk::ToggleButton,
-    pub structure_pane: StructurePane,
+    pub structure: Rc<StructureEditor>,
+    /// the file name of an attachment whose part Structure selects once it has the message
+    structure_file: RefCell<Option<String>>,
     /// the header, the pictures bar and the attachments over the web view, hidden while it shows the source
     message_header: gtk::Box,
     /// the message (account, folder and UID) Structure shows, and the one whose source the web view shows
@@ -475,8 +476,6 @@ impl MessagesView {
         }
         mode.set_active_name(Some("message"));
         crate::a11y::name(&mode, "View");
-        let copy_bodystructure = icon_button("edit-copy-symbolic", words::COPY_BODYSTRUCTURE, "");
-        copy_bodystructure.set_visible(false);
         let wrap_lines = gtk::ToggleButton::builder()
             .child(
                 &adw::ButtonContent::builder()
@@ -537,7 +536,6 @@ impl MessagesView {
         pane_bar.append(&step_down);
         pane_bar.append(&mode);
         pane_bar.append(&spacer);
-        pane_bar.append(&copy_bodystructure);
         pane_bar.append(&wrap_lines);
         pane_bar.append(&flag_button);
         pane_bar.append(&read_button);
@@ -592,14 +590,14 @@ impl MessagesView {
         let message_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
         message_view.append(&message_header);
         message_view.append(&web.view);
-        let structure_pane = StructurePane::new();
+        let structure = StructureEditor::new();
         // the web views draw only inside the pane, off the window's border and corner
         let modes = gtk::Stack::builder()
             .vexpand(true)
             .overflow(gtk::Overflow::Hidden)
             .build();
         modes.add_named(&message_view, Some("document"));
-        modes.add_named(&structure_pane.root, Some("structure"));
+        modes.add_named(&structure.root, Some("structure"));
         let message_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         message_pane.append(&pane_bar);
         message_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -744,9 +742,9 @@ impl MessagesView {
             reading,
             mode,
             modes,
-            copy_bodystructure,
             wrap_lines,
-            structure_pane,
+            structure,
+            structure_file: RefCell::default(),
             message_header,
             structure_of: RefCell::default(),
             source_of: RefCell::default(),
@@ -917,14 +915,25 @@ impl MessagesView {
                 view.show_mode();
             }
         });
+        // Structure reads a part's content through messagePart, and its selection marks the attachment in Message
         let weak = Rc::downgrade(self);
-        self.copy_bodystructure.connect_clicked(move |button| {
+        self.structure.set_reader(Rc::new(move |section, decoded, done| {
             let Some(view) = weak.upgrade() else { return };
-            button.clipboard().set_text(&view.structure_pane.bodystructure.borrow());
-            if let Some(app) = view.app() {
-                app.toast(words::COPIED);
+            let Some((_, path, uid)) = view.structure_of.borrow().clone() else {
+                return;
+            };
+            view.call(
+                "messagePart",
+                json!({ "path": path, "uid": uid, "part": section, "decoded": decoded }),
+                move |reply| done(reply.map_err(|error| error.message)),
+            );
+        }));
+        let weak = Rc::downgrade(self);
+        self.structure.on_select(Rc::new(move |part| {
+            if let Some(view) = weak.upgrade() {
+                view.mark_attachment(part.and_then(|part| part.filename.as_deref()));
             }
-        });
+        }));
         let weak = Rc::downgrade(self);
         self.banner.connect_button_clicked(move |_| {
             if let Some(view) = weak.upgrade() {
@@ -1543,6 +1552,14 @@ impl MessagesView {
             .any(|message| message.get("subject").and_then(Value::as_str) == Some(subject))
     }
 
+    /// Opens a folder of the folder list by its path
+    pub fn open_folder(&self, path: &str) {
+        let index = self.folders.borrow().iter().position(|folder| folder.path == path);
+        if let Some(row) = index.and_then(|index| self.folder_list.row_at_index(index as i32)) {
+            self.folder_list.select_row(Some(&row));
+        }
+    }
+
     /// Whether the folder list has a folder of this name (the UI test)
     pub fn has_folder(&self, name: &str) -> bool {
         self.folders.borrow().iter().any(|folder| folder.name == name)
@@ -1996,18 +2013,7 @@ impl MessagesView {
                 .and_then(Value::as_str)
                 .unwrap_or("attachment");
             let size = attachment.get("size").and_then(Value::as_u64).unwrap_or(0);
-            let button = gtk::Button::builder()
-                .label(format!("{name}  \u{b7}  {}", glib::format_size(size)))
-                .tooltip_text(format!("Save {name}\u{2026}"))
-                .build();
-            let me = self.me.clone();
-            let file_name = name.to_string();
-            button.connect_clicked(move |_| {
-                if let Some(view) = me.upgrade() {
-                    view.save_attachment(index, &file_name);
-                }
-            });
-            files.append(&button);
+            files.append(&self.attachment_chip(index, name, size));
         }
         self.attachments.append(&files);
         let all = gtk::Button::builder()
@@ -2022,6 +2028,66 @@ impl MessagesView {
             }
         });
         self.attachments.append(&all);
+    }
+
+    /// An attachment of the Message view: Save, or its part in Structure
+    fn attachment_chip(&self, index: usize, name: &str, size: u64) -> gtk::MenuButton {
+        let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let popover = gtk::Popover::builder().child(&items).css_classes(["menu"]).build();
+        let chip = gtk::MenuButton::builder()
+            .label(format!("{name}  \u{b7}  {}", glib::format_size(size)))
+            .tooltip_text(name)
+            .popover(&popover)
+            .always_show_arrow(false)
+            .build();
+        chip.set_widget_name(&format!("attachment-{name}"));
+        crate::a11y::name(&chip, &format!("{name}, {}", glib::format_size(size)));
+        let item = |label: &str, act: FolderAction| {
+            let button = gtk::Button::builder().label(label).css_classes(["flat"]).build();
+            if let Some(child) = button.child().and_downcast::<gtk::Label>() {
+                child.set_xalign(0.0);
+            }
+            let (me, menu) = (self.me.clone(), popover.clone());
+            button.connect_clicked(move |_| {
+                menu.popdown();
+                if let Some(view) = me.upgrade() {
+                    act(&view);
+                }
+            });
+            items.append(&button);
+        };
+        let file = name.to_string();
+        item("Save\u{2026}", Box::new(move |view| view.save_attachment(index, &file)));
+        let file = name.to_string();
+        item(
+            &format!("Show in {}", words::VIEW_STRUCTURE),
+            Box::new(move |view| view.show_in_structure(&file)),
+        );
+        chip
+    }
+
+    /// Structure, with the part of an attachment selected
+    pub fn show_in_structure(&self, file: &str) {
+        self.structure_file.replace(Some(file.to_string()));
+        if self.mode_name() == "structure" {
+            self.show_mode();
+        } else {
+            self.mode.set_active_name(Some("structure"));
+        }
+    }
+
+    /// Marks the attachment of the part selected in Structure, and only it
+    fn mark_attachment(&self, file: Option<&str>) {
+        let mut chips = Vec::new();
+        collect_chips(self.attachments.upcast_ref(), &mut chips);
+        for chip in chips {
+            let mine = file.is_some_and(|file| chip.widget_name() == format!("attachment-{file}"));
+            if mine {
+                chip.add_css_class("linked-part");
+            } else {
+                chip.remove_css_class("linked-part");
+            }
+        }
     }
 
     fn update_buttons(&self) {
@@ -2230,18 +2296,27 @@ impl MessagesView {
         self.modes
             .set_visible_child_name(if mode == "structure" { "structure" } else { "document" });
         self.message_header.set_visible(mode != "source");
-        self.copy_bodystructure.set_visible(mode == "structure");
         self.wrap_lines.set_visible(mode == "source");
         let Some(key) = self.shown_key() else { return };
         match mode.as_str() {
             "structure" if self.structure_of.borrow().as_ref() != Some(&key) => {
-                self.structure_pane.show(&Value::Null);
+                self.structure.show(&Value::Null);
                 self.load_view(
                     key,
                     "messageStructure",
                     |view| &view.structure_of,
-                    |view, structure| view.structure_pane.show(&structure),
+                    |view, structure| {
+                        view.structure.show(&structure);
+                        if let Some(file) = view.structure_file.take() {
+                            view.structure.select_file(&file);
+                        }
+                    },
                 );
+            }
+            "structure" => {
+                if let Some(file) = self.structure_file.take() {
+                    self.structure.select_file(&file);
+                }
             }
             "source" if self.source_of.borrow().as_ref() != Some(&key) => {
                 self.web.clear();
@@ -2432,6 +2507,15 @@ impl MessagesView {
         });
     }
 
+    /// Messages > Import sample messages: the Structure view's samples into a folder
+    pub fn import_samples(&self, path: &str) {
+        self.change(
+            "importSamples",
+            json!({ "path": path }),
+            "Could not import the sample messages",
+        );
+    }
+
     fn import_files(&self, files: Vec<String>) {
         let Some(path) = self.path() else { return };
         if !files.is_empty() {
@@ -2483,6 +2567,9 @@ impl MessagesView {
                 item("Delete\u{2026}", Box::new(move |view| view.delete_folder(&deleted)));
             }
         }
+        // the sample messages of the Structure view, into this folder
+        let into = folder.path.clone();
+        item(words::IMPORT_SAMPLES, Box::new(move |view| view.import_samples(&into)));
         popover.set_child(Some(&items));
         popover.set_parent(&self.folder_list);
         popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -2594,6 +2681,20 @@ fn in_range(remembered: Option<i32>, default: i32, min: i32, max: i32) -> i32 {
         .unwrap_or(default)
 }
 
+/// The attachment chips under a widget
+fn collect_chips(widget: &gtk::Widget, out: &mut Vec<gtk::MenuButton>) {
+    if let Some(chip) = widget.downcast_ref::<gtk::MenuButton>()
+        && chip.widget_name().starts_with("attachment-")
+    {
+        out.push(chip.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(at) = child {
+        collect_chips(&at, out);
+        child = at.next_sibling();
+    }
+}
+
 /// Takes a widget out of the pane or box it is in
 fn detach(widget: &gtk::Widget) {
     let Some(parent) = widget.parent() else { return };
@@ -2611,7 +2712,7 @@ fn detach(widget: &gtk::Widget) {
 /// A message by its account, folder and UID
 type MessageKey = (String, String, u64);
 
-/// What an item of the folder list's menu does
+/// What an item of the folder list's menu (or an attachment's) does
 type FolderAction = Box<dyn Fn(&Rc<MessagesView>)>;
 
 /// The first widget of a type in `root`

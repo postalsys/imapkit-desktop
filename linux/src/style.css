@@ -140,3 +140,38 @@ row.conflict .subtitle {
 .folder-pane {
     background-color: var(--sidebar-bg-color);
 }
+
+/* The Structure editor: the type chips, the size bars on their track, the indent guides, the fold arrows */
+.structure .structure-chip {
+    border-radius: 3px;
+}
+
+.structure .structure-track {
+    border-radius: 2px;
+    background-color: alpha(currentColor, 0.1);
+}
+
+.structure .structure-bar {
+    min-height: 4px;
+    border-radius: 2px;
+}
+
+.structure .structure-guide {
+    border-left: 1px solid alpha(currentColor, 0.15);
+}
+
+.structure .structure-fold {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+}
+
+.structure-outline row {
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+/* The attachment of the part selected in Structure */
+.linked-part {
+    box-shadow: inset 0 0 0 2px var(--accent-color);
+}

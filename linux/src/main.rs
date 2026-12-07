@@ -18,6 +18,7 @@ mod shortcuts;
 mod sidecar;
 mod state;
 mod structure;
+mod structure_view;
 mod web;
 mod window;
 
