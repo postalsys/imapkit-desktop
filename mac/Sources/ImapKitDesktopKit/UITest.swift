@@ -449,6 +449,12 @@ final class UITest {
             view.picker.performClick(nil)
             await wait("the picker shows the folders") { text(in: view.folders).contains("Test results") && view.folders.window != nil }
             await shot(window, "mac-light-messages-picker")
+            if let clip = view.folders.enclosingScrollView?.contentView {
+                // the last folder shows whole, with no more than about 8 points under it
+                let last = view.folders.rect(ofRow: view.folders.numberOfRows - 1)
+                let below = clip.documentVisibleRect.maxY - last.maxY
+                check(below >= 0 && below <= 12, "the picker ends under its last folder (\(Int(below)) points under it)")
+            }
             NSApp.keyWindow?.close()
             window.makeKeyAndOrderFront(nil)
         }
