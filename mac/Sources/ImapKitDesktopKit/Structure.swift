@@ -30,7 +30,7 @@ enum StructurePalette {
         switch major.lowercased() {
         case "text": StructureColors.text.color
         case "image": StructureColors.image.color
-        case "audio", "video": StructureColors.audioVideo.color
+        case "audio", "video", "audio_video", "audiovideo": StructureColors.audioVideo.color
         case "application": StructureColors.application.color
         case "message": StructureColors.message.color
         default: StructureColors.multipart.color
@@ -65,8 +65,28 @@ enum StructurePalette {
     static func problemImage(_ problems: [PartProblem]) -> NSImage? {
         guard !problems.isEmpty else { return nil }
         let warning = problems.contains(where: \.warning)
-        let image = NSImage(systemSymbolName: warning ? "exclamationmark.triangle.fill" : "info.circle", accessibilityDescription: warning ? Words.problemWarning : Words.problemInfo)
-        return image?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [warning ? problem : .secondaryLabelColor])))
+        return symbolImage(warning ? "exclamationmark.triangle.fill" : "info.circle", pointSize: 12, weight: .semibold,
+                           color: warning ? problem : .secondaryLabelColor, key: "problem", description: warning ? Words.problemWarning : Words.problemInfo)
+    }
+
+    /// the symbol images the rows and the gutter draw, by symbol, size and look, for the appearance they were made in
+    private static var images: [String: NSImage] = [:]
+    private static var imagesAppearance: NSAppearance.Name?
+
+    /// A tinted SF Symbol, made once per symbol, size, weight and `key` (the ink's look) while the appearance stays
+    static func symbolImage(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, key: String,
+                            description: String? = nil) -> NSImage? {
+        let appearance = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua])
+        if appearance != imagesAppearance {
+            images = [:]
+            imagesAppearance = appearance
+        }
+        let id = "\(name)|\(pointSize)|\(weight.rawValue)|\(key)"
+        if let image = images[id] { return image }
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description)?
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: weight).applying(.init(paletteColors: [color])))
+        images[id] = image
+        return image
     }
 }
 
@@ -113,6 +133,8 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     private static var inspectorClosed = false
 
     private(set) var document: StructureDocument?
+    /// counts the messages shown, so what is measured per message is measured once
+    private(set) var generation = 0
     private(set) var mode = StructureMode.outline
     /// the selected part, by its index in the flat list
     private(set) var selected: Int?
@@ -165,7 +187,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         problemsButton.controlSize = .small
         problemsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsButton.imagePosition = .imageLeading
-        problemsButton.toolTip = "Show problems"
+        problemsButton.toolTip = Words.showProblems
         problemsButton.onClick { [weak self] in
             guard let self else { return }
             // with no problems there is no list to show
@@ -353,6 +375,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     /// and the envelopes folded
     func show(_ structure: [String: Any]?) {
         document = structure.map(StructureDocument.init)
+        generation += 1
         folded = []
         openEnvelopes = []
         selected = document?.nodes.isEmpty == false ? 0 : nil

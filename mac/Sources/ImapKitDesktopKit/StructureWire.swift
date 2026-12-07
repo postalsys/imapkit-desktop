@@ -90,8 +90,8 @@ final class WireRuler: NSRulerView {
             if let icon = StructurePalette.problemImage(node.problems) {
                 icon.draw(in: NSRect(x: numberWidth + 8, y: rect.minY + (firstHeight - 14) / 2, width: 14, height: 14).integral)
             }
-            if node.canFold, let arrow = NSImage(systemSymbolName: owner.folded.contains(index) ? "chevron.right" : "chevron.down", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 8, weight: .bold).applying(.init(paletteColors: [.secondaryLabelColor]))) {
+            if node.canFold, let arrow = StructurePalette.symbolImage(owner.folded.contains(index) ? "chevron.right" : "chevron.down", pointSize: 8, weight: .bold,
+                                                                      color: .secondaryLabelColor, key: "wire") {
                 let size = arrow.size
                 arrow.draw(in: NSRect(x: ruleThickness - 12 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height).integral)
             }

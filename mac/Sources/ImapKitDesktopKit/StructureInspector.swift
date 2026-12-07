@@ -316,7 +316,7 @@ final class StructureInspector: NSObject {
         let size = data["size"] as? Int ?? 0
         truncatedNote.isHidden = data["truncated"] as? Bool != true
         kind = data["kind"] as? String
-        info.stringValue = caption(data, size: size, image: nil)
+        info.stringValue = data["caption"] as? String ?? ""
         if size == 0 {
             return showText(Words.partEmpty, note: true)
         }
@@ -324,7 +324,10 @@ final class StructureInspector: NSObject {
         case "image":
             if let base64 = data["base64"] as? String, let bytes = Data(base64Encoded: base64), let image = NSImage(data: bytes) {
                 showImage(image)
-                info.stringValue = caption(data, size: size, image: image)
+                // the sidecar's caption and the picture's size in pixels
+                let pixels = pixelSize(image)
+                info.stringValue += ", " + Words.inspectorImageSize.replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
+                    .replacingOccurrences(of: "{height}", with: String(Int(pixels.height)))
             } else {
                 showText("The image could not be read.", note: true)
             }
@@ -333,18 +336,6 @@ final class StructureInspector: NSObject {
         default:
             showHex(data["rows"] as? [[String: Any]] ?? [])
         }
-    }
-
-    /// "BINARY[1.2.2], 70 bytes, image/png, 1 × 1 px" from the table's words
-    private func caption(_ data: [String: Any], size: Int, image: NSImage?) -> String {
-        let type = data["imageType"] as? String ?? data["type"] as? String ?? node?.type ?? ""
-        var text = Words.inspectorCaption.replacingOccurrences(of: "{fetch}", with: data["fetch"] as? String ?? "")
-            .replacingOccurrences(of: "{size}", with: sizeText(size)).replacingOccurrences(of: "{type}", with: type)
-        if let pixels = image.map(pixelSize) {
-            text += ", " + Words.inspectorImageSize.replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
-                .replacingOccurrences(of: "{height}", with: String(Int(pixels.height)))
-        }
-        return text
     }
 
     private func pixelSize(_ image: NSImage) -> NSSize {
@@ -361,21 +352,9 @@ final class StructureInspector: NSObject {
         text.scrollToBeginningOfDocument(nil)
     }
 
-    /// The rows of hex: the offset, the octets, the printable text
+    /// The rows of hex as the sidecar lays them out: the offset, the octets, the printable text
     private func showHex(_ rows: [[String: Any]]) {
-        textScroll.isHidden = false
-        imageArea.isHidden = true
-        let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        let result = NSMutableAttributedString()
-        for row in rows {
-            let offset = String(format: "%08x", row["offset"] as? Int ?? 0)
-            let hex = (row["hex"] as? String ?? "").padding(toLength: 47, withPad: " ", startingAt: 0)
-            result.append(NSAttributedString(string: offset + "  ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            result.append(NSAttributedString(string: hex + "  ", attributes: [.font: font, .foregroundColor: StructureColors.number.color]))
-            result.append(NSAttributedString(string: (row["text"] as? String ?? "") + "\n", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-        }
-        text.textStorage?.setAttributedString(result)
-        text.scrollToBeginningOfDocument(nil)
+        showText(rows.map { $0["line"] as? String ?? "" }.joined(separator: "\n"), note: false)
     }
 
     /// A picture by the one sizing rule (inspectorImageSize), on its checkerboard
