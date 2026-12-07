@@ -1,0 +1,5 @@
+# The Rust of the Linux app, for the build container (linux/Dockerfile), CI and rustup on a developer's machine
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

@@ -3,11 +3,21 @@
 import Foundation
 
 public enum ServerState: Equatable, Sendable {
-    case notStarted, starting, running, stopped, failed(String)
+    case starting, running, stopped, failed
+
+    /// The state of the sidecar's status (starting, running, stopped or failed)
+    init(_ name: String?) {
+        switch name {
+        case "running": self = .running
+        case "failed": self = .failed
+        case "stopped": self = .stopped
+        default: self = .starting
+        }
+    }
 
     public var label: String {
         switch self {
-        case .notStarted, .stopped: Words.stateStopped
+        case .stopped: Words.stateStopped
         case .starting: Words.stateStarting
         case .running: Words.stateRunning
         case .failed: Words.stateFailed
@@ -21,7 +31,7 @@ public enum Appearance: String, CaseIterable, Sendable {
 
 @MainActor
 public final class AppState {
-    public private(set) var server: ServerState = .notStarted
+    public private(set) var server: ServerState = .starting
     public private(set) var status: [String: Any] = [:]
     public private(set) var config: [String: Any] = [:]
     /// The settings as the user has changed them, applied with a restart (the restart bar)
@@ -32,8 +42,8 @@ public final class AppState {
     public private(set) var quirks: [[String: Any]] = []
     public private(set) var preferences: [String: Any] = [:]
     public private(set) var version = ""
-    public private(set) var openSessions = 0
-    public private(set) var outboxUnread = 0
+    /// The sidecar's counts for the sidebar (the counts event), by their name in the table
+    public private(set) var counts: [String: Any] = [:]
     private var observers: [() -> Void] = []
 
     public init() {}
@@ -43,6 +53,14 @@ public final class AppState {
     }
 
     public var messagesAsSent: Bool { preferences["messagesAsSent"] as? Bool ?? false }
+
+    /// The line under the state: where IMAP listens, why the start failed, or that it does not listen
+    public var detail: String { status["detail"] as? String ?? "" }
+
+    /// A count of the sidebar by its name in the table (openSessions, outboxUnread)
+    public func count(_ name: String) -> Int { counts[name] as? Int ?? 0 }
+
+    public var openSessions: Int { count("openSessions") }
 
     /// Calls `observer` now and after every change
     public func observe(_ observer: @escaping () -> Void) {
@@ -64,20 +82,13 @@ public final class AppState {
         defaults = hello["defaults"] as? [String: Any] ?? [:]
         quirks = hello["quirks"] as? [[String: Any]] ?? []
         preferences = hello["preferences"] as? [String: Any] ?? [:]
-        if let status = hello["status"] as? [String: Any] {
-            apply(status: status)
-        } else {
-            notify()
-        }
+        counts = hello["counts"] as? [String: Any] ?? [:]
+        apply(status: hello["status"] as? [String: Any] ?? [:])
     }
 
     func apply(status: [String: Any]) {
         self.status = status
-        if let error = status["error"] as? String {
-            server = .failed(error)
-        } else {
-            server = (status["running"] as? Bool ?? false) ? .running : .stopped
-        }
+        server = ServerState(status["state"] as? String)
         notify()
     }
 
@@ -112,15 +123,9 @@ public final class AppState {
         notify()
     }
 
-    func apply(openSessions: Int) {
-        guard openSessions != self.openSessions else { return }
-        self.openSessions = openSessions
-        notify()
-    }
-
-    func apply(outboxUnread: Int) {
-        guard outboxUnread != self.outboxUnread else { return }
-        self.outboxUnread = outboxUnread
+    func apply(counts: [String: Any]) {
+        guard !NSDictionary(dictionary: counts).isEqual(to: self.counts) else { return }
+        self.counts = counts
         notify()
     }
 }

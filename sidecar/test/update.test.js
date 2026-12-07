@@ -2,7 +2,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { compareVersions, releaseUpdate } from '../src/update.js';
+import { compareVersions, releaseUpdate, downloadName, SETUP_NAME } from '../src/update.js';
 
 describe('check for updates', () => {
     const release = {
@@ -15,7 +15,7 @@ describe('check for updates', () => {
     };
 
     it('offers the installer of a newer release for download', () => {
-        assert.deepStrictEqual(releaseUpdate(release, '0.2.0'), {
+        assert.deepStrictEqual(releaseUpdate(release, '0.2.0', SETUP_NAME), {
             current: '0.2.0',
             latest: '0.3.0',
             newer: true,
@@ -28,6 +28,16 @@ describe('check for updates', () => {
     it('falls back to the release page without an installer, and handles no release at all', () => {
         assert.strictEqual(releaseUpdate({ ...release, assets: [] }, '0.2.0').download, release.html_url);
         assert.deepStrictEqual(releaseUpdate(null, '0.2.0'), { current: '0.2.0', latest: null, newer: false, url: null, download: null });
+    });
+
+    it('offers each platform its own download', () => {
+        assert.strictEqual(downloadName('win32', 'x64', 'C:\\Program Files'), 'ImapKitDesktop-Setup.exe');
+        assert.strictEqual(downloadName('darwin', 'arm64', '/Applications/ImapKit Desktop.app/Contents/Resources/sidecar/src'), 'ImapKitDesktop.dmg');
+        assert.strictEqual(downloadName('linux', 'x64', '/usr/lib/imapkit-desktop/sidecar/src'), 'ImapKitDesktop-amd64.deb');
+        assert.strictEqual(downloadName('linux', 'arm64', '/usr/lib/imapkit-desktop/sidecar/src'), 'ImapKitDesktop-arm64.deb');
+        assert.strictEqual(downloadName('linux', 'x64', '/home/a/.local/lib/imapkit-desktop/sidecar/src'), 'ImapKitDesktop-linux-x86_64.tar.gz');
+        const dmg = { ...release, assets: [...release.assets, { name: 'ImapKitDesktop.dmg', browser_download_url: 'https://example.com/ImapKitDesktop.dmg' }] };
+        assert.strictEqual(releaseUpdate(dmg, '0.2.0', 'ImapKitDesktop.dmg').download, 'https://example.com/ImapKitDesktop.dmg');
     });
 
     it('compares versions by number', () => {

@@ -24,6 +24,8 @@ const PLATFORMS = ['windows', 'mac', 'linux'];
 const MENUS = ['none', 'file', 'view', 'help', 'app'];
 const KINDS = ['toggle', 'port', 'optional_port', 'number', 'text', 'choice'];
 const KEY_NAMES = /^([A-Z0-9]|period|comma|F[1-9]|F1[0-2])$/;
+// the counts of the sidecar a section can show after its title (the counts event)
+const BADGES = ['openSessions', 'outboxUnread'];
 // the values each preference takes, for the check of a command
 const PREFERENCE_VALUES = { appearance: APPEARANCES, messagesAsSent: [true, false] };
 
@@ -75,6 +77,7 @@ export function validate(ui, settings) {
     for (const section of ui.sections) {
         if (!groups.includes(section.group)) fail(`section ${section.id} has the unknown group ${section.group}`);
         for (const field of ['title', 'subtitle', 'icon']) if (!section[field]) fail(`section ${section.id} has no ${field}`);
+        if (section.badge && !BADGES.includes(section.badge)) fail(`section ${section.id} shows the unknown count ${section.badge}`);
         if (section.key) parseKey(section.key, `section ${section.id}`);
     }
     for (const command of ui.commands) {
@@ -85,6 +88,10 @@ export function validate(ui, settings) {
         for (const command of ui.commands.filter(c => onPlatform(c, platform)).map(c => commandOn(c, platform))) {
             if (!command.label) fail(`command ${command.id} has no label`);
             if (command.menu && !MENUS.includes(command.menu)) fail(`command ${command.id} has the unknown menu ${command.menu}`);
+            if (command.access_key && !/^[A-Z0-9]$/.test(command.access_key))
+                fail(`command ${command.id} has the access key ${command.access_key}, a letter or digit`);
+            if (command.submenu && !(ui.submenus || {})[command.submenu])
+                fail(`command ${command.id} is in the submenu ${command.submenu}, which [submenus] does not list`);
             if (command.check) {
                 const values = PREFERENCE_VALUES[command.check.preference];
                 if (!values || !values.includes(command.check.value))
@@ -143,13 +150,25 @@ function model({ ui, settings }, platform) {
     return {
         groups: Object.keys(ui.groups),
         groupTitles: Object.values(ui.groups),
-        sections: ui.sections.map(s => ({ id: s.id, group: s.group, title: s.title, subtitle: s.subtitle, icon: s.icon, key: key(s.key) })),
+        sections: ui.sections.map(s => ({
+            id: s.id,
+            name: s.id,
+            group: s.group,
+            title: s.title,
+            subtitle: s.subtitle,
+            icon: s.icon,
+            key: key(s.key),
+            badge: s.badge ?? null
+        })),
         commands: ui.commands
             .filter(c => onPlatform(c, platform))
             .map(c => commandOn(c, platform))
             .map(c => ({
                 id: c.id,
+                name: c.id,
                 label: c.label,
+                accessKey: c.access_key ?? null,
+                submenuAccessKey: c.submenu ? (ui.submenus[c.submenu].access_key ?? null) : null,
                 menu: c.menu || 'none',
                 submenu: c.submenu ?? null,
                 separatorBefore: !!c.separator_before,
@@ -196,15 +215,20 @@ const STRUCTS = {
     ],
     SectionInfo: [
         ['id', 'enum:Section'],
+        ['name', 'ascii'],
         ['group', 'enum:Group'],
         ['title', 'text'],
         ['subtitle', 'text'],
         ['icon', 'ascii'],
-        ['key', 'key']
+        ['key', 'key'],
+        ['badge', 'optascii']
     ],
     CommandInfo: [
         ['id', 'enum:Command'],
+        ['name', 'ascii'],
         ['label', 'text'],
+        ['accessKey', 'optascii'],
+        ['submenuAccessKey', 'optascii'],
         ['menu', 'enum:Menu'],
         ['submenu', 'opttext'],
         ['separatorBefore', 'bool'],
@@ -443,10 +467,24 @@ export function generateRust(tables) {
     return out.join('\n');
 }
 
+// the tables for the test scripts, which read JSON: the sections and words, and the commands of each platform
+export function generateJson(tables) {
+    const m = model(tables, 'windows');
+    const commands = Object.fromEntries(PLATFORMS.map(platform => [platform, model(tables, platform).commands]));
+    const json = JSON.stringify(
+        { groups: Object.fromEntries(m.groups.map((g, i) => [g, m.groupTitles[i]])), sections: m.sections, commands, words: Object.fromEntries(m.words) },
+        null,
+        2
+    );
+    // ASCII like the other outputs, the rest as JSON escapes
+    return json.replace(/[^\x00-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '\n';
+}
+
 export const OUTPUTS = [
     ['host-win/src/generated/ui.h', generateCpp],
     ['mac/Sources/ImapKitDesktopKit/Generated/UI.swift', generateSwift],
-    ['linux/src/generated/ui.rs', generateRust]
+    ['linux/src/generated/ui.rs', generateRust],
+    ['shell/generated/ui.json', generateJson]
 ];
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

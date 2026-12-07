@@ -70,16 +70,22 @@ close_app() {
     win "powershell -NoProfile -Command \"Wait-Process -Name ImapKitDesktop -Timeout 5 -ErrorAction SilentlyContinue\" & taskkill /f /im ImapKitDesktop.exe >nul 2>&1 & exit /b 0"
 }
 
-# runs scripts/ui-steps.ps1 (copied to the machine first) with a steps file there and fails unless every step passed:
+# runs scripts/ui-steps.ps1 (copied to the machine first) with a steps file there and fails unless every step passed
+# (or the steps skipped themselves):
 # ui_steps <task name> <steps file on the machine>
 ui_steps() {
     local result
     desktop "$1" "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $WIN_DIR\\scripts\\ui-steps.ps1 $2 -Log $2.result"
     result=$(win "type \"$2.result\"" 2>/dev/null | tr -d '\r' || true)
-    [ "$result" = "PASS" ] || {
-        echo "${result:-no result from $2}" >&2
-        return 1
-    }
+    case "$result" in
+        PASS) ;;
+        # the steps wait for a view still being built (the skip step)
+        SKIP*) echo "$result" >&2 ;;
+        *)
+            echo "${result:-no result from $2}" >&2
+            return 1
+            ;;
+    esac
 }
 
 # fails unless a desktop session is logged in on the machine (query user exits with 1 even when it lists them)

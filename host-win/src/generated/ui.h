@@ -19,16 +19,21 @@ struct Key {
 
 struct SectionInfo {
     Section id;
+    const char* name;
     Group group;
     const wchar_t* title;
     const wchar_t* subtitle;
     const char* icon;
     Key key;
+    const char* badge;
 };
 
 struct CommandInfo {
     Command id;
+    const char* name;
     const wchar_t* label;
+    const char* accessKey;
+    const char* submenuAccessKey;
     Menu menu;
     const wchar_t* submenu;
     bool separatorBefore;
@@ -78,33 +83,33 @@ struct Page {
 
 inline constexpr const wchar_t* kGroupTitles[] = {L"Server", L"Activity", L"Tools"};
 inline constexpr SectionInfo kSections[] = {
-    {Section::Overview, Group::Server, L"Overview", L"Where the server listens and what to enter in an email client.", "home", {true, false, "1"}},
-    {Section::Accounts, Group::Server, L"Accounts", L"The test accounts, each with mailboxes of its own.", "people", {false, false, nullptr}},
-    {Section::Extensions, Group::Server, L"Extensions", L"The IMAP capabilities the server advertises. Turn off what a client must cope without.", "puzzle_piece", {false, false, nullptr}},
-    {Section::Limits, Group::Server, L"Limits & ID", L"How far the server lets a client go, and what it says about itself.", "gauge", {false, false, nullptr}},
-    {Section::Faults, Group::Server, L"Faults", L"Make the server misbehave on purpose, to test how a client copes.", "bug", {false, false, nullptr}},
-    {Section::Smtp, Group::Server, L"SMTP", L"Rules of the SMTP server, to test how a client handles refused mail.", "mail_arrow_up", {false, false, nullptr}},
-    {Section::Oauth, Group::Server, L"OAuth", L"A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", "key", {false, false, nullptr}},
-    {Section::Rest, Group::Server, L"REST API", L"Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", "code", {false, false, nullptr}},
-    {Section::Connections, Group::Activity, L"Connections", L"The IMAP and SMTP sessions and everything they send.", "plug_connected", {true, false, "2"}},
-    {Section::Messages, Group::Activity, L"Messages", L"The mailboxes of the test accounts, and the Outbox of mail clients sent.", "mail", {true, false, "3"}},
-    {Section::Client, Group::Tools, L"Client", L"Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", "window_console", {true, false, "4"}},
+    {Section::Overview, "overview", Group::Server, L"Overview", L"Where the server listens and what to enter in an email client.", "home", {true, false, "1"}, nullptr},
+    {Section::Accounts, "accounts", Group::Server, L"Accounts", L"The test accounts, each with mailboxes of its own.", "people", {false, false, nullptr}, nullptr},
+    {Section::Extensions, "extensions", Group::Server, L"Extensions", L"The IMAP capabilities the server advertises. Turn off what a client must cope without.", "puzzle_piece", {false, false, nullptr}, nullptr},
+    {Section::Limits, "limits", Group::Server, L"Limits & ID", L"How far the server lets a client go, and what it says about itself.", "gauge", {false, false, nullptr}, nullptr},
+    {Section::Faults, "faults", Group::Server, L"Faults", L"Make the server misbehave on purpose, to test how a client copes.", "bug", {false, false, nullptr}, nullptr},
+    {Section::Smtp, "smtp", Group::Server, L"SMTP", L"Rules of the SMTP server, to test how a client handles refused mail.", "mail_arrow_up", {false, false, nullptr}, nullptr},
+    {Section::Oauth, "oauth", Group::Server, L"OAuth", L"A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", "key", {false, false, nullptr}, nullptr},
+    {Section::Rest, "rest", Group::Server, L"REST API", L"Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", "code", {false, false, nullptr}, nullptr},
+    {Section::Connections, "connections", Group::Activity, L"Connections", L"The IMAP and SMTP sessions and everything they send.", "plug_connected", {true, false, "2"}, "openSessions"},
+    {Section::Messages, "messages", Group::Activity, L"Messages", L"The mailboxes of the test accounts, and the Outbox of mail clients sent.", "mail", {true, false, "3"}, "outboxUnread"},
+    {Section::Client, "client", Group::Tools, L"Client", L"Type IMAP or SMTP commands by hand, like telnet or openssl s_client.", "window_console", {true, false, "4"}, nullptr},
 };
 inline constexpr CommandInfo kCommands[] = {
-    {Command::StartServer, L"Start server", Menu::File, nullptr, false, nullptr, nullptr, "stopped", {true, false, "R"}},
-    {Command::RestartServer, L"Restart server", Menu::File, nullptr, false, nullptr, nullptr, "running", {true, false, "R"}},
-    {Command::StopServer, L"Stop server", Menu::File, nullptr, false, nullptr, nullptr, "running", {true, false, "period"}},
-    {Command::ImportMailboxes, L"Import mailboxes\u2026", Menu::File, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::ExportMailboxes, L"Export mailboxes\u2026", Menu::File, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::ResetMailboxes, L"Reset mailboxes\u2026", Menu::File, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::Quit, L"Exit", Menu::File, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::AppearanceSystem, L"System", Menu::View, L"Appearance", false, "appearance", "system", nullptr, {false, false, nullptr}},
-    {Command::AppearanceLight, L"Light", Menu::View, L"Appearance", false, "appearance", "light", nullptr, {false, false, nullptr}},
-    {Command::AppearanceDark, L"Dark", Menu::View, L"Appearance", false, "appearance", "dark", nullptr, {false, false, nullptr}},
-    {Command::MessagesAsSent, L"Show messages as sent", Menu::View, nullptr, true, "messagesAsSent", "true", nullptr, {false, false, nullptr}},
-    {Command::CheckUpdates, L"Check for updates\u2026", Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::ThirdPartyNotices, L"Third-party notices", Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::About, L"About ImapKit Desktop", Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::StartServer, "start_server", L"Start server", nullptr, nullptr, Menu::File, nullptr, false, nullptr, nullptr, "stopped", {true, false, "R"}},
+    {Command::RestartServer, "restart_server", L"Restart server", nullptr, nullptr, Menu::File, nullptr, false, nullptr, nullptr, "running", {true, false, "R"}},
+    {Command::StopServer, "stop_server", L"Stop server", nullptr, nullptr, Menu::File, nullptr, false, nullptr, nullptr, "running", {true, false, "period"}},
+    {Command::ImportMailboxes, "import_mailboxes", L"Import mailboxes\u2026", nullptr, nullptr, Menu::File, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::ExportMailboxes, "export_mailboxes", L"Export mailboxes\u2026", nullptr, nullptr, Menu::File, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::ResetMailboxes, "reset_mailboxes", L"Reset mailboxes\u2026", nullptr, nullptr, Menu::File, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::Quit, "quit", L"Exit", nullptr, nullptr, Menu::File, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::AppearanceSystem, "appearance_system", L"System", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "system", nullptr, {false, false, nullptr}},
+    {Command::AppearanceLight, "appearance_light", L"Light", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "light", nullptr, {false, false, nullptr}},
+    {Command::AppearanceDark, "appearance_dark", L"Dark", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "dark", nullptr, {false, false, nullptr}},
+    {Command::MessagesAsSent, "messages_as_sent", L"Show messages as sent", "M", nullptr, Menu::View, nullptr, true, "messagesAsSent", "true", nullptr, {false, false, nullptr}},
+    {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::ThirdPartyNotices, "third_party_notices", L"Third-party notices", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::About, "about", L"About ImapKit Desktop", nullptr, nullptr, Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
 };
 inline constexpr Choice kList1[] = {{"127.0.0.1", L"This computer only"}, {"0.0.0.0", L"All network interfaces"}};
 inline constexpr Row kList2[] = {{"host", RowKind::Choice, L"Listen on", L"Other computers can connect only when the server listens on all network interfaces.", nullptr, 0, 0, 0, false, false, nullptr, kList1, 2, nullptr, 0}, {"imapPort", RowKind::Port, L"IMAP port", L"Plain IMAP that a client upgrades with STARTTLS.", nullptr, 0, 0, 1143, false, false, nullptr, nullptr, 0, nullptr, 0}, {"imapsPort", RowKind::OptionalPort, L"IMAPS port", L"IMAP with TLS from the first byte (SSL/TLS).", nullptr, 0, 0, 1993, false, false, nullptr, nullptr, 0, nullptr, 0}, {"smtpPort", RowKind::OptionalPort, L"SMTP port", L"Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts.", nullptr, 0, 0, 1025, false, false, nullptr, nullptr, 0, nullptr, 0}};
@@ -163,6 +168,20 @@ inline constexpr const wchar_t* AppearanceDark = L"Dark";
 inline constexpr const wchar_t* Search = L"Search";
 inline constexpr const wchar_t* NoLimit = L"No limit";
 inline constexpr const wchar_t* ComingSoon = L"This section is being built.";
+inline constexpr const wchar_t* About = L"A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
+inline constexpr const wchar_t* MessagesAsSentNote = L"Messages keep their own colors in dark mode.";
+inline constexpr const wchar_t* ImportTitle = L"Import mailboxes?";
+inline constexpr const wchar_t* ImportText = L"The mailboxes of {account} are replaced with the ones in the file. Connected clients are disconnected.";
+inline constexpr const wchar_t* ImportAction = L"Import";
+inline constexpr const wchar_t* ResetTitle = L"Reset mailboxes?";
+inline constexpr const wchar_t* ResetText = L"Every message and folder of every test account is removed and the default mailboxes come back.";
+inline constexpr const wchar_t* ResetAction = L"Reset";
+inline constexpr const wchar_t* Cancel = L"Cancel";
+inline constexpr const wchar_t* UpdateAvailable = L"ImapKit Desktop {latest} is available, you have {current}.";
+inline constexpr const wchar_t* UpdateLatest = L"ImapKit Desktop {current} is the latest version.";
+inline constexpr const wchar_t* UpdateFailed = L"Could not check for updates: {error}";
+inline constexpr const wchar_t* Download = L"Download";
+inline constexpr const wchar_t* Later = L"Later";
 }  // namespace words
 
 }  // namespace gen

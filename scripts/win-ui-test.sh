@@ -32,7 +32,8 @@ trap cleanup EXIT
 win_copy "scripts/ui-tests/$TEST.json" "$WIN_DIR_FWD/ui-test-data/config.json"
 win_copy "scripts/ui-tests/$TEST.steps" "$WIN_DIR_FWD/ui-test-data/"
 # the steps runner of this checkout, also when the machine has an older copy of the scripts
-win_copy scripts/ui-steps.ps1 "$WIN_DIR_FWD/scripts/"
+win_copy scripts/ui-steps.ps1 scripts/win-native.ps1 "$WIN_DIR_FWD/scripts/"
+win_copy shell/generated/ui.json "$WIN_DIR_FWD/shell/generated/"
 
 run_task "$APP_TASK" "$WIN_DIR\\build\\ImapKitDesktop.exe --data-dir $DATA"
 # ui-steps.ps1 waits for the window

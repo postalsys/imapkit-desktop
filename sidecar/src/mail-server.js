@@ -94,6 +94,9 @@ export class MailServer extends EventEmitter {
         // smtp-server connection id to session id, the SMTP log names connections by theirs
         this.smtpSessions = new Map();
         this.smtpCounter = 0;
+        // starting, running, stopped or failed, with the error of a failed start
+        this.state = 'stopped';
+        this.error = null;
     }
 
     /**
@@ -170,6 +173,9 @@ export class MailServer extends EventEmitter {
         await this.stop();
         this.config = config;
         this.build();
+        this.state = 'starting';
+        this.error = null;
+        this.emitStatus();
         try {
             const imapPort = await this.imap.start(config.imapPort, config.host);
             this.ports = {
@@ -185,10 +191,13 @@ export class MailServer extends EventEmitter {
             }
         } catch (err) {
             await this.stop();
+            this.state = 'failed';
+            this.error = err.message;
             this.emitStatus(err.message);
             throw err;
         }
         this.running = true;
+        this.state = 'running';
         this.emitStatus();
         return this.status();
     }
@@ -210,6 +219,7 @@ export class MailServer extends EventEmitter {
         const wasRunning = this.running;
         this.running = false;
         this.ports = {};
+        this.state = 'stopped';
         if (wasRunning) {
             this.emitStatus();
         }
@@ -217,10 +227,11 @@ export class MailServer extends EventEmitter {
     }
 
     /**
-     * @return {Object} `{ running, host, imapPort, imapsPort, smtpPort, restPort, restUrl, oauthPort, oauthIssuer }`
+     * @return {Object} `{ state, detail, running, host, imapPort, imapsPort, smtpPort, restPort, restUrl, oauthPort,
+     *   oauthIssuer }`: `state` is starting, running, stopped or failed, `detail` the line the shells show under it
      */
     status() {
-        const status = Object.assign({ running: this.running, host: this.config.host }, this.ports);
+        const status = Object.assign({ state: this.state, detail: this.detail(), running: this.running, host: this.config.host }, this.ports);
         if (this.ports.restPort) {
             status.restUrl = 'http://' + ((this.config.rest && this.config.rest.host) || '127.0.0.1') + ':' + this.ports.restPort + '/v1/';
         }
@@ -228,6 +239,19 @@ export class MailServer extends EventEmitter {
             status.oauthIssuer = this.imap.oauth.issuer;
         }
         return status;
+    }
+
+    /**
+     * The line under the server's state: where IMAP listens, why the start failed, or that it does not listen
+     *
+     * @return {String}
+     */
+    detail() {
+        if (this.state === 'running') {
+            const host = this.config.host || '127.0.0.1';
+            return 'IMAP ' + (host.includes(':') ? `[${host}]` : host) + ':' + this.ports.imapPort;
+        }
+        return this.state === 'failed' ? this.error : 'Not listening';
     }
 
     /**

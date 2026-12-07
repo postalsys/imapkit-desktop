@@ -106,6 +106,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        // a scroller only while the list overflows, as Mac apps do whatever the scroll bar setting
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = true
 
         status.onAction = { [weak self] in
@@ -122,6 +125,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             status.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 10),
+            // the button's right edge lines up with the selection of the rows under it
             status.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             scroll.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
@@ -143,12 +147,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func refresh() {
         status.update(app.state)
-        // the counts of Connections and Messages
-        for section in [Section.connections, .messages] {
-            if let info = sections.first(where: { $0.id == section }) {
-                let row = outline.row(forItem: info.id as AnyObject)
-                if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
-            }
+        // the counts of the sections that show one, only when a count changed
+        for info in sections where info.badge != nil && badges[info.id] != badgeText(info) {
+            let row = outline.row(forItem: info.id as AnyObject)
+            if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
         }
     }
 
@@ -198,7 +200,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         image.contentTintColor = .controlAccentColor
         let label = NSTextField(labelWithString: info.title)
         label.lineBreakMode = .byTruncatingTail
-        let badge = NSTextField(labelWithString: badgeText(section))
+        badges[section] = badgeText(info)
+        let badge = NSTextField(labelWithString: badgeText(info))
         badge.textColor = .secondaryLabelColor
         badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         cell.imageView = image
@@ -223,15 +226,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return cell
     }
 
-    /// The number after Connections (open sessions) and Messages (unread mail in the Outbox), nothing for zero
-    private func badgeText(_ section: Section) -> String {
-        let count = switch section {
-        case .connections: app.state.openSessions
-        case .messages: app.state.outboxUnread
-        default: 0
-        }
+    /// The count a section shows after its title (its badge in the table), nothing for zero
+    private func badgeText(_ info: SectionInfo) -> String {
+        let count = info.badge.map(app.state.count) ?? 0
         return count > 0 ? "\(count)" : ""
     }
+
+    /// the counts the rows show, to redraw a row only when its count changed
+    private var badges: [Section: String] = [:]
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !selecting, let section = outline.item(atRow: outline.selectedRow) as? Section else { return }
@@ -276,7 +278,7 @@ final class ServerStatusView: NSView {
             detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             button.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
             button.leadingAnchor.constraint(greaterThanOrEqualTo: detail.trailingAnchor, constant: 8),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
             button.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityElement(true)
@@ -295,18 +297,14 @@ final class ServerStatusView: NSView {
         case .running: color = .systemGreen
         case .starting: color = .systemYellow
         case .failed: color = .systemRed
-        case .notStarted, .stopped: color = .tertiaryLabelColor
+        case .stopped: color = .tertiaryLabelColor
         }
         dot.color = color
-        if case .failed(let error) = state.server {
-            detail.stringValue = error
-        } else if state.server == .running, let port = state.status["imapPort"] as? Int {
-            detail.stringValue = "IMAP \(state.status["host"] as? String ?? "127.0.0.1"):\(port)"
-        } else {
-            detail.stringValue = ""
-        }
-        detail.isHidden = detail.stringValue.isEmpty
+        // the sidecar's line: where IMAP listens, why the start failed, or that it does not listen
+        detail.stringValue = state.detail
         button.title = state.server == .running ? Words.stop : Words.start
+        // Start is what the user came for while the server does not run
+        button.bezelColor = state.server == .running ? nil : .controlAccentColor
         button.isEnabled = state.server != .starting
         setAccessibilityLabel("Server, \(label.stringValue)")
     }
@@ -367,6 +365,8 @@ final class SectionContainerController: NSViewController {
         document.addSubview(stack)
         scroll.documentView = document
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
         document.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([

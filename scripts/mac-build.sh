@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Mac app, build/mac/ImapKit Desktop.app, on this Mac: the Swift package in mac/, then the bundle with the
-# pinned node binary (scripts/fetch-node.sh), the sidecar with its production dependencies, the icons of shell/icons as
-# PDFs, the app icon from shell/app-icon-mac.svg and Info.plist.
+# pinned node binary and the sidecar with its production dependencies (scripts/stage-sidecar.sh), the icons of
+# shell/icons as PDFs, the app icon from shell/app-icon-mac.svg and Info.plist.
 #
 #   scripts/mac-build.sh            a release build, signed ad hoc to run here
 #   CONFIG=debug scripts/mac-build.sh
@@ -24,7 +24,7 @@ BIN=$(swift build --package-path mac -c "$CONFIG" --scratch-path build/swift --s
 
 rm -rf "$APP"
 RES="$APP/Contents/Resources"
-mkdir -p "$APP/Contents/MacOS" "$RES/icons" "$RES/node" "$RES/sidecar"
+mkdir -p "$APP/Contents/MacOS" "$RES/icons"
 cp "$BIN/ImapKitDesktop" "$APP/Contents/MacOS/ImapKit Desktop"
 if [ -n "${TEST:-}" ]; then
     cp "$BIN/ImapKitDesktopUITest" "$APP/Contents/MacOS/ImapKitDesktopUITest"
@@ -32,14 +32,8 @@ fi
 sed "s/VERSION/${VERSION}/g" mac/Resources/Info.plist >"$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 
-# the sidecar and its production dependencies, installed from the lockfile in a copy
-STAGE=build/mac-sidecar
-rm -rf "$STAGE" && mkdir -p "$STAGE"
-cp sidecar/package.json sidecar/package-lock.json "$STAGE/"
-cp -R sidecar/src "$STAGE/src"
-(cd "$STAGE" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
-cp -R "$STAGE/package.json" "$STAGE/src" "$STAGE/node_modules" "$RES/sidecar/"
-scripts/fetch-node.sh darwin-arm64 "$RES/node/node"
+# the sidecar with its production dependencies, and node
+scripts/stage-sidecar.sh "$RES" darwin-arm64 "$RES/node/node"
 
 # the icons, as PDFs drawn as template images (Icons.swift)
 for svg in shell/icons/*.svg; do

@@ -196,6 +196,18 @@ final class UITest {
         await accounts(window)
         await connections(window)
 
+        // a client logged in through the pictures, so Connections shows its count
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        client.arguments = ["127.0.0.1", String(port)]
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = FileHandle.nullDevice
+        try? client.run()
+        input.fileHandleForWriting.write(Data("a LOGIN testuser testpass\r\n".utf8))
+        await wait("Connections counts the open session") { app.state.openSessions == 1 }
+
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])
             await wait("the appearance is \(appearance.rawValue)") { app.state.appearance == appearance }
@@ -210,6 +222,8 @@ final class UITest {
             app.mainWindow.select(.overview)
         }
         app.setPreferences(["appearance": "system"])
+        client.terminate()
+        await wait("the count goes when the client leaves") { app.state.openSessions == 0 }
 
         app.run(.stopServer)
         await wait("Stop stops the server") { app.state.server == .stopped }

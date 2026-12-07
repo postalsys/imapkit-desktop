@@ -1,0 +1,1 @@
+The Server, Connections, Messages and Client pages of ImapKit Desktop 0.5 with the main window, helpers and dialogs they used, kept as the reference for the views of Phase 2 (docs/cross-platform-plan.md); not compiled.

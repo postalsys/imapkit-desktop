@@ -120,10 +120,8 @@ final class SectionContent: NSObject {
         refreshers.append { [weak app, weak form] in
             guard let app, let form else { return }
             let state = app.state
-            head.titleLabel.stringValue = state.server.label
-            if case .failed(let error) = state.server {
-                head.descriptionLabel?.stringValue = error
-            }
+            // a failed start says why, the services below say where it listens
+            head.titleLabel.stringValue = state.server == .failed ? "\(state.server.label): \(state.detail)" : state.server.label
             button.title = state.server == .running ? Words.stop : Words.start
             button.isEnabled = state.server != .starting
             let services = app.overview?["services"] as? [[String: Any]] ?? []
