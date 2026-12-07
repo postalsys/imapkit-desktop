@@ -498,22 +498,15 @@ final class UITest {
         view.showStructure()
         let structure = view.reader.structure
         await wait("Structure shows in the reading pane") {
-            view.reader.mode == .structure && !structure.view.isHidden && structure.outline.numberOfRows > 0
+            view.reader.mode == .structure && !structure.view.isHidden && structure.outline.table.numberOfRows > 0
         }
-        check(text(in: structure.view).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
-        check(views(NSButton.self, in: view.reader.view).contains { $0.accessibilityLabel() == "Copy BODYSTRUCTURE" && !$0.isHidden },
-              "Copy BODYSTRUCTURE is in the pane's bar")
+        check(structure.document?.nodes.contains { $0.type == "text/html" } == true, "the parts list the HTML part")
+        check(views(NSButton.self, in: structure.view).contains { $0.accessibilityLabel() == Words.copyBodystructure && !$0.isHidden },
+              "Copy BODYSTRUCTURE is in the editor's bar")
         await shot(window, "mac-light-messages-structure")
-        structure.switcher.selectedSegment = 1
-        structure.switchTab()
+        structure.setMode(.headers)
         await wait("Headers lists the header fields") { text(in: structure.view).contains("Subject") }
-        structure.switcher.selectedSegment = 2
-        structure.switchTab()
-        await wait("BODYSTRUCTURE shows the list a FETCH sends") {
-            views(NSTextView.self, in: structure.view).map(\.string).joined().contains("\"TEXT\" \"HTML\"")
-        }
-        structure.switcher.selectedSegment = 0
-        structure.switchTab()
+        structure.setMode(.outline)
         view.reader.setMode(.message)
         await wait("Message shows the message again") { view.reader.mode == .message && !view.reader.preview.view.isHidden }
         view.openFolder("INBOX")
@@ -698,9 +691,189 @@ final class UITest {
             click(toggle)
             await wait("the sidebar hides for the title picture") { !app.mainWindow.sidebarShown && app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
             await shot(window, "mac-light-sidebar-hidden")
+            // F6 skips the hidden sidebar
+            app.mainWindow.toggleFocus()
+            app.mainWindow.toggleFocus()
+            check((window.firstResponder as? NSView)?.isDescendant(of: app.mainWindow.sidebar.view) != true && window.firstResponder is NSView,
+                  "F6 skips the hidden sidebar")
             click(toggle)
             await wait("the sidebar shows again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
         }
+    }
+
+    /// A key as the user presses it, to a responder
+    func press(_ keyCode: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], to responder: NSResponder, in window: NSWindow) {
+        // the arrows carry their function key characters, as AppKit's own keys do
+        let arrows: [UInt16: Int] = [123: NSLeftArrowFunctionKey, 124: NSRightArrowFunctionKey, 125: NSDownArrowFunctionKey, 126: NSUpArrowFunctionKey]
+        let characters = arrows[keyCode].flatMap(UnicodeScalar.init).map { String(Character($0)) } ?? characters
+        let flags = arrows[keyCode] == nil ? modifiers : modifiers.union([.function, .numericPad])
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                           characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode) else { return }
+        if modifiers.contains(.command) {
+            _ = (responder as? NSView)?.window?.contentView?.performKeyEquivalent(with: event)
+        } else {
+            responder.keyDown(with: event)
+        }
+    }
+
+    /// The Structure editor with the sample messages (shell/fixtures/structure): Outline and Wire, the hints, folding,
+    /// the inspector's Raw and Decoded content, the filter, a problem, the links with Message and the keys
+    func structureEditor(_ window: NSWindow) async {
+        app.setPreferences(["appearance": "light"])
+        await wait("the appearance is light") { app.state.appearance == .light }
+        window.setContentSize(NSSize(width: 1440, height: 900))
+        app.mainWindow.select(.messages)
+        guard let view = app.mainWindow.fullSection as? MessagesView else { return check(false, "Messages fills the section") }
+        await wait("a wide window shows three panes") { view.layout.tier == .wide }
+        let structure = view.reader.structure
+        let inspector = structure.inspector
+        func row(_ subject: String) -> Int? { view.rows.firstIndex { $0.subject == subject } }
+        func open(_ subject: String) async {
+            guard let index = row(subject) else { return check(false, "the list has \(subject)") }
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+            await wait("\(subject) opens") { view.reader.subjectLabel.stringValue == subject }
+        }
+        func node(_ part: String) -> Int? { structure.document?.nodes.first { $0.part == part }?.index }
+        func structureOf(_ subject: String, parts: Int) async {
+            await open(subject)
+            view.showStructure()
+            await wait("Structure shows the \(parts) parts of \(subject)") {
+                structure.document?.nodes.count == parts && structure.outline.rows.count >= parts && view.reader.subjectLabel.stringValue == subject
+            }
+        }
+        func send(_ control: NSControl) { NSApp.sendAction(control.action!, to: control.target, from: control) }
+        func pasteboard() -> String { NSPasteboard.general.string(forType: .string) ?? "" }
+
+        // the samples into a folder of their own, as Import sample messages on its menu does
+        _ = try? await app.sidecar.call("createMailbox", ["name": "Samples", "parent": NSNull()])
+        await wait("the Samples folder shows") { view.mailboxes.contains { $0.path == "Samples" } }
+        view.importSamples(into: "Samples")
+        view.openFolder("Samples")
+        await wait("Import sample messages adds the samples") { view.rows.count >= 13 }
+
+        // mixed > alternative > related: the inline image, the inspector, Raw and Decoded
+        await structureOf("Invoice with a logo", parts: 7)
+        check(structure.mode == .outline && structure.selected == 0, "Outline opens with the message selected")
+        guard let logo = node("1.2.2"), let html = node("1.2.1"), let related = node("1.2") else { return check(false, "the parts of the invoice") }
+        structure.select(logo)
+        let logoRow = structure.outline.rows.firstIndex(of: .part(logo)) ?? -1
+        check(structure.outline.table.view(atColumn: 0, row: logoRow, makeIfNecessary: true)?.accessibilityLabel()
+              == "1.2.2, image/png, inline, logo.png, 96 bytes, base64", "VoiceOver reads the row as number, type, disposition, name, size, encoding")
+        check(view.reader.markedAttachment == "logo.png", "the inline image's button is marked in Message")
+        structure.closeInspector()
+        await wait("a closed inspector gives its place to the parts") {
+            structure.inspector.view.superview == nil && structure.view.bounds.height - structure.outline.scroll.frame.height < 60
+        }
+        await shot(window, "mac-light-structure-outline")
+        window.makeFirstResponder(structure.outline.table)
+        press(36, "\r", to: structure.outline.table, in: window)
+        await wait("Return opens the inspector with the decoded picture") { !inspector.view.isHidden && inspector.kind == "image" && inspector.imageView.image != nil }
+        check(inspector.info.stringValue.contains("1 \u{00D7} 1 px"), "the inspector says the picture's size")
+        await shot(window, "mac-light-structure-inspector")
+        inspector.rawDecoded.selectedSegment = 0
+        send(inspector.rawDecoded)
+        await wait("Raw shows the part as BODY gives it") { inspector.kind == "text" && inspector.text.string.hasPrefix("iVBOR") }
+        structure.select(html)
+        inspector.rawDecoded.selectedSegment = 1
+        send(inspector.rawDecoded)
+        await wait("Decoded shows the HTML part as text, not rendered") { inspector.kind == "text" && inspector.text.string.contains("cid:logo@example.com") }
+        check(inspector.fetchRow.arrangedSubviews.count == 2 && !inspector.command.stringValue.isEmpty, "the inspector has the FETCH names and the command")
+
+        // the keys: Up and Down, Left and Right fold, Mod+C copies the part's slice
+        window.makeFirstResponder(structure.outline.table)
+        press(126, "", to: structure.outline.table, in: window)
+        check(structure.selected == related, "Up goes to the part before")
+        press(123, "", to: structure.outline.table, in: window)
+        check(structure.folded.contains(related) && !structure.outline.rows.contains(.part(logo)), "Left folds the multipart")
+        press(124, "", to: structure.outline.table, in: window)
+        check(!structure.folded.contains(related) && structure.outline.rows.contains(.part(logo)), "Right unfolds it")
+        structure.outline.table.copy(nil)
+        check(pasteboard() == structure.document?.nodes[related].wire, "Copy takes the part's slice of the BODYSTRUCTURE")
+        structure.setAllFolded(true)
+        check(structure.outline.rows.count == 3, "Collapse all leaves the top parts")
+        structure.setAllFolded(false)
+        check(structure.outline.rows.count == 7, "Expand all shows every part")
+
+        // the filter, Mod+F
+        press(3, "f", .command, to: structure.outline.table, in: window)
+        await wait("Mod+F shows the filter") { window.firstResponder is NSText && structure.filterActive }
+        structure.filterField.stringValue = "logo"
+        send(structure.filterField)
+        check(structure.outline.rows.contains(.part(logo)) && !structure.outline.rows.contains(.part(html)), "the filter finds the part by its file name")
+        structure.showFilter(false)
+        check(structure.outline.rows.count == 7, "closing the filter shows every part")
+
+        // Wire: Mod+2, the hints, Copy without them
+        press(19, "2", .command, to: structure.outline.table, in: window)
+        await wait("Mod+2 shows Wire") { structure.mode == .wire && structure.wire.textView.string.contains("size: 96") }
+        structure.select(logo)
+        await shot(window, "mac-light-structure-wire")
+        structure.wire.textView.setSelectedRange(NSRange(location: 0, length: (structure.wire.textView.string as NSString).length))
+        structure.wire.textView.copy(nil)
+        check(!pasteboard().contains("size:") && pasteboard().contains("\"IMAGE\" \"PNG\""), "Copy in Wire leaves the hints out")
+        structure.hintsToggle.performClick(nil)
+        check(!structure.wire.textView.string.contains("size:"), "Hints off shows the plain list")
+        structure.hintsToggle.performClick(nil)
+        check(structure.wire.textView.string.contains("size: 96"), "Hints on again")
+        window.makeFirstResponder(structure.wire.textView)
+        press(18, "1", .command, to: structure.wire.textView, in: window)
+        check(structure.mode == .outline, "Mod+1 shows Outline")
+
+        // from Message to Structure: an attachment's part
+        view.reader.setMode(.message)
+        let chip = views(NSButton.self, in: view.reader.view).first { $0.title.hasPrefix("invoice.pdf") }
+        let item = chip?.menu?.items.first { $0.title == Words.showInStructure }
+        check(item != nil, "an attachment's menu has Show in Structure")
+        if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
+        await wait("Show in Structure selects the attachment's part") { view.reader.mode == .structure && structure.selectedNode?.part == "2" }
+
+        // a problem: the count in the bar, the next part with one, its words in the inspector
+        await structureOf("A cid reference nothing matches", parts: 5)
+        check(structure.problemsButton.title == "2 warnings, 1 note", "the bar counts the problems")
+        structure.problemsButton.performClick(nil)
+        await wait("the problems button selects a part with a problem") { structure.selectedNode?.problems.isEmpty == false }
+        check(text(in: inspector.view).contains { $0.contains("cid: reference that no part matches") }, "the inspector lists the problem")
+
+        // the forward chain: the envelopes, folded until opened
+        await structureOf("Fwd: Fwd: Fwd: The original", parts: 10)
+        guard let forwarded = node("2") else { return check(false, "the forwarded message") }
+        check(structure.outline.rows.contains(.envelope(forwarded)) && !structure.outline.rows.contains(.field(forwarded, 0)), "an envelope starts folded")
+        structure.toggleEnvelope(forwarded)
+        check(structure.outline.rows.contains(.field(forwarded, 2)), "the envelope opens to its fields")
+        structure.select(forwarded)
+        await shot(window, "mac-light-structure-forward")
+
+        // a signed message: the signature's content
+        await structureOf("An S/MIME signed message", parts: 3)
+        if let signature = node("2") {
+            structure.select(signature)
+            await wait("the signature's content shows") { inspector.kind != nil }
+        }
+
+        // dark
+        app.setPreferences(["appearance": "dark"])
+        await wait("the window is dark") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        await structureOf("Invoice with a logo", parts: 7)
+        structure.setMode(.outline)
+        if let logo = node("1.2.2") { structure.select(logo) }
+        await pause(0.3)
+        await shot(window, "mac-dark-structure-outline")
+        structure.setMode(.wire)
+        await pause(0.3)
+        await shot(window, "mac-dark-structure-wire")
+
+        // a narrow pane: the details on a second line
+        app.setPreferences(["appearance": "light"])
+        await wait("the window is light") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+        structure.setMode(.outline)
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        await wait("a narrow pane folds the details under the type") { structure.outline.metrics.foldDetails }
+        await pause(0.3)
+        await shot(window, "mac-light-narrow-structure")
+
+        view.reader.setMode(.message)
+        view.openFolder("INBOX")
+        await wait("back in the INBOX") { view.rows.contains { $0.subject == "Welcome to ImapKit Desktop" } }
     }
 
     func run() async {
@@ -722,6 +895,7 @@ final class UITest {
         await connections(window)
         await client(window)
         await messages(window)
+        await structureEditor(window)
 
         // a client logged in through the pictures, so Connections shows its count
         let port = app.state.status["imapPort"] as? Int ?? 0
