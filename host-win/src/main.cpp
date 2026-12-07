@@ -248,6 +248,8 @@ void OnSidecarEvent(const std::string& name, const json& data) {
         ConnectionsSession(data);
     } else if (name == "trace") {
         ConnectionsTrace(data);
+    } else if (name == "client") {
+        ClientEvent(data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }

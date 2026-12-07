@@ -556,9 +556,18 @@ void ConnectionsView::Layout(const RECT& area) {
     v.listCard = {area.left, y, area.right, y + listHeight};
     place(v.list, area.left + 1, y + v.Px(4), width - 2, listHeight - v.Px(8));
     y += listHeight + v.Px(12);
-    // the log's scope, its filter and its buttons on one line
+    // the log's scope, its filter and its buttons on one line; the buttons on a line of their own when it is too narrow
+    int buttonsWidth = 0;
+    for (HWND button : v.logButtons) {
+        buttonsWidth += ui::ButtonWidth(button) + v.Px(4);
+    }
+    int toolsWidth = v.Px(170) + v.Px(18) + v.Px(160) + v.Px(16);
+    bool twoLines = toolsWidth + buttonsWidth > width + ring;
     place(v.scope, area.left, y + (buttonHeight - v.Px(30)) / 2, v.Px(170), v.Px(200));
-    place(v.filter, area.left + v.Px(170) + v.Px(18), y + (buttonHeight - v.Px(20)) / 2, v.Px(160), v.Px(20));
+    place(v.filter, area.left + v.Px(170) + v.Px(18), y + (buttonHeight - v.Px(20)) / 2, std::min(v.Px(160), width - v.Px(170) - v.Px(26)), v.Px(20));
+    if (twoLines) {
+        y += buttonHeight + v.Px(4);
+    }
     right = area.right + ring;
     for (auto it = v.logButtons.rbegin(); it != v.logButtons.rend(); ++it) {
         int w = ui::ButtonWidth(*it);
@@ -684,7 +693,23 @@ bool ConnectionsView::Notify(NMHDR* header, LRESULT& result) {
                 area.top = std::max(area.top, bar.bottom);
                 FillRect(draw->nmcd.hdc, &area, look::Brush(look::Role::Card));
             }
-            result = CDRF_NOTIFYITEMDRAW;
+            result = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
+            return true;
+        }
+        if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
+            // the light theme draws its column lines on down the empty part too: painted over under the last row
+            RECT area = draw->nmcd.rc, last;
+            int count = ListView_GetItemCount(v.list);
+            if (count > 0 && ListView_GetItemRect(v.list, count - 1, &last, LVIR_BOUNDS)) {
+                area.top = std::max(area.top, last.bottom);
+            } else {
+                RECT bar;
+                GetWindowRect(ListView_GetHeader(v.list), &bar);
+                MapWindowPoints(nullptr, v.list, reinterpret_cast<POINT*>(&bar), 2);
+                area.top = std::max(area.top, bar.bottom);
+            }
+            FillRect(draw->nmcd.hdc, &area, look::Brush(look::Role::Card));
+            result = CDRF_DODEFAULT;
             return true;
         }
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {

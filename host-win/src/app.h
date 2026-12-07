@@ -193,6 +193,8 @@ HWND Field(HWND parent, int id, DWORD style = 0);
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style = SS_LEFT);
 HWND Choice(HWND parent, int id);
 bool IsButton(HWND control);
+// the button becomes the primary action (accent) or a standard one
+void SetButtonKind(HWND button, look::ButtonKind kind);
 // a button's width for its words, and the height of every button, with the room of the focus ring
 int ButtonWidth(HWND button);
 int ButtonHeight(UINT dpi);
@@ -219,6 +221,15 @@ enum ControlId {
     IDC_SESSIONS = 420,  // Connections: the sessions
     IDC_LOG = 421,       // the protocol log
     IDC_COUNTERS = 422,  // the IMAP counters
+    IDC_CLIENT_PRESET = 440,   // Client: the server to connect to
+    IDC_CLIENT_COMMAND = 441,  // the command line
+    IDC_CLIENT_SESSION = 442,  // the session
+    IDC_CLIENT_STATE = 443,    // Connected to ... or Not connected
+    IDC_CLIENT_CONNECT = 444,  // Connect or Disconnect
+    IDC_CLIENT_SEND = 445,     // Send
+    IDC_CLIENT_HOST = 446,
+    IDC_CLIENT_PORT = 447,
+    IDC_CLIENT_TLS = 448,
     IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 
@@ -286,7 +297,7 @@ private:
     int iconSize_ = 0;
 };
 
-class ConnectionsView;
+class FullView;
 
 // The selected section (section.cpp): the restart bar while the settings changed, its title, what it is for, and its
 // content on the layer: the settings forms (sections.cpp builds them into it), Connections, or that it is being built.
@@ -372,7 +383,8 @@ private:
     std::map<HWND, int> widths_;
     std::map<HWND, look::Role> inks_;
     std::vector<HWND> fields_;
-    std::unique_ptr<ConnectionsView> connections_;
+    // Connections and Client fill the section instead of a form
+    std::unique_ptr<FullView> full_;
     int nextId_ = IDC_FIRST_DYNAMIC;
     int scroll_ = 0;
     int contentHeight_ = 0;
@@ -391,20 +403,55 @@ bool BuildSection(SectionView& view, gen::Section section);
 void ConnectionsSession(const json& data);
 void ConnectionsTrace(const json& data);
 
-class ConnectionsView {
+// A section that fills the content area under its title instead of a form: its controls lie on the section's window,
+// which hands it their messages and paints the cards and fields it names
+class FullView {
+public:
+    virtual ~FullView() = default;
+    virtual void Layout(const RECT& area) = 0;
+    virtual void SetFonts(const Fonts& fonts) = 0;
+    // the store or the look changed
+    virtual void Refresh() = 0;
+    virtual bool Command(int id, int code) = 0;
+    virtual bool Notify(NMHDR* /*header*/, LRESULT& /*result*/) { return false; }
+    virtual std::vector<RECT> Cards() const = 0;
+    virtual std::vector<HWND> Fields() const = 0;
+};
+
+class ConnectionsView : public FullView {
 public:
     ConnectionsView(HWND parent, const Fonts& fonts);
-    ~ConnectionsView();
-    void Layout(const RECT& area);
-    void SetFonts(const Fonts& fonts);
+    ~ConnectionsView() override;
+    void Layout(const RECT& area) override;
+    void SetFonts(const Fonts& fonts) override;
     // the store or the look changed: the list and the log again
-    void Refresh();
-    // WM_COMMAND and WM_NOTIFY of its controls, which lie on the section's window
-    bool Command(int id, int code);
-    bool Notify(NMHDR* header, LRESULT& result);
-    // the cards the list and the log lie on, and the fields, which the section's window paints
-    std::vector<RECT> Cards() const;
-    std::vector<HWND> Fields() const;
+    void Refresh() override;
+    bool Command(int id, int code) override;
+    bool Notify(NMHDR* header, LRESULT& result) override;
+    // the cards the list and the log lie on, and the fields
+    std::vector<RECT> Cards() const override;
+    std::vector<HWND> Fields() const override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// ---- Client (client.cpp) ----
+
+// the plaintext client's events (connecting, data, notes), kept while other sections show
+void ClientEvent(const json& data);
+
+class ClientView : public FullView {
+public:
+    ClientView(HWND parent, const Fonts& fonts);
+    ~ClientView() override;
+    void Layout(const RECT& area) override;
+    void SetFonts(const Fonts& fonts) override;
+    void Refresh() override;
+    bool Command(int id, int code) override;
+    std::vector<RECT> Cards() const override;
+    std::vector<HWND> Fields() const override;
 
 private:
     struct Impl;
