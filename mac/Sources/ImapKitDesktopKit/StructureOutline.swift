@@ -116,6 +116,8 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
     let scroll = NSScrollView()
     private(set) var rows: [OutlineRow] = []
     private(set) var metrics = OutlineMetrics()
+    /// the width the rows' heights were measured at
+    private var heightsWidth: CGFloat = 0
     /// the message the metrics were measured for (StructureView.generation)
     private var measured = -1
     private var syncing = false
@@ -154,7 +156,8 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
     @objc private func resized() {
         guard let document = owner?.document else { return }
         let width = scroll.contentView.bounds.width
-        guard abs(width - metrics.width) > 0.5 else { return }
+        guard abs(width - heightsWidth) > 0.5 else { return }
+        heightsWidth = width
         metrics = OutlineMetrics(document, width: width)
         table.tableColumns.first?.width = width
         // the wrapped details change the rows' heights with the width
@@ -181,6 +184,9 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         }
         table.tableColumns.first?.width = metrics.width
         table.reloadData()
+        // the heights follow the wrapped details at this width
+        heightsWidth = metrics.width
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         emptyLabel.isHidden = !rows.isEmpty
         syncSelection()
     }

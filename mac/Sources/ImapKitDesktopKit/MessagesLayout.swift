@@ -55,6 +55,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     private let readerPane: NSView
     private let outer = NSSplitView()
     private var middleWidth: NSLayoutConstraint!
+    /// the folders beside the list keep at least their minimum width
+    private var foldersMinWidth: NSLayoutConstraint!
     /// the reading pane under the list keeps at least 240 points
     private var bottomHeight: NSLayoutConstraint!
     private let inner = NSSplitView()
@@ -99,6 +101,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         middleWidth.priority = NSLayoutConstraint.Priority(496)
         bottomHeight = reader.heightAnchor.constraint(greaterThanOrEqualToConstant: M.bottomReaderMin)
         bottomHeight.priority = NSLayoutConstraint.Priority(496)
+        // the folders beside the list never go below their 160 points, whatever the window or a divider does
+        foldersMinWidth = folderPane.widthAnchor.constraint(greaterThanOrEqualToConstant: M.foldersMin)
     }
 
     /// The folders show in the section (not in the picker)
@@ -158,12 +162,15 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
             // the picker's popover holds the folders by constraints; the split sets their frame
             folderPane.removeFromSuperview()
             folderPane.translatesAutoresizingMaskIntoConstraints = true
+            // back from the picker's popover (260 points) at the remembered width, the design's 200 the first time
+            folderPane.setFrameSize(NSSize(width: remembered(Self.foldersKey, M.foldersWidth, M.foldersMin, M.foldersMax), height: folderPane.frame.height))
             outer.insertArrangedSubview(folderPane, at: 0)
         }
         inner.isVertical = readingPane != .bottom || focus || tier == .narrow
         if listShown { inner.addArrangedSubview(listPane) }
         if readerShown { inner.addArrangedSubview(readerPane) }
         middleWidth.isActive = tier == .middle && inner.isVertical && listShown && readerShown
+        foldersMinWidth.isActive = foldersInPane
         bottomHeight.isActive = !inner.isVertical && listShown && readerShown
         // the folders and the list keep their sizes, the reading pane takes what the window gains or loses; they hold
         // above the reading pane's bar (480, 490), which gives way first, and below a window resize (500)
@@ -222,7 +229,9 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
 
     /// A divider the user dragged is remembered
     func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard !placing, notification.userInfo?["NSSplitViewDividerIndex"] != nil,
+        // only a drag of the divider by the user; the split's own resizing (a window resize, a pane that comes or
+        // goes) moves dividers too and is not a choice to remember
+        guard !placing, notification.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged,
               let split = notification.object as? NSSplitView, let first = split.arrangedSubviews.first else { return }
         if split === outer, foldersInPane {
             UserDefaults.standard.set(Double(first.frame.width), forKey: Self.foldersKey)

@@ -46,7 +46,10 @@ final class MessageReader: NSObject {
     private var structureOf: (String, Int)?
     private var sourceOf: (String, Int)?
 
-    private let emptyLabel = NSTextField(labelWithString: Words.noMessageSelected)
+    let emptyLabel = NSTextField(labelWithString: Words.noMessageSelected)
+    /// the messages selected while none is open (more than one keeps the bar of actions)
+    private var selectionCount = 0
+    private var modeTrailing: NSView?
     private let content = NSStackView()
     private let avatar = InitialsView()
     private let fromLabel = NSTextField(labelWithString: "")
@@ -188,6 +191,7 @@ final class MessageReader: NSObject {
         navigation.spacing = 4
         navigation.isHidden = true
         let trailing = NSStackView(views: [wrapLines, expandButton])
+        modeTrailing = trailing
         trailing.setCustomSpacing(20, after: wrapLines)
         trailing.spacing = 4
         let bar = NSView()
@@ -275,6 +279,7 @@ final class MessageReader: NSObject {
 
     /// Nothing open: the pane says how many messages are selected
     func showSelectionCount(_ count: Int) {
+        selectionCount = count
         uid = nil
         message = [:]
         structureOf = nil
@@ -324,7 +329,11 @@ final class MessageReader: NSObject {
     /// The switcher shows while a message is open; Copy BODYSTRUCTURE while its structure shows
     private func updateMode() {
         let open = !message.isEmpty
-        modeBar.isHidden = !open
+        // several selected messages keep the bar for the actions that apply to them all (read, flag, move, delete);
+        // the switcher and focus are for one open message
+        modeBar.isHidden = !open && selectionCount < 2
+        modeSwitcher.isHidden = !open
+        modeTrailing?.isHidden = !open
         content.isHidden = !open || mode != .message
         structure.view.isHidden = !open || mode != .structure
         sourcePreview.view.isHidden = !open || mode != .source
@@ -589,6 +598,37 @@ final class InitialsView: NSView {
 
 /// A bar over the message: an icon, a sentence and a button, on a tint of the accent color
 @MainActor
+/// A view in a rounded 6 point frame like a text field's, its border in the appearance's separator color
+final class RoundedBezelView: NSView {
+    init(_ content: NSView) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = NSColor.separatorColor.cgColor
+            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        }
+    }
+}
+
 final class NoticeBar: NSView {
     var onAction: (() -> Void)?
     let button: NSButton
@@ -682,8 +722,10 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
         scroll.documentView = body
         body.isVerticallyResizable = true
         body.autoresizingMask = [.width]
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
+        // the rounded 6 point bezel of the fields above
+        let bezel = RoundedBezelView(scroll)
 
         let cancel = NSButton(title: Words.cancel, target: nil, action: nil)
         cancel.keyEquivalent = "\u{1b}"
@@ -696,7 +738,7 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
 
         // the body's label, as the fields above have theirs
         let bodyLabel = NSTextField(labelWithString: "Message text:")
-        let stack = NSStackView(views: [heading, note, grid, bodyLabel, scroll, buttons])
+        let stack = NSStackView(views: [heading, note, grid, bodyLabel, bezel, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -712,9 +754,9 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             grid.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
-            scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
+            bezel.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            bezel.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ])
         for key in ["from", "to", "cc", "subject"] {
             made[key]?.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true

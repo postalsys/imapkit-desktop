@@ -137,7 +137,8 @@ final class StructureInspector: NSObject {
         text.isSelectable = true
         text.isRichText = false
         text.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        text.textContainerInset = NSSize(width: 4, height: 6)
+        // the content 8 points inside its box, which ends 16 points above the pane's bottom
+        text.textContainerInset = NSSize(width: 8, height: 8)
         text.drawsBackground = true
         text.backgroundColor = StructurePalette.background
         text.isVerticallyResizable = true
@@ -171,7 +172,7 @@ final class StructureInspector: NSObject {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 10, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 16, right: 10)
         stack.setCustomSpacing(8, after: commandRow)
         for item in [textScroll, imageArea] as [NSView] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -22).isActive = true
