@@ -1,5 +1,5 @@
 # Saves a screenshot as PNG: of the app window (made topmost for a moment, so other windows do not cover it and the
-# WebView2 content is on screen), or of the whole desktop with -Desktop. -Page 0, 1, 2 or 3 switches the app to the Server, Connections, Messages or Client page first.
+# WebView2 content is on screen), or of the whole desktop with -Desktop. -Page 0, 1, 2 or 3 switches the app to the Overview, Connections, Messages or Client section first.
 # At full resolution also on scaled displays
 # -ListKeys "40,40" posts these virtual keys (40 is Down) to the visible list view of the page, to select a message.
 # -Resize "800x600,1120x760" resizes the window to these sizes in turn, -PageCommand 405 sends a WM_COMMAND with that
@@ -23,8 +23,9 @@ if (-not $Desktop) {
     $hwnd = [Native.User32]::FindWindow([NullString]::Value, $Title)
     if ($hwnd -eq [IntPtr]::Zero) { Write-Error "no window titled $Title"; exit 1 }
     if ($Page -ge 0) {
-        # WM_COMMAND with IDM_VIEW_SERVER + page, see host-win/src/main.cpp
-        [Native.User32]::PostMessage($hwnd, 0x0111, [IntPtr](101 + $Page), [IntPtr]::Zero) | Out-Null
+        # the sections of Ctrl+1 to Ctrl+4 (Overview, Connections, Messages, Client): WM_COMMAND with 2000 and their
+        # index in shell/ui.toml, see host-win/src/main.cpp
+        [Native.User32]::PostMessage($hwnd, 0x0111, [IntPtr](2000 + @(0, 8, 9, 10)[$Page]), [IntPtr]::Zero) | Out-Null
         Start-Sleep -Milliseconds 700
     }
     if ($ListKeys) {

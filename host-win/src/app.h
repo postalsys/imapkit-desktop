@@ -1,4 +1,5 @@
-// Shared declarations of ImapKit Desktop: string and UI helpers, the sidecar client and the page base class
+// Shared declarations of ImapKit Desktop: string helpers, the sidecar client, the state the window shows, the
+// notification area icon and the parts of the main window
 #pragma once
 
 #include <windows.h>
@@ -6,7 +7,6 @@
 #include <windowsx.h>
 
 #include <functional>
-#include <initializer_list>
 #include <map>
 #include <memory>
 #include <string>
@@ -14,6 +14,9 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include "generated/ui.h"
+#include "look.h"
 
 using json = nlohmann::json;
 
@@ -27,7 +30,7 @@ constexpr UINT WM_TRAY = WM_APP + 4;
 // another start of the app asks the running one to show its window
 constexpr UINT WM_SHOW_APP = WM_APP + 5;
 
-// ---- helpers (page.cpp) ----
+// ---- helpers (util.cpp) ----
 
 std::wstring Widen(const std::string& text);
 std::string Narrow(const std::wstring& text);
@@ -35,56 +38,11 @@ std::string Narrow(const std::wstring& text);
 std::wstring JsonText(const json& value, const char* key);
 // a json string value, empty for null or other types
 std::string JsonString(const json& value, const char* key);
-// pixels at 96 DPI to pixels at the DPI of the screen
-int Scale(int pixels);
-// Tahoma 8pt, the classic dialog font
-HFONT UiFont();
-HFONT BoldFont();
-HFONT MonoFont();
-HFONT MakeFont(const wchar_t* face, int points, int weight);
-// "2026-10-22T11:05:00.000Z" to local "22.10.2026 14:05"
-std::wstring FormatTime(const std::string& iso, bool withSeconds = false);
-std::wstring FormatSize(double bytes);
 std::wstring GetWindowString(HWND hwnd);
 std::wstring ExeDirectory();
-// registers a window class with the grey dialog background, once per name
-void RegisterPlainClass(const wchar_t* name, WNDPROC proc);
-// creates a child control with the UI font
-HWND CreateChild(HWND parent, const wchar_t* className, const wchar_t* text, DWORD style, int id, RECT rect = {}, DWORD exStyle = 0);
-// the WM_CTLCOLORSTATIC answer that puts labels on the grey of the window
-LRESULT ButtonFaceColor(HDC dc);
-
-struct Column {
-    const wchar_t* text;
-    int width;
-    int format = LVCFMT_LEFT;
-};
-// adds report columns to a list view, widths at 96 DPI
-void AddColumns(HWND list, std::initializer_list<Column> columns);
-// shows a context menu at the mouse, or under `anchor` (client coordinates of `control`) when the menu key was used,
-// and destroys it. The commands go to `owner`
-void TrackContextMenu(HMENU menu, HWND owner, HWND control, POINT at, RECT anchor);
-// gives a column of a report list view the width the other columns leave, so the rows (and the highlight of the
-// selected one) reach the right edge. Call it after the list was sized
-void StretchColumn(HWND list, int column, int minimum = 60);
-// a gray hint in the middle of a list view while it has no items, e.g. what to do to fill it
-void SetEmptyText(HWND list, const std::wstring& text);
-// draws a group-box-like etched frame, for areas a page paints itself
-void DrawEtchedFrame(HDC dc, RECT rect);
-// edits a cell of a report list view in place, over the cell: Enter or leaving it keeps the text, Escape drops it, Tab
-// and Shift+Tab keep it and ask for the next or previous cell with `move` 1 or -1. `done` gets the text when kept
-void EditListCell(HWND list, int row, int column, bool number, std::function<void(const std::wstring& text, int move)> done);
 
 // ---- dialogs and the clipboard (dialog.cpp) ----
 
-struct PromptField {
-    std::wstring label;
-    std::wstring value;
-    bool multiline = false;
-};
-
-// a modal form with a labeled edit box per field, true and the edited values in `fields` when OK was pressed
-bool PromptDialog(HWND owner, const std::wstring& title, std::vector<PromptField>& fields, int width = 380);
 // the chosen file, empty when cancelled. `filter` is a GetOpenFileName filter ("Name\0*.ext\0")
 std::wstring OpenFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
 // the chosen files, several can be selected
@@ -113,7 +71,7 @@ public:
 
     EventHandler onEvent;
     // the data directory of the sidecar instead of %APPDATA%\ImapKitDesktop (the --data-dir of the app), e.g. for
-    // screenshots with demo mailboxes
+    // the UI test and screenshots with demo mailboxes
     std::wstring dataDir;
     // the test account whose mailboxes the GUI shows, every request names it (the sidecar takes the first account
     // when it is empty). Every test account has mailboxes of its own
@@ -136,59 +94,26 @@ private:
 Sidecar& TheSidecar();
 // a callback that shows the error of a failed request in a message box titled "<action> failed"
 Sidecar::Callback ErrorReporter(HWND owner, std::wstring action);
-// the parts of the status bar of the main window (main.cpp)
-enum StatusPart { STATUS_SERVER = 0, STATUS_SESSIONS = 1, STATUS_INFO = 2 };
-void SetStatus(StatusPart part, const std::wstring& text);
 
-// ---- pages (page.cpp) ----
+// ---- what the window shows of the sidecar (main.cpp) ----
 
-// A view of the main window: a child window that holds its controls and gets the sidecar events
-class Page {
-public:
-    virtual ~Page() = default;
+enum class ServerState { Starting, Running, Stopped, Failed };
 
-    HWND Create(HWND parent);
-    HWND hwnd() const { return hwnd_; }
-
-    virtual void OnEvent(const std::string& /*name*/, const json& /*data*/) {}
-    // false for a page with group boxes: they draw only their frame, so the page has to paint the background under
-    // them, which WS_CLIPCHILDREN would skip and leave the pixels of the page shown before
-    virtual bool ClipChildren() const { return true; }
-    // the page became visible
-    virtual void OnShow() {}
-
-protected:
-    virtual void OnCreate() = 0;
-    virtual void OnSize(int width, int height) = 0;
-    virtual void OnCommand(int /*id*/, int /*code*/, HWND /*control*/) {}
-    virtual LRESULT OnNotify(NMHDR* /*header*/) { return 0; }
-    // other messages, set handled to keep them from DefWindowProc
-    virtual LRESULT OnMessage(UINT /*message*/, WPARAM /*wParam*/, LPARAM /*lParam*/, bool& handled) {
-        handled = false;
-        return 0;
-    }
-
-    // creates a child control of the page with the UI font
-    HWND AddControl(const wchar_t* className, const wchar_t* text, DWORD style, int id, DWORD exStyle = 0);
-
-    // A gap between two panes that the mouse drags. The page sets `area` (client coordinates) in OnSize, `drag` gets
-    // the new x (vertical splitter) or y and moves the panes
-    struct Splitter {
-        bool vertical;
-        RECT area;
-        std::function<void(int)> drag;
-    };
-    std::vector<Splitter> splitters_;
-
-    HWND hwnd_ = nullptr;
-
-private:
-    bool HandleSplitter(UINT message, WPARAM wParam, LPARAM lParam);
-
-    int dragging_ = -1;
-
-    static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+struct AppState {
+    ServerState server = ServerState::Starting;
+    // why the server could not start, or why the sidecar ended
+    std::wstring error;
+    // the last status of the sidecar: running, host, the ports
+    json status = json::object();
+    json preferences = json::object();
+    std::string version;
+    // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
+    int openSessions = 0;
+    int outboxUnread = 0;
 };
+
+// the words of the server's state (gen::words)
+const wchar_t* StateLabel(ServerState state);
 
 // ---- the notification area icon (tray.cpp) ----
 
@@ -203,7 +128,110 @@ struct TrayItem {
 // shows a menu at the mouse, the chosen id or 0; an item with id 0 is a separator, the first item the default
 int TrayMenu(HWND hwnd, const std::vector<TrayItem>& items);
 
-Page* CreateServerPage();
-Page* CreateConnectionsPage();
-Page* CreateMessagesPage();
-Page* CreateClientPage();
+// ---- the icons of shell/icons (icons.cpp) ----
+
+// the coverage of icon `name` (an icon of the tables, e.g. "home") drawn at `size` pixels, empty when it has none
+look::AlphaMask IconMask(const char* name, int size);
+
+// ---- the parts of the main window ----
+
+// the fonts of the main window at its DPI: Segoe UI 9 pt, its semibold, and the 20 pt semibold of a section's title
+struct Fonts {
+    HFONT text = nullptr;
+    HFONT semibold = nullptr;
+    HFONT title = nullptr;
+    UINT dpi = 96;
+};
+
+// control ids, also used by the UI test (scripts/ui-e2e.ps1)
+enum ControlId {
+    IDC_SECTIONS = 301,  // the sidebar's list of sections
+    IDC_STATE = 302,     // the server's state: Running, Stopped...
+    IDC_DETAIL = 303,    // under it: where IMAP listens, or why the server did not start
+    IDC_SERVER = 304,    // Start or Stop
+    IDC_SECTION = 400,   // the section on the right
+    IDC_TITLE = 401,     // its title
+    IDC_SUBTITLE = 402,  // what it is for
+    IDC_BODY = 403,      // its content (Phase 1: that it is being built)
+};
+
+// The sidebar (sidebar.cpp): the server's state with Start or Stop, then the sections in their groups, drawn as File
+// Explorer's navigation pane over Mica. Its controls are children of the main window, which hands it their messages
+class Sidebar {
+public:
+    void Create(HWND parent);
+    // the sidebar's width at `dpi`
+    static int Width(UINT dpi);
+    // the height its content needs at `dpi`, the window's least height
+    static int Height(UINT dpi);
+    void SetFonts(const Fonts& fonts);
+    void Layout(int height);
+    void Update(const AppState& state);
+    void Select(gen::Section section);
+    gen::Section Selected() const { return selected_; }
+    HWND list() const { return list_; }
+    HWND button() const { return button_; }
+
+    // the main window's messages for the sidebar's controls, true when handled
+    bool DrawItem(const DRAWITEMSTRUCT& item);
+    bool MeasureItem(MEASUREITEMSTRUCT& item);
+    bool Command(int id, int code);
+
+    std::function<void(gen::Section)> onSelect;
+    // Start or Stop
+    std::function<void()> onServer;
+
+private:
+    struct Row {
+        bool header;
+        // the group of a header, the index in gen::kSections of a section
+        size_t index;
+    };
+
+    void DrawRow(const DRAWITEMSTRUCT& item);
+    void DrawStatus(const DRAWITEMSTRUCT& item);
+    void DrawButton(const DRAWITEMSTRUCT& item);
+    void LayoutStatus();
+    const look::AlphaMask& Icon(size_t section);
+    int Px(int pixels) const { return look::Scale(pixels, fonts_.dpi); }
+    static LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self);
+    static LRESULT CALLBACK ButtonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self);
+
+    HWND parent_ = nullptr;
+    HWND list_ = nullptr;
+    HWND state_ = nullptr;
+    HWND detail_ = nullptr;
+    HWND button_ = nullptr;
+    Fonts fonts_;
+    std::vector<Row> rows_;
+    int hot_ = -1;
+    bool buttonHot_ = false;
+    int selectedRow_ = -1;
+    gen::Section selected_ = gen::Section::Overview;
+    ServerState server_ = ServerState::Starting;
+    int counts_[2] = {};
+    // the icons at the size of the current DPI, by section
+    std::vector<look::AlphaMask> icons_;
+    int iconSize_ = 0;
+};
+
+// The selected section (section.cpp): its title, what it is for, and its content on the layer over Mica
+class SectionView {
+public:
+    void Create(HWND parent);
+    void SetFonts(const Fonts& fonts);
+    void Show(gen::Section section);
+    void Layout(const RECT& area);
+    HWND hwnd() const { return hwnd_; }
+
+private:
+    void LayoutChildren();
+    int Px(int pixels) const { return look::Scale(pixels, fonts_.dpi); }
+    static LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+
+    HWND hwnd_ = nullptr;
+    HWND title_ = nullptr;
+    HWND subtitle_ = nullptr;
+    HWND body_ = nullptr;
+    Fonts fonts_;
+};

@@ -1,5 +1,6 @@
 @echo off
-rem Builds the sidecar dependencies and the native host, run on Windows (scripts/win-build.sh calls it over SSH)
+rem Builds the sidecar dependencies and the native host and runs the host's unit tests, run on Windows
+rem (scripts/win-build.sh calls it over SSH)
 setlocal
 rem the C++ tools of Visual Studio 2022, Build Tools or a full edition
 for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSDIR=%%i
@@ -16,3 +17,5 @@ call npm install --omit=dev --no-audit --no-fund --loglevel=error || exit /b 1
 popd
 cmake -S host-win -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
 cmake --build build || exit /b 1
+rem the rules of the look's colors (host-win/tests/look_test.cpp)
+build\look_test.exe || exit /b 1
