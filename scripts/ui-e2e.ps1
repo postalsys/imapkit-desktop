@@ -1227,6 +1227,9 @@ foreach ($appearance in 'light', 'dark') {
             Say '-- the keyboard'
             [void][Native.Win]::SetForegroundWindow($script:main)
             [void](ClickRow 'Overview')
+            # Overview shown and the menus of the step before gone, then the keys
+            [void](WaitFor { (SectionTitle) -eq 'Overview' -and -not (MenuShown) } 5)
+            Settle
             # Ctrl+3 is Messages, Ctrl+1 Overview (shell/ui.toml)
             [Native.Win]::Press(0x33, 0x11)
             Check ([bool](WaitFor { (SectionTitle) -eq 'Messages' } 5)) "Ctrl+3 shows Messages ($(SectionTitle))"
