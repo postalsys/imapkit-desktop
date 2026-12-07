@@ -107,7 +107,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     private func sidecarEnded(_ status: Int32) {
         if quitting {
-            NSApp.reply(toApplicationShouldTerminate: true)
+            finishQuitting()
         } else {
             fatal("The sidecar ended with code \(status).")
         }
@@ -494,10 +494,17 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         sidecar.close()
         Task {
             if await !sidecar.waitForExit(timeout: 10) {
-                NSApp.reply(toApplicationShouldTerminate: true)
+                self.finishQuitting()
             }
         }
         return .terminateLater
+    }
+
+    /// Lets the waiting quit go on. A quit that came as an Apple event (a script, the Dock, logging out) is no longer
+    /// waiting for the reply by then and was cancelled, so the app asks to quit again, which ends at once now
+    private func finishQuitting() {
+        NSApp.reply(toApplicationShouldTerminate: true)
+        onMain { NSApp.terminate(nil) }
     }
 
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }

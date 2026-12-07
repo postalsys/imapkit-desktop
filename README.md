@@ -23,13 +23,30 @@ A macOS GUI can reuse the sidecar and its protocol as it is.
 
 ## Installing
 
-Run `ImapKitDesktop-Setup.exe` from the [latest release](https://github.com/postalsys/imapkit-desktop/releases/latest/download/ImapKitDesktop-Setup.exe). It installs for the current user, no administrator rights needed, to `%LOCALAPPDATA%\Programs\ImapKit Desktop`, with a Start menu shortcut and an entry in Installed apps. The setup, the app and the uninstaller are signed by Postal Systems OÜ.
+Every download is on the [latest release](https://github.com/postalsys/imapkit-desktop/releases/latest), and `https://github.com/postalsys/imapkit-desktop/releases/latest/download/<name>` always gets the newest one. `hashes.txt` there lists the SHA-256 of every file, signed with the Postalsys release GPG key. Help > Check for Updates looks up the latest release and offers the download of the platform it runs on.
+
+### Windows
+
+Run `ImapKitDesktop-Setup.exe` (Windows 10 1809 or newer, Windows 11). It installs for the current user, no administrator rights needed, to `%LOCALAPPDATA%\Programs\ImapKit Desktop`, with a Start menu shortcut and an entry in Installed apps. The setup, the app and the uninstaller are signed by Postal Systems OÜ.
 
 Running the setup of a newer version updates the installed one in place: a running copy is closed first (it saves its mailboxes), and the mailboxes and settings in `%APPDATA%\ImapKitDesktop` are kept. An older version asks before it replaces a newer one. `/S` installs silently; uninstalling asks whether to remove the mailboxes too (a silent uninstall keeps them).
 
+### Mac
+
+Open `ImapKitDesktop.dmg` (macOS 26 or newer, Apple silicon) and drag ImapKit Desktop to Applications. The app is signed with the Developer ID of Postal Systems OÜ and notarized by Apple, so it opens without warnings. The mailboxes and settings are kept in `~/Library/Application Support/ImapKit Desktop`; a newer version replaces the app in Applications and keeps them. Closing the window leaves the server running in the Dock until Quit.
+
+### Linux
+
+For Debian 13, Ubuntu 26.04 and newer (GTK 4, libadwaita and WebKitGTK 6 come from the distribution), on x86_64 and arm64:
+
+- `ImapKitDesktop-amd64.deb` or `ImapKitDesktop-arm64.deb`: `sudo apt install ./ImapKitDesktop-amd64.deb` installs the app to `/usr/lib/imapkit-desktop` with the libraries it needs. Installing a newer .deb updates it.
+- `ImapKitDesktop-linux-x86_64.tar.gz` or `ImapKitDesktop-linux-arm64.tar.gz`, without administrator rights: unpack it and run `install.sh`, which installs to `~/.local` (or `$PREFIX`) with a menu entry, or names the system packages to install first when a library is missing. `~/.local/lib/imapkit-desktop/uninstall.sh` removes it.
+
+The mailboxes and settings are kept in `$XDG_DATA_HOME/imapkit-desktop` (`~/.local/share/imapkit-desktop`).
+
 ## Licenses
 
-ImapKit Desktop is MIT licensed. The installer also ships Node.js, the npm packages of the sidecar, and nlohmann/json and the WebView2 loader compiled into the exe, all under permissive licenses. `scripts/notices.mjs` collects their license texts into `THIRD-PARTY-NOTICES.txt` when the app is packaged; it is installed next to the exe and opened from Help > Third-Party Notices.
+ImapKit Desktop is MIT licensed. Every package also ships Node.js and the npm packages of the sidecar; the Windows exe has nlohmann/json and the WebView2 loader compiled in, the Linux binary its Rust crates. All are under permissive licenses. `scripts/notices.mjs` collects their license texts into `THIRD-PARTY-NOTICES.txt` when the app is packaged: next to the exe on Windows, in the app's Resources on the Mac, in `/usr/lib/imapkit-desktop` and `/usr/share/doc/imapkit-desktop` on Linux. Help > Third-party notices opens it.
 
 ## Building
 
@@ -52,7 +69,17 @@ CI builds the app, a portable zip and an unsigned installer on every push to mas
 
 Releases follow EmailEngine's flow. Commits use Conventional Commit messages (`feat:`, `fix:` ...), and release-please keeps a release PR up to date on master (`release-please-config.json`, `.github/workflows/release.yaml`). Merging the PR bumps the version in `package.json` and `sidecar/package.json`, writes the changelog, pushes the `v<version>` tag and drafts the release.
 
-Then, on the release Mac, check out the tag and run `scripts/release.sh`. It checks that CI passed for the tag, builds the installer on the Windows build machine, signs the exe, the uninstaller and the setup with Azure Artifact Signing, writes `hashes.txt` signed with the release GPG key, uploads both to the draft and publishes it. The setup has no version in its name, so https://github.com/postalsys/imapkit-desktop/releases/latest/download/ImapKitDesktop-Setup.exe always gets the latest release. `BUILD_ONLY=yes` builds and signs without uploading.
+Then, on the release Mac, check out the tag and run `scripts/release.sh`. It checks that CI passed for the tag and that every signing tool is there, then builds every package and starts each one once as its boot test (`--version`):
+
+| Platform | Built by                                                   | Assets                                                                                                                                                                                              |
+| -------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows  | `scripts/build-installer.sh`, on the Windows build machine | `ImapKitDesktop-Setup.exe`: the exe, the uninstaller and the setup signed with Azure Artifact Signing; the signed exe is started on the build machine                                               |
+| Mac      | `scripts/mac-package.sh`, here                             | `ImapKitDesktop.dmg`: the app signed with the Developer ID of Postal Systems OÜ and the hardened runtime, notarized and stapled, in a signed, notarized image; the app is started from the image    |
+| Linux    | `scripts/linux-package.sh`, in Docker here                 | `ImapKitDesktop-amd64.deb`, `ImapKitDesktop-arm64.deb`, `ImapKitDesktop-linux-x86_64.tar.gz`, `ImapKitDesktop-linux-arm64.tar.gz`, each installed and started in clean Debian and Ubuntu containers |
+
+Then it writes `hashes.txt` over every asset, signed with the release GPG key, uploads everything to the draft and publishes it only when it has every asset. The names carry no version, they are the ones `sidecar/src/update.js` looks for. `PLATFORMS=mac` (any of `windows`, `mac`, `linux`, comma separated) builds only those and takes the others from the draft, to finish a release whose build failed on one platform. `BUILD_ONLY=yes` builds, signs and checks without uploading, and needs no tag.
+
+release-please also bumps the version in `linux/Cargo.toml`, in the app's entry of `linux/Cargo.lock` and in the newest release of the AppStream metainfo; `scripts/linux-package.sh` writes that entry's version and date when it packages. Windows and the Mac take the version from `package.json` when they build.
 
 Help > Check for Updates in the app looks up the latest published release, and the installer of a newer version updates an installed one in place.
 

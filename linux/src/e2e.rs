@@ -588,7 +588,7 @@ impl Test {
                 .and_downcast::<glib::BoxedAnyObject>()
                 .is_some_and(|object| object.borrow::<crate::mail::Summary>().subject.contains(subject));
             if found {
-                view.selection.set_selected(index);
+                view.selection.select_item(index, true);
                 return true;
             }
         }
@@ -639,6 +639,28 @@ impl Test {
         );
         self.wait("the delivered message lists", || self.shows("Remote pictures"))
             .await;
+        // both selected: the reading pane says how many, and Mark as read marks both
+        if let Some(view) = self.messages_view() {
+            view.selection.select_all();
+        }
+        self.wait("two messages selected show as such", || {
+            self.shows("2 messages selected")
+        })
+        .await;
+        self.shot("linux-light-messages-multi").await;
+        if let Some(view) = self.messages_view() {
+            view.toggle_read();
+        }
+        self.wait_for("Mark as read marks both messages", || async {
+            let list = self.folder_messages("INBOX").await;
+            list.len() == 2
+                && list.iter().all(|message| {
+                    message["flags"]
+                        .as_array()
+                        .is_some_and(|flags| flags.iter().any(|f| f == "\\Seen"))
+                })
+        })
+        .await;
         self.check(
             self.select_message("Remote pictures"),
             "the delivered message can be selected",
@@ -823,6 +845,28 @@ impl Test {
         self.wait_message().await;
     }
 
+    /// A section used with the keyboard and a screen reader: every control named, Tab reaches into the section from
+    /// the sidebar, F6 goes there and back
+    async fn accessibility(&self, info: &crate::generated::SectionInfo) {
+        let main = self.app.main().clone();
+        let missing = unnamed(main.window.upcast_ref());
+        self.check(
+            missing.is_empty(),
+            &format!("{}: every control has a name {missing:?}", info.title),
+        );
+        // F6 from the sidebar into the section, and back
+        if let Some(row) = main.list.selected_row() {
+            row.grab_focus();
+        }
+        main.next_pane();
+        let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
+        let inside = focus().is_some_and(|widget| widget.is_ancestor(&main.split) && !widget.is_ancestor(&main.list));
+        self.check(inside, &format!("{}: F6 moves the focus into the section", info.title));
+        main.next_pane();
+        let back = focus().is_some_and(|widget| widget.is_ancestor(&main.list));
+        self.check(back, &format!("{}: F6 moves it back to the sidebar", info.title));
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
@@ -894,6 +938,9 @@ impl Test {
                 if info.id == Section::Messages {
                     self.wait_message().await;
                 }
+                if appearance == Appearance::Light {
+                    self.accessibility(info).await;
+                }
                 self.shot(&format!("linux-{name}-{}", info.name)).await;
                 if info.id == Section::Messages {
                     self.shot(&format!("linux-{name}-messages-reading")).await;
@@ -933,7 +980,7 @@ impl Test {
         })
         .await;
         if let Some(view) = self.messages_view() {
-            view.selection.set_selected(gtk::INVALID_LIST_POSITION);
+            view.selection.unselect_all();
         }
         self.select_message("Welcome");
         self.wait_message().await;
@@ -1211,4 +1258,73 @@ fn deliver(port: u16) -> std::io::Result<()> {
     expect("250", reply()?)?;
     writer.write_all(b"QUIT\r\n")?;
     Ok(())
+}
+
+/// The controls in `root` a screen reader would find without a name: buttons, switches, check buttons, entries,
+/// spin buttons and drop-downs that were given none (crate::a11y::name) and show no words of their own. The parts
+/// GTK and libadwaita build inside their own widgets (a spin row's buttons, an entry's text, the window's buttons,
+/// a navigation view's back button) are theirs to name and are not walked into
+fn unnamed(root: &gtk::Widget) -> Vec<String> {
+    let mut found = Vec::new();
+    walk_unnamed(root, &mut found);
+    found
+}
+
+fn has_words(widget: &gtk::Widget) -> bool {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        return !label.label().trim().is_empty();
+    }
+    // the words of a menu button's popover are not the button's
+    if widget.is::<gtk::Popover>() {
+        return false;
+    }
+    let mut child = widget.first_child();
+    while let Some(at) = child {
+        if has_words(&at) {
+            return true;
+        }
+        child = at.next_sibling();
+    }
+    false
+}
+
+fn walk_unnamed(widget: &gtk::Widget, found: &mut Vec<String>) {
+    if !widget.is_visible() {
+        return;
+    }
+    let control = widget.is::<gtk::Button>()
+        || widget.is::<gtk::MenuButton>()
+        || widget.is::<gtk::CheckButton>()
+        || widget.is::<gtk::Switch>()
+        || widget.is::<gtk::Entry>()
+        || widget.is::<gtk::SearchEntry>()
+        || widget.is::<gtk::PasswordEntry>()
+        || widget.is::<gtk::SpinButton>()
+        || widget.is::<gtk::DropDown>();
+    // the back button of a navigation view, libadwaita's own
+    let toolkit = widget.has_css_class("back");
+    if control && !toolkit && !crate::a11y::is_named(widget) && !has_words(widget) {
+        found.push(format!(
+            "{} {:?} {:?}",
+            widget.type_().name(),
+            widget.widget_name(),
+            widget.tooltip_text().unwrap_or_default()
+        ));
+    }
+    let composite = control
+        || widget.is::<adw::SpinRow>()
+        || widget.is::<adw::EntryRow>()
+        || widget.is::<adw::ComboRow>()
+        || widget.is::<adw::SwitchRow>()
+        || widget.is::<gtk::WindowControls>()
+        || widget.is::<gtk::Popover>()
+        || widget.is::<webkit::WebView>();
+    if composite {
+        return;
+    }
+    let mut child = widget.first_child();
+    while let Some(at) = child {
+        walk_unnamed(&at, found);
+        child = at.next_sibling();
+    }
 }

@@ -2,6 +2,7 @@
 //! in the sidecar (sidecar/, on the bundled node), which the app starts and speaks to over stdio
 //! (docs/protocol.md); the window shows what it reports.
 
+mod a11y;
 mod app;
 mod client;
 mod connections;

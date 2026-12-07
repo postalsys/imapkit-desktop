@@ -58,7 +58,7 @@ fn number_entry(row: &Row) -> gtk::Entry {
     if row.nullable {
         entry.set_placeholder_text(Some(row.empty.unwrap_or(words::NO_LIMIT)));
     }
-    entry.update_property(&[gtk::accessible::Property::Label(row.title)]);
+    crate::a11y::name(&entry, row.title);
     entry
 }
 
@@ -119,7 +119,7 @@ impl SettingRow {
                     .valign(gtk::Align::Center)
                     .halign(gtk::Align::Start)
                     .build();
-                switch.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&switch, row.title);
                 let action = number_row(row, &entry, Some(switch.upcast_ref()));
                 (action.upcast(), Control::Number(entry, Some(switch)))
             }
@@ -139,7 +139,7 @@ impl SettingRow {
                         .build()
                         .upcast()
                 };
-                entry.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&entry, row.title);
                 action.add_suffix(&entry);
                 action.set_activatable_widget(Some(&entry));
                 (action.upcast(), Control::TextField(entry))
@@ -160,7 +160,7 @@ impl SettingRow {
                     .model(&gtk::StringList::new(&labels))
                     .valign(gtk::Align::Center)
                     .build();
-                dropdown.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&dropdown, row.title);
                 action.add_suffix(&dropdown);
                 action.set_activatable_widget(Some(&dropdown));
                 (action.upcast(), Control::Choice(dropdown))

@@ -65,7 +65,7 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
         // until a document has painted the web view stays invisible and the view's layer, in the look's color, shows
         // through: WKWebView paints white before its first frame and macOS has no public way to turn that off
         webView.alphaValue = 0
-        webView.setAccessibilityLabel("Message")
+        webView.setAccessibilityName("Message")
         view.wantsLayer = true
         view.onChange = { [weak self] in self?.updateBackground() }
         webView.translatesAutoresizingMaskIntoConstraints = false

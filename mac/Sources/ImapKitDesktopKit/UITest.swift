@@ -101,6 +101,73 @@ final class UITest {
         (view as? T).map { [$0] } ?? [] + view.subviews.flatMap { views(type, in: $0) }
     }
 
+    /// The controls under `root` in the accessibility tree that VoiceOver could only call by their kind: buttons,
+    /// fields, switches, check boxes and pop-ups without a label, a title or a title element
+    func unnamedControls(_ root: Any) -> [String] {
+        let roles: Set<NSAccessibility.Role> = [.button, .checkBox, .popUpButton, .menuButton, .textField, .textArea, .comboBox, .slider, .radioButton, .incrementor]
+        var found: [String] = []
+        var seen = Set<ObjectIdentifier>()
+        func walk(_ element: Any, _ depth: Int) {
+            guard depth < 60, let item = element as? NSAccessibilityProtocol & NSObject, seen.insert(ObjectIdentifier(item)).inserted else { return }
+            if let view = item as? NSView, view.isHiddenOrHasHiddenAncestor { return }
+            // the parts of a scroll bar are the system's, VoiceOver names them itself
+            if item.accessibilityRole() == .scrollBar { return }
+            if item.isAccessibilityElement(), let role = item.accessibilityRole(), roles.contains(role) {
+                let named = [item.accessibilityLabel(), item.accessibilityTitle(), (item.accessibilityTitleUIElement() as? NSAccessibilityProtocol)?.accessibilityValue() as? String]
+                    .contains { !($0 ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+                if !named {
+                    found.append("\(role.rawValue) \(Swift.type(of: item)) \((item as? NSView).map { "\($0.frame)" } ?? "")")
+                }
+            }
+            for child in item.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+        }
+        walk(root, 0)
+        return found
+    }
+
+    /// Checks that every control of a window has a name
+    func checkNames(_ window: NSWindow?, _ what: String) {
+        guard let content = window?.contentView else { return }
+        let unnamed = unnamedControls(content)
+        check(unnamed.isEmpty, "every control of \(what) has a name" + (unnamed.isEmpty ? "" : ": " + unnamed.joined(separator: "; ")))
+    }
+
+    /// Tab or Shift-Tab as a user presses it: in a text field the field editor handles it, elsewhere the window
+    func tab(_ window: NSWindow, backwards: Bool = false) {
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+            backwards ? editor.insertBacktab(nil) : editor.insertTab(nil)
+        } else {
+            backwards ? window.selectPreviousKeyView(nil) : window.selectNextKeyView(nil)
+        }
+    }
+
+    /// The keyboard alone: F6 moves between the sidebar and the section, Tab goes from the sidebar into the section
+    func keyboard(_ window: NSWindow) async {
+        app.mainWindow.select(.overview)
+        await pause(0.3)
+        let sidebar = app.mainWindow.sidebar.view
+        func inSidebar() -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: sidebar) == true }
+        window.makeFirstResponder(app.mainWindow.sidebar.list)
+        check(inSidebar(), "the sidebar's list takes the keyboard")
+        // Tab, as the window handles it: the loop is worked out then
+        tab(window)
+        check(!inSidebar() && window.firstResponder is NSView, "Tab goes from the sidebar into the section")
+        tab(window, backwards: true)
+        check(inSidebar(), "Shift-Tab goes back to the sidebar")
+        app.mainWindow.toggleFocus()
+        check(!inSidebar() && window.firstResponder is NSView, "F6 moves to the section")
+        app.mainWindow.toggleFocus()
+        check(inSidebar(), "F6 moves back to the sidebar")
+        for section in [Section.connections, .messages, .client] {
+            app.mainWindow.select(section)
+            await pause(0.5)
+            window.makeFirstResponder(app.mainWindow.sidebar.list)
+            app.mainWindow.toggleFocus()
+            check(!inSidebar(), "F6 reaches the \(section) section")
+        }
+        app.mainWindow.select(.overview)
+    }
+
     /// The field of a settings row, by the row's title
     func field(_ title: String, in window: NSWindow) -> NSTextField? {
         views(NSTextField.self, in: window.contentView!).first { $0.isEditable && $0.accessibilityLabel() == title }
@@ -646,6 +713,8 @@ final class UITest {
         check(sections.count == 11, "the sidebar lists 11 sections")
         await wait("the server runs with the saved settings") { app.state.server == .running }
         check(text(in: app.mainWindow.sidebar.status).contains(Words.stateRunning), "the sidebar says Running")
+        check(app.mainWindow.sidebar.status.accessibilityLabel() == "Server, \(Words.stateRunning), \(app.state.detail)" && app.state.detail.hasPrefix("IMAP "),
+              "VoiceOver reads the status as Server, Running, IMAP address")
 
         await overview(window)
         await extensions(window)
@@ -665,6 +734,13 @@ final class UITest {
         try? client.run()
         try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN testuser testpass\r\n".utf8))
         await wait("Connections counts the open session") { app.state.openSessions == 1 }
+        if let outline = app.mainWindow.sidebar.list as? NSOutlineView {
+            await wait("VoiceOver reads the sidebar row with its count") {
+                let row = outline.row(forItem: Section.connections as AnyObject)
+                return row >= 0 && outline.view(atColumn: 0, row: row, makeIfNecessary: true)?.accessibilityLabel() == "Connections, 1"
+            }
+        }
+        await keyboard(window)
 
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])
@@ -684,6 +760,10 @@ final class UITest {
                     if let log = views(NSTextView.self, in: window.contentView!).first, let clip = log.enclosingScrollView?.contentView {
                         await wait("the log shows its newest line") { clip.bounds.maxY >= log.frame.height - 30 }
                     }
+                }
+                if appearance == .light {
+                    await pause(0.3)
+                    checkNames(window, "\(section)")
                 }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
             }
@@ -707,6 +787,7 @@ final class UITest {
         app.run(.settings)
         await wait("Settings opens") { NSApp.windows.contains { $0.title == "Settings" && $0.isVisible } }
         await shot(NSApp.windows.first { $0.title == "Settings" }, "mac-light-settings")
+        checkNames(NSApp.windows.first { $0.title == "Settings" }, "Settings")
 
         say(failures == 0 ? "PASS" : "\(failures) checks failed")
         exit(failures == 0 ? 0 : 1)

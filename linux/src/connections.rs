@@ -306,7 +306,7 @@ impl ConnectionsView {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["dim-label", "numeric", "caption"])
             .build();
-        counters.update_property(&[gtk::accessible::Property::Label("IMAP counters")]);
+        crate::a11y::name(&counters, "IMAP counters");
         let clear_closed = icon_button("edit-clear-all-symbolic", "Clear closed sessions", "");
         let session_bar = gtk::Box::builder().spacing(4).build();
         session_bar.append(&counters);
@@ -319,7 +319,7 @@ impl ConnectionsView {
                 .visible(false)
                 .build();
             let icon = gtk::Button::builder().icon_name(icon_name).tooltip_text(label).build();
-            icon.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches('\u{2026}'))]);
+            crate::a11y::name(&icon, label.trim_end_matches('\u{2026}'));
             [labeled, icon]
         };
         let inject = header_button(
@@ -345,7 +345,7 @@ impl ConnectionsView {
             .reorderable(false)
             .css_classes(["data-table", "sessions-table"])
             .build();
-        table.update_property(&[gtk::accessible::Property::Label("Sessions")]);
+        crate::a11y::name(&table, "Sessions");
         let mut columns = Vec::new();
         for (index, (title, text)) in COLUMNS.iter().enumerate() {
             let text = *text;
@@ -429,6 +429,7 @@ impl ConnectionsView {
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
+        crate::a11y::name(&more, "More");
         let log_bar = gtk::Box::builder().spacing(4).build();
         log_bar.append(&scope);
         log_bar.append(&filter);
@@ -447,7 +448,7 @@ impl ConnectionsView {
             .right_margin(10)
             .build();
         log.set_monospace(true);
-        log.update_property(&[gtk::accessible::Property::Label("Protocol log")]);
+        crate::a11y::name(&log, "Protocol log");
         let log_scroll = gtk::ScrolledWindow::builder()
             .child(&log)
             .vexpand(true)

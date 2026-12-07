@@ -51,7 +51,7 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         switcher.controlSize = .small
         switcher.target = self
         switcher.action = #selector(switchTab)
-        switcher.setAccessibilityLabel("Structure view")
+        switcher.setAccessibilityName("Structure view")
         switcher.setToolTip("The parts with their section numbers", forSegment: 0)
         switcher.setToolTip("The header fields in their order", forSegment: 1)
         switcher.setToolTip("The BODYSTRUCTURE as a FETCH sends it", forSegment: 2)
@@ -164,7 +164,7 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         outline.intercellSpacing.width = 8
         outline.dataSource = self
         outline.delegate = self
-        outline.setAccessibilityLabel("Parts")
+        outline.setAccessibilityName("Parts")
         return scrolled(outline)
     }
 
@@ -174,7 +174,7 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         headerTable.dataSource = self
         headerTable.delegate = self
         headerTable.usesAutomaticRowHeights = true
-        headerTable.setAccessibilityLabel("Headers")
+        headerTable.setAccessibilityName("Headers")
         return scrolled(headerTable)
     }
 
@@ -186,7 +186,7 @@ final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDeleg
         bodystructureText.textContainerInset = NSSize(width: 12, height: 10)
         bodystructureText.isVerticallyResizable = true
         bodystructureText.autoresizingMask = [.width]
-        bodystructureText.setAccessibilityLabel("BODYSTRUCTURE")
+        bodystructureText.setAccessibilityName("BODYSTRUCTURE")
         bodystructureText.drawsBackground = false
         scroll.drawsBackground = false
         return scroll
