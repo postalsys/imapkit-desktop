@@ -6,6 +6,7 @@ mod app;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod keys;
+mod shortcuts;
 mod sidecar;
 mod state;
 mod window;

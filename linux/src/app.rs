@@ -336,6 +336,25 @@ impl App {
                 application.set_accels_for_action(&format!("app.section::{}", section_id(info.id)), &[&accel(key)]);
             }
         }
+
+        // Keyboard shortcuts, Ctrl+?
+        let action = gio::SimpleAction::new(SHORTCUTS_ACTION.trim_start_matches("app."), None);
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |_, _| {
+            if let Some(app) = weak.upgrade() {
+                app.show_shortcuts();
+            }
+        });
+        application.add_action(&action);
+        application.set_accels_for_action(SHORTCUTS_ACTION, &[SHORTCUTS_ACCEL]);
+    }
+
+    /// Opens the Keyboard shortcuts window
+    #[allow(deprecated)]
+    pub fn show_shortcuts(&self) -> gtk::ShortcutsWindow {
+        let window = crate::shortcuts::window(&self.main().window);
+        window.present();
+        window
     }
 
     /// Every command of Linux, in one match: a command added to the table fails the build until it is handled here
@@ -629,35 +648,53 @@ impl App {
     }
 }
 
-/// The primary menu from the command table: the commands of each menu in sections as the table separates them, a
-/// submenu (Appearance) as a section with its title, and Quit last, beside About, as GNOME's primary menus end
+/// The name of the appearance switcher in the primary menu (window.rs puts the widget there)
+pub const APPEARANCE_SWITCHER: &str = "appearance";
+
+/// The words and the action of the item that opens the keyboard shortcuts, a GNOME convention outside the table
+pub const SHORTCUTS_LABEL: &str = "Keyboard shortcuts";
+pub const SHORTCUTS_ACTION: &str = "app.shortcuts";
+pub const SHORTCUTS_ACCEL: &str = "<Control>question";
+
+/// The primary menu from the command table: the appearance switcher at the top as GNOME's apps have it (the radio
+/// commands of the table), then the commands of each menu in sections as the table separates them, Keyboard shortcuts
+/// before About, and Quit last
 pub fn build_menu() -> gio::Menu {
-    let mut groups: Vec<(Option<&str>, Vec<Command>)> = Vec::new();
+    let mut groups: Vec<Vec<Command>> = Vec::new();
     let mut last_menu = Menu::None;
+    let mut switcher = false;
     let listed = COMMANDS
         .iter()
         .filter(|info| info.menu != Menu::None && info.id != Command::Quit);
     for info in listed {
-        let same = matches!(groups.last(), Some((label, _)) if *label == info.submenu)
-            && info.menu == last_menu
-            && !info.separator_before;
-        if !same {
-            groups.push((info.submenu, Vec::new()));
+        if matches!(action_of(info).1, ActionKind::Radio(_)) {
+            switcher = true;
+            continue;
         }
-        if let Some((_, commands)) = groups.last_mut() {
+        if groups.is_empty() || info.menu != last_menu || info.separator_before {
+            groups.push(Vec::new());
+        }
+        if let Some(commands) = groups.last_mut() {
             commands.push(info.id);
         }
         last_menu = info.menu;
     }
-    // Quit after About, in its section
-    match groups.last_mut() {
-        Some((None, commands)) => commands.push(Command::Quit),
-        _ => groups.push((None, vec![Command::Quit])),
-    }
 
     let menu = gio::Menu::new();
-    for (label, commands) in groups {
+    if switcher {
         let section = gio::Menu::new();
+        let item = gio::MenuItem::new(None, None);
+        item.set_attribute_value("custom", Some(&APPEARANCE_SWITCHER.to_variant()));
+        section.append_item(&item);
+        menu.append_section(None, &section);
+    }
+    let count = groups.len();
+    for (index, commands) in groups.into_iter().enumerate() {
+        let section = gio::Menu::new();
+        let last = index + 1 == count;
+        if last {
+            section.append(Some(SHORTCUTS_LABEL), Some(SHORTCUTS_ACTION));
+        }
         for command in commands {
             let info = info(command);
             let item = gio::MenuItem::new(Some(info.label), Some(&detailed_action(info)));
@@ -666,7 +703,11 @@ pub fn build_menu() -> gio::Menu {
             }
             section.append_item(&item);
         }
-        menu.append_section(label, &section);
+        if last {
+            let quit = info(Command::Quit);
+            section.append(Some(quit.label), Some(&detailed_action(quit)));
+        }
+        menu.append_section(None, &section);
     }
     menu
 }
@@ -703,6 +744,7 @@ mod tests {
         assert_eq!(
             got,
             vec![
+                (None, vec![]),
                 (None, names(&["Start server", "Restart server", "Stop server"])),
                 (
                     None,
@@ -712,14 +754,19 @@ mod tests {
                         "Reset mailboxes\u{2026}"
                     ])
                 ),
-                (Some("Appearance".to_string()), names(&["System", "Light", "Dark"])),
                 (None, names(&["Show messages as sent"])),
                 (None, names(&["Check for updates\u{2026}", "Third-party notices"])),
-                (None, names(&["About ImapKit Desktop", "Quit"])),
+                (None, names(&["Keyboard shortcuts", "About ImapKit Desktop", "Quit"])),
             ]
         );
+        // the appearance is the switcher at the top
+        let top = menu.item_link(0, "section").unwrap();
+        let custom = top
+            .item_attribute_value(0, "custom", Some(glib::VariantTy::STRING))
+            .and_then(|v| v.get::<String>());
+        assert_eq!(custom.as_deref(), Some(APPEARANCE_SWITCHER));
         // the server's commands hide while they do not apply
-        let first = menu.item_link(0, "section").unwrap();
+        let first = menu.item_link(1, "section").unwrap();
         let hidden = first
             .item_attribute_value(0, "hidden-when", Some(glib::VariantTy::STRING))
             .and_then(|v| v.get::<String>());

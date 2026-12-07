@@ -8,8 +8,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, pango};
 
-use crate::generated::{SECTIONS, Section, SectionInfo, group_title, words};
-use crate::keys::section_id;
+use crate::app::APPEARANCE_SWITCHER;
+use crate::generated::{COMMANDS, SECTIONS, Section, SectionInfo, group_title, words};
+use crate::keys::{ActionKind, action_of, section_id};
 use crate::state::{AppState, ServerState, count_text};
 
 /// The icon name of a section's icon of shell/icons (build.rs puts them in the resources as symbolic icons)
@@ -42,7 +43,6 @@ impl StatusView {
             .xalign(0.0)
             .css_classes(["caption", "dim-label", "numeric"])
             .ellipsize(pango::EllipsizeMode::End)
-            .visible(false)
             .build();
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -80,14 +80,9 @@ impl StatusView {
             self.dot.remove_css_class(class);
         }
         self.dot.add_css_class(state.server.dot_class());
-        match state.detail() {
-            Some(detail) => {
-                self.detail.set_label(&detail);
-                self.detail.set_tooltip_text(Some(&detail));
-                self.detail.set_visible(true);
-            }
-            None => self.detail.set_visible(false),
-        }
+        let detail = state.detail();
+        self.detail.set_label(&detail);
+        self.detail.set_tooltip_text(Some(&detail));
         let running = state.server == ServerState::Running;
         self.button.set_label(if running { words::STOP } else { words::START });
         if running {
@@ -137,6 +132,9 @@ impl MainWindow {
             .primary(true)
             .tooltip_text("Main menu")
             .build();
+        if let Some(popover) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
+            popover.add_child(&appearance_switcher(), APPEARANCE_SWITCHER);
+        }
         let sidebar_header = adw::HeaderBar::new();
         sidebar_header.pack_end(&menu_button);
 
@@ -354,4 +352,38 @@ fn section_page(info: &SectionInfo) -> adw::PreferencesPage {
     placeholder.add(&status);
     page.add(&placeholder);
     page
+}
+
+/// The appearance at the top of the primary menu, as GNOME's apps have it: a round button for each value of the
+/// table's radio commands (System, Light, Dark), on the stateful action of the preference
+fn appearance_switcher() -> gtk::Box {
+    let switcher = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(18)
+        .halign(gtk::Align::Center)
+        .css_classes(["appearance-switcher"])
+        .build();
+    let mut first: Option<gtk::CheckButton> = None;
+    for info in COMMANDS {
+        let (name, ActionKind::Radio(value)) = action_of(info) else {
+            continue;
+        };
+        let button = gtk::CheckButton::builder()
+            .action_name(format!("app.{name}"))
+            .action_target(&value.to_variant())
+            .tooltip_text(info.label)
+            .css_classes([value.as_str()])
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{} {}",
+            words::APPEARANCE,
+            info.label
+        ))]);
+        match &first {
+            Some(first) => button.set_group(Some(first)),
+            None => first = Some(button.clone()),
+        }
+        switcher.append(&button);
+    }
+    switcher
 }

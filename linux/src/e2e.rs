@@ -98,9 +98,13 @@ impl Test {
     }
 
     async fn shot(&self, name: &str) {
-        pause(400).await;
         let window = self.app.main().window.clone().upcast::<gtk::Window>();
-        let saved = match capture(&window).await {
+        self.shot_window(&window, name).await;
+    }
+
+    async fn shot_window(&self, window: &gtk::Window, name: &str) {
+        pause(400).await;
+        let saved = match capture(window).await {
             Some(texture) => texture.save_to_png(self.out.join(format!("{name}.png"))).is_ok(),
             None => false,
         };
@@ -201,6 +205,10 @@ impl Test {
             main.status.button.label().as_deref() == Some(words::START),
             "the sidebar offers Start",
         );
+        self.check(
+            main.status.detail.label() == words::STATE_NOT_LISTENING,
+            "the sidebar says Not listening under Stopped",
+        );
         self.shot("linux-light-stopped").await;
         self.app.run(Command::StartServer);
         self.wait("Start starts it again", || self.server() == ServerState::Running)
@@ -218,6 +226,15 @@ impl Test {
             .action_state("messages-as-sent")
             .and_then(|state| state.get::<bool>());
         self.check(toggled == Some(!before), "the menu ticks Show messages as sent");
+        self.shot_menu("linux-light-menu-as-sent").await;
+
+        let shortcuts = self.app.show_shortcuts();
+        self.wait("Keyboard shortcuts opens", || {
+            shortcuts.is_visible() && shortcuts.width() > 0
+        })
+        .await;
+        self.shot_window(shortcuts.upcast_ref(), "linux-light-shortcuts").await;
+        shortcuts.close();
         self.app.set_preferences(json!({ "appearance": "system" }));
 
         let failures = self.failures.get();

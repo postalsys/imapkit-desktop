@@ -142,16 +142,19 @@ impl AppState {
         self.status = status.clone();
     }
 
-    /// The line under the state: the error of a failed start, the IMAP address while it runs
-    pub fn detail(&self) -> Option<String> {
+    /// The line under the state, in every state so the block keeps its height: the error of a failed start, the
+    /// IMAP address while it runs, Not listening otherwise
+    pub fn detail(&self) -> String {
         match &self.server {
-            ServerState::Failed(error) => Some(error.clone()),
-            ServerState::Running => {
-                let port = self.status.get("imapPort").and_then(Value::as_u64)?;
-                let host = self.status.get("host").and_then(Value::as_str).unwrap_or("127.0.0.1");
-                Some(format!("IMAP {host}:{port}"))
-            }
-            _ => None,
+            ServerState::Failed(error) => error.clone(),
+            ServerState::Running => match self.status.get("imapPort").and_then(Value::as_u64) {
+                Some(port) => {
+                    let host = self.status.get("host").and_then(Value::as_str).unwrap_or("127.0.0.1");
+                    format!("IMAP {host}:{port}")
+                }
+                None => words::STATE_RUNNING.to_string(),
+            },
+            _ => words::STATE_NOT_LISTENING.to_string(),
         }
     }
 }
@@ -193,6 +196,7 @@ mod tests {
     fn the_state_follows_the_status() {
         let mut state = AppState::default();
         assert_eq!(state.server.label(), words::STATE_STOPPED);
+        assert_eq!(state.detail(), words::STATE_NOT_LISTENING);
         state.hello(&json!({
             "version": "0.5.0",
             "preferences": { "appearance": "light" },
@@ -202,16 +206,16 @@ mod tests {
         assert_eq!(state.preferences.appearance, Appearance::Light);
         assert_eq!(state.server, ServerState::Running);
         assert_eq!(state.server.label(), words::STATE_RUNNING);
-        assert_eq!(state.detail().as_deref(), Some("IMAP 0.0.0.0:1143"));
+        assert_eq!(state.detail(), "IMAP 0.0.0.0:1143");
 
         state.apply_status(&json!({ "running": false, "imapPort": 1143 }));
         assert_eq!(state.server, ServerState::Stopped);
-        assert_eq!(state.detail(), None);
+        assert_eq!(state.detail(), words::STATE_NOT_LISTENING);
 
         state.apply_status(&json!({ "running": false, "error": "Port 1143 is in use" }));
         assert_eq!(state.server.label(), words::STATE_FAILED);
         assert_eq!(state.server.dot_class(), "failed");
-        assert_eq!(state.detail().as_deref(), Some("Port 1143 is in use"));
+        assert_eq!(state.detail(), "Port 1143 is in use");
     }
 
     #[test]
