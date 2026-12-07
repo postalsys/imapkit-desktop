@@ -3,7 +3,8 @@
 // the table (Generated/UI.swift, `pages`) and are built in one exhaustive switch over their kind.
 import AppKit
 
-/// A group: its heading, a line under it, and its rows in a rounded box
+/// A group: its heading, a line under it, and its rows in a rounded box, filled like the groups of System Settings
+/// (the quaternary system fill, 10 point corners, no outline)
 @MainActor
 final class FormGroupView: NSStackView {
     let box = NSStackView()
@@ -36,7 +37,7 @@ final class FormGroupView: NSStackView {
         box.spacing = 0
         box.wantsLayer = true
         box.layer?.cornerRadius = 10
-        box.layer?.borderWidth = 1
+        box.layer?.cornerCurve = .continuous
         addArrangedSubview(box)
         setCustomSpacing(8, after: arrangedSubviews[arrangedSubviews.count - 2])
         top.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
@@ -62,7 +63,6 @@ final class FormGroupView: NSStackView {
         super.updateLayer()
         effectiveAppearance.performAsCurrentDrawingAppearance {
             box.layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor
-            box.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
         }
     }
 
@@ -74,16 +74,30 @@ final class FormGroupView: NSStackView {
     }
 }
 
-/// A one pixel line between rows
+/// A hairline between rows: one pixel of the separator color, whatever the screen's scale
 @MainActor
-final class SeparatorLine: NSBox {
+final class SeparatorLine: NSView {
     init() {
         super.init(frame: .zero)
-        boxType = .separator
+        setContentHuggingPriority(.required, for: .vertical)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 1 / (window?.backingScaleFactor ?? 2))
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        invalidateIntrinsicContentSize()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        bounds.fill()
+    }
 }
 
 /// A row: its title and description on the left, its control on the right
@@ -92,13 +106,14 @@ final class RowView: NSView {
     let titleLabel: NSTextField
     let descriptionLabel: NSTextField?
 
-    init(title: String, description: String?, control: NSView?) {
+    /// `content` takes the place of the title and description, for a row of links
+    init(title: String, description: String?, control: NSView?, content: NSView? = nil) {
         titleLabel = NSTextField(labelWithString: title)
         descriptionLabel = description.map { NSTextField(wrappingLabelWithString: $0) }
         super.init(frame: .zero)
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.maximumNumberOfLines = 0
-        let texts = NSStackView(views: [titleLabel])
+        let texts = NSStackView(views: [content ?? titleLabel])
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 2
@@ -167,7 +182,8 @@ final class SettingRow {
         func numberField(width: CGFloat) -> NSTextField {
             let field = NSTextField()
             field.alignment = .right
-            field.placeholderString = row.nullable ? Words.noLimit : nil
+            // an empty nullable field means the default where the table names one, else no limit
+            field.placeholderString = row.nullable ? row.empty ?? Words.noLimit : nil
             field.widthAnchor.constraint(equalToConstant: width).isActive = true
             return field
         }

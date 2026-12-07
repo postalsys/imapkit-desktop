@@ -362,7 +362,7 @@ final class SectionContainerController: NSViewController {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 28, right: 28)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 28, right: 28)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         let document = FlippedView()
@@ -389,9 +389,11 @@ final class SectionContainerController: NSViewController {
         ])
         let container = NSView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        // the scroll view reaches under the toolbar, so the line under the title can sit close to it (updateInsets)
+        scroll.automaticallyAdjustsContentInsets = false
         container.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
@@ -446,15 +448,31 @@ final class SectionContainerController: NSViewController {
         self.content = content
         body.addArrangedSubview(content.view)
         content.view.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
-        scroll.contentView.scroll(to: .zero)
+        updateInsets()
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     func refresh() {
         content?.refresh()
-        let changed = app?.state.changed ?? false
-        restartBar?.isHidden = !changed
-        // the bar floats over the top of the content, which moves down while it shows
-        scroll.contentInsets.top = changed ? (restartBar?.fittingSize.height ?? 0) + 12 : 0
+        restartBar?.isHidden = !(app?.state.changed ?? false)
+        updateInsets()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        updateInsets()
+    }
+
+    /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it; the
+    /// restart bar floats over the top of the content, which moves down while it shows
+    private func updateInsets() {
+        let toolbar = view.safeAreaInsets.top
+        var top = max(0, toolbar - 14)
+        if let bar = restartBar, !bar.isHidden { top = toolbar + bar.fittingSize.height + 20 }
+        guard scroll.contentInsets.top != top else { return }
+        scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        scroll.scrollerInsets = NSEdgeInsets(top: toolbar, left: 0, bottom: 0, right: 0)
     }
 }
 
