@@ -125,6 +125,7 @@ export function validate(ui, settings) {
                 if (row.kind === 'choice' && !(row.choices || []).length) fail(`choice ${row.key} has no choices`);
                 if (row.kind === 'number' && !(Number.isInteger(row.min) && Number.isInteger(row.max) && row.min <= row.max))
                     fail(`number ${row.key} needs min and max`);
+                if (row.empty && !(row.kind === 'number' && row.nullable)) fail(`row ${row.key} has empty, which only a nullable number has`);
                 if (row.kind.endsWith('port') && !Number.isInteger(settingDefault(row.key))) fail(`port ${row.key} has no default in the sidecar's settings`);
                 rows.set(row.key, row);
             }
@@ -195,6 +196,7 @@ function model({ ui, settings }, platform) {
                     max: row.max ?? 0,
                     defaultValue: row.kind.endsWith('port') ? settingDefault(row.key) : 0,
                     nullable: !!row.nullable,
+                    empty: row.empty ?? null,
                     secret: !!row.secret,
                     enabledBy: row.enabled_by ?? null,
                     choices: row.choices || [],
@@ -251,6 +253,7 @@ const STRUCTS = {
         ['max', 'int'],
         ['defaultValue', 'int'],
         ['nullable', 'bool'],
+        ['empty', 'opttext'],
         ['secret', 'bool'],
         ['enabledBy', 'optascii'],
         ['choices', 'list:Choice'],

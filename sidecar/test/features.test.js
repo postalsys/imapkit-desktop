@@ -73,6 +73,12 @@ describe('sidecar features', () => {
     it('lists the quirk presets of imapkit', async () => {
         const hello = await sidecar.call('hello');
         assert.ok(hello.quirks.some(quirk => quirk.name === 'm365-throttle' && quirk.description));
+        // every quirk has a title for people, and the app's word for plugins
+        assert.ok(
+            hello.quirks.every(quirk => quirk.title && quirk.title !== quirk.name),
+            'a quirk of imapkit has no title'
+        );
+        assert.ok(hello.quirks.every(quirk => !/\bplugins\b/.test(quirk.description)));
     });
 
     it('lists Inbox first, then the special folders, then the rest by name', async () => {

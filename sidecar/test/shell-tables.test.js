@@ -112,7 +112,8 @@ const refused = [
     ['a count that the sidecar does not send', t => (t.ui.sections[0].badge = 'unread'), /unknown count/],
     ['an access key that is no letter', t => (t.ui.commands[0].access_key = 'Ctrl'), /access key/],
     ['a submenu that [submenus] does not list', t => (t.ui.commands[2].submenu = 'Theme'), /does not list/],
-    ['a custom group with rows', t => (t.settings.pages[0].groups[0].custom = 'list'), /custom and has rows/]
+    ['a custom group with rows', t => (t.settings.pages[0].groups[0].custom = 'list'), /custom and has rows/],
+    ['a placeholder on a row that is never empty', t => (t.settings.pages[0].groups[0].rows[0].empty = '10'), /only a nullable number/]
 ];
 
 for (const [name, change, message] of refused) {
