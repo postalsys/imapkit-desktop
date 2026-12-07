@@ -186,16 +186,16 @@ LRESULT CALLBACK CheckProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
                 RECT box = {client.left + look::Scale(1, dpi), middle - size / 2, client.left + look::Scale(1, dpi) + size, middle - size / 2 + size};
                 int radius = look::Scale(4, dpi);
                 if (on) {
-                    COLORREF fill = state.disabled ? look::Color(look::Role::GrayText) : look::Color(look::Role::Accent);
+                    COLORREF fill = state.disabled ? look::Color(look::Role::Disabled) : look::Color(look::Role::Accent);
                     canvas.Fill(box, look::Argb(state.hot && !state.disabled ? look::fill::kAccentHot : look::fill::kAccentRest, fill), radius);
                     const look::AlphaMask& mark = CachedIcon("checkmark", look::Scale(16, dpi));
                     canvas.Mask(mark, box.left + (size - mark.size) / 2, box.top + (size - mark.size) / 2, dark ? RGB(0, 0, 0) : RGB(255, 255, 255));
                 } else {
                     canvas.Fill(box, state.hot && !state.disabled ? look::fill::ButtonHot(dark) : look::Argb(0, 0), radius);
-                    canvas.Stroke(box, look::Argb(255, look::Color(look::Role::GrayText)), radius);
+                    canvas.Stroke(box, look::Argb(255, look::Color(state.disabled ? look::Role::Disabled : look::Role::GrayText)), radius);
                 }
                 RECT words = {box.right + look::Scale(8, dpi), client.top, client.right, client.bottom};
-                canvas.Text(GetWindowString(hwnd), words, look::Color(state.disabled ? look::Role::GrayText : look::Role::Text), FontOf(hwnd),
+                canvas.Text(GetWindowString(hwnd), words, look::Color(state.disabled ? look::Role::Disabled : look::Role::Text), FontOf(hwnd),
                             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
                 if (state.focus) {
                     RECT around = box;
@@ -238,12 +238,14 @@ LRESULT CALLBACK ChoiceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 int radius = look::Scale(4, dpi);
                 RECT face = client;
                 InflateRect(&face, -look::Scale(1, dpi), -look::Scale(1, dpi));
-                uint32_t fill = state.hot && !state.disabled ? look::fill::ButtonHot(dark) : look::Argb(255, look::Color(look::Role::Field));
-                canvas.Fill(face, look::Argb(255, look::Color(look::Role::Field)), radius);
-                if (state.hot && !state.disabled) {
-                    canvas.Fill(face, fill, radius);
+                // WinUI's disabled control: no fill of its own, a faint edge, the disabled words
+                if (!state.disabled) {
+                    canvas.Fill(face, look::Argb(255, look::Color(look::Role::Field)), radius);
+                    if (state.hot) {
+                        canvas.Fill(face, look::fill::ButtonHot(dark), radius);
+                    }
                 }
-                canvas.Stroke(face, look::Argb(255, look::Color(look::Role::FieldStroke)), radius);
+                canvas.Stroke(face, look::Argb(255, look::Color(state.disabled ? look::Role::CardStroke : look::Role::FieldStroke)), radius);
                 if (!state.disabled) {
                     RECT bottom = {face.left + radius / 2, face.bottom - look::Scale(1, dpi), face.right - radius / 2, face.bottom};
                     canvas.Fill(bottom, look::Argb(255, look::Color(look::Role::FieldEdge)));
@@ -266,11 +268,11 @@ LRESULT CALLBACK ChoiceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 }
                 int chevron = look::Scale(12, dpi);
                 RECT text = {face.left + look::Scale(11, dpi), face.top, face.right - chevron - look::Scale(20, dpi), face.bottom};
-                look::Role ink = state.disabled || placeholder ? look::Role::GrayText : look::Role::Text;
+                look::Role ink = state.disabled ? look::Role::Disabled : placeholder ? look::Role::GrayText : look::Role::Text;
                 canvas.Text(words, text, look::Color(ink), FontOf(hwnd), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
                 const look::AlphaMask& mark = CachedIcon("chevron_down", chevron);
                 canvas.Mask(mark, face.right - look::Scale(12, dpi) - mark.size, (face.top + face.bottom - mark.size) / 2,
-                            look::Color(state.disabled ? look::Role::GrayText : look::Role::Text));
+                            look::Color(state.disabled ? look::Role::Disabled : look::Role::Text));
                 if (state.focus) {
                     RECT around = client;
                     canvas.FocusRing(around, radius + look::Scale(1, dpi));
@@ -340,6 +342,44 @@ HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind
     return button;
 }
 
+bool MeasureChoice(MEASUREITEMSTRUCT& item, HWND parent) {
+    if (item.CtlType != ODT_COMBOBOX) {
+        return false;
+    }
+    // the box: 26 and its edges, 32; a row of the list 32
+    item.itemHeight = static_cast<UINT>(Px(parent, item.itemID == static_cast<UINT>(-1) ? 26 : 32));
+    return true;
+}
+
+bool DrawChoiceItem(const DRAWITEMSTRUCT& item) {
+    if (item.CtlType != ODT_COMBOBOX) {
+        return false;
+    }
+    if (item.itemState & ODS_COMBOBOXEDIT) {
+        // the box is ChoiceProc's
+        return true;
+    }
+    UINT dpi = GetDpiForWindow(item.hwndItem);
+    look::Canvas canvas(item.hDC, item.rcItem, false, look::Color(look::Role::Card));
+    RECT row = item.rcItem;
+    if (item.itemState & ODS_SELECTED) {
+        RECT pill = {row.left + look::Scale(4, dpi), row.top + look::Scale(2, dpi), row.right - look::Scale(4, dpi), row.bottom - look::Scale(2, dpi)};
+        canvas.Fill(pill, look::fill::Hot(look::Dark()), look::Scale(4, dpi));
+    }
+    std::wstring words;
+    if (item.itemID != static_cast<UINT>(-1)) {
+        auto length = SendMessageW(item.hwndItem, CB_GETLBTEXTLEN, item.itemID, 0);
+        if (length > 0) {
+            words.resize(static_cast<size_t>(length) + 1);
+            SendMessageW(item.hwndItem, CB_GETLBTEXT, item.itemID, reinterpret_cast<LPARAM>(words.data()));
+            words.resize(static_cast<size_t>(length));
+        }
+    }
+    RECT text = {row.left + look::Scale(12, dpi), row.top, row.right - look::Scale(8, dpi), row.bottom};
+    canvas.Text(words, text, look::Color(look::Role::Text), FontOf(item.hwndItem), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    return true;
+}
+
 void Tip(HWND control, const std::wstring& text) {
     SetTip(control, text);
 }
@@ -377,9 +417,9 @@ HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {
 }
 
 HWND Choice(HWND parent, int id) {
-    HWND choice = Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
-    // 32 pixels high like the buttons and the text boxes beside it
-    SendMessageW(choice, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), Px(choice, 26));
+    // owner-drawn, so its box is 32 pixels high like the buttons and text boxes beside it (MeasureChoice: a drop-down
+    // list's own box keeps the font's height) and its list's rows are drawn as WinUI's (DrawChoiceItem)
+    HWND choice = Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, id);
     SetWindowSubclass(choice, TrackProc, 0, 0);
     SetWindowSubclass(choice, ChoiceProc, 0, 0);
     return choice;
@@ -465,8 +505,11 @@ void FieldFrame(look::Canvas& canvas, HWND field, HWND parent) {
     InflateRect(&box, look::Scale(8, dpi), look::Scale(6, dpi));
     int radius = look::Scale(4, dpi);
     bool enabled = IsWindowEnabled(field);
-    canvas.Fill(box, look::Argb(255, look::Color(look::Role::Field)), radius);
-    canvas.Stroke(box, look::Argb(255, look::Color(look::Role::FieldStroke)), radius);
+    // a disabled text box as WinUI's: no fill of its own, a faint edge, no lower edge
+    if (enabled) {
+        canvas.Fill(box, look::Argb(255, look::Color(look::Role::Field)), radius);
+    }
+    canvas.Stroke(box, look::Argb(255, look::Color(enabled ? look::Role::FieldStroke : look::Role::CardStroke)), radius);
     // the lower edge: the accent and two pixels while it has the keyboard, as WinUI's text boxes
     bool focused = GetFocus() == field;
     COLORREF edge = focused ? look::Color(look::Role::Accent) : look::Color(look::Role::FieldEdge);

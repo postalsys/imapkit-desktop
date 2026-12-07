@@ -645,7 +645,8 @@ void DrawSwitch(Canvas& canvas, RECT box, bool on, const ControlState& state, HF
     int width = Scale(40, dpi), height = Scale(20, dpi);
     int middle = (box.top + box.bottom) / 2;
     RECT track = {box.right - Scale(3, dpi) - width, middle - height / 2, box.right - Scale(3, dpi), middle - height / 2 + height};
-    COLORREF accent = Color(Role::Accent), gray = Color(Role::GrayText);
+    // a disabled switch in WinUI's disabled colors
+    COLORREF accent = Color(Role::Accent), gray = Color(state.disabled ? Role::Disabled : Role::GrayText);
     if (on) {
         COLORREF fill = state.disabled ? gray : accent;
         canvas.Fill(track, Argb(state.hot && !state.disabled ? fill::kAccentHot : fill::kAccentRest, fill), height / 2);
@@ -660,7 +661,7 @@ void DrawSwitch(Canvas& canvas, RECT box, bool on, const ControlState& state, HF
     RECT dot = {left, track.top + inset, left + knob, track.top + inset + knob};
     canvas.Ellipse(dot, Argb(255, on ? TextOnAccent(dark) : gray));
     RECT words = {box.left, box.top, track.left - Scale(10, dpi), box.bottom};
-    canvas.Text(on ? L"On" : L"Off", words, Color(state.disabled ? Role::GrayText : Role::Text), font, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    canvas.Text(on ? L"On" : L"Off", words, Color(state.disabled ? Role::Disabled : Role::Text), font, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     if (state.focus) {
         RECT around = track;
         InflateRect(&around, Scale(3, dpi), Scale(3, dpi));

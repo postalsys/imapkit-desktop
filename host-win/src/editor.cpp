@@ -167,7 +167,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             SetBkColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Card));
             return reinterpret_cast<LRESULT>(look::Brush(look::Role::Card));
         case WM_DRAWITEM:
-            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
+            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam)) || ui::DrawChoiceItem(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
+                return TRUE;
+            }
+            break;
+        case WM_MEASUREITEM:
+            if (ui::MeasureChoice(*reinterpret_cast<MEASUREITEMSTRUCT*>(lParam), hwnd)) {
                 return TRUE;
             }
             break;

@@ -91,6 +91,9 @@ int LayerRadius() {
     return Px(8);
 }
 
+// the pane opened by hand from the rail of a narrow window
+bool g_paneOpened = false;
+
 void Decorate() {
     look::DecorateWindow(g_main, Sidebar::Width(g_dpi) + LayerRadius(), LayerRadius());
 }
@@ -101,7 +104,14 @@ void Layout() {
     // the 48 pixel rail below a window of 1008 pixels, as NavigationView's Auto mode
     RECT window;
     GetWindowRect(g_main, &window);
-    if (g_sidebar.SetCompact(window.right - window.left < Px(1008))) {
+    bool narrow = window.right - window.left < Px(1008);
+    if (!narrow) {
+        // a wide window shows the pane anyway: the next narrow one starts as the rail again
+        g_paneOpened = false;
+    }
+    g_sidebar.SetNarrow(narrow);
+    if (g_sidebar.SetCompact(narrow && !g_paneOpened)) {
+        g_sidebar.SetNarrow(narrow);
         Decorate();
     }
     int sidebar = Sidebar::Width(g_dpi), radius = LayerRadius();
@@ -698,6 +708,11 @@ void OnCreate(HWND hwnd) {
     g_dpi = GetDpiForWindow(hwnd);
     MakeFonts();
     g_sidebar.onSelect = [](gen::Section section) { g_section.Show(section); };
+    // the rail's menu button: the pane opens over the narrow window's content width, and folds again
+    g_sidebar.onMenu = [] {
+        g_paneOpened = !g_paneOpened;
+        Layout();
+    };
     g_sidebar.onServer = [] { Run(g_state.server == ServerState::Running ? gen::Command::StopServer : gen::Command::StartServer); };
     g_sidebar.Create(hwnd);
     g_section.Create(hwnd);
@@ -734,6 +749,10 @@ void OnDpiChanged(HWND hwnd, UINT dpi, const RECT& suggested) {
 }
 
 LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    // the folders' flyout has the keyboard: the window it belongs to still looks active
+    if (message == WM_NCACTIVATE && !wParam && MessagesFlyoutShown()) {
+        return DefWindowProcW(hwnd, message, TRUE, lParam);
+    }
     if (message == g_taskbarCreated && g_taskbarCreated) {
         TrayAdd(hwnd, SmallIcon(), TrayTip());
         return 0;

@@ -182,6 +182,11 @@ void ConnectionsSession(const json& data) {
     }
     session.closed = JsonString(data, "type") == "close";
     g_store.sessionsGeneration++;
+    // a session opened or closed: the counters at once, not with the next tick
+    std::string type = JsonString(data, "type");
+    if (g_store.view && (type == "open" || type == "close" || type == "login")) {
+        g_store.view->RefreshCounters();
+    }
     Changed();
 }
 
@@ -500,15 +505,8 @@ std::vector<HWND> ConnectionsView::Fields() const {
     return {impl_->filter};
 }
 
-void ConnectionsView::LayoutTitleRow(const RECT& row) {
-    // at the right of the title, as wide as it needs, cut short with an ellipsis when the window is narrow
-    Impl& v = *impl_;
-    HDC dc = GetDC(v.counters);
-    int words = look::TextWidth(dc, v.fonts.text, GetWindowString(v.counters)) + v.Px(4);
-    ReleaseDC(v.counters, dc);
-    int width = std::min<int>(std::max(words, v.Px(200)), row.right - row.left);
-    MoveWindow(v.counters, row.right - width, (row.top + row.bottom) / 2 - v.Px(9), width, v.Px(18), TRUE);
-    SetWindowLongPtrW(v.counters, GWL_STYLE, (GetWindowLongPtrW(v.counters, GWL_STYLE) & ~SS_TYPEMASK) | SS_RIGHT);
+void ConnectionsView::RefreshCounters() {
+    impl_->RefreshStats();
 }
 
 void ConnectionsView::Layout(const RECT& area) {
@@ -517,8 +515,10 @@ void ConnectionsView::Layout(const RECT& area) {
     int width = area.right - area.left;
     HDWP moves = BeginDeferWindowPos(16);
     auto place = [&](HWND window, int x, int y, int w, int h) { moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE); };
-    // the heading of the sessions with their buttons (the counters are on the title row)
-    int y = area.top;
+    // the counters on a line of their own under the title, then the heading of the sessions with their buttons
+    int y = area.top - v.Px(6);
+    place(v.counters, area.left, y, width, v.Px(18));
+    y += v.Px(26);
     int right = area.right + ring;
     for (auto it = v.sessionButtons.rbegin(); it != v.sessionButtons.rend(); ++it) {
         int w = ui::ButtonWidth(*it);
@@ -557,14 +557,21 @@ void ConnectionsView::Layout(const RECT& area) {
     v.logCard = {area.left, y, area.right, area.bottom};
     place(v.log, area.left + v.Px(4), y + v.Px(6), width - v.Px(8), area.bottom - y - v.Px(12));
     EndDeferWindowPos(moves);
+    // the columns at their widths; under 600 pixels Mailbox, TLS and Address go, so the list never scrolls sideways;
     // the last column takes the width the others leave
     RECT client;
     GetClientRect(v.list, &client);
+    bool narrow = client.right < v.Px(640);
+    const int widths[] = {80, 140, 100, 110, 44, 120};
     int used = 0;
     for (int i = 0; i < 6; i++) {
-        used += ListView_GetColumnWidth(v.list, i);
+        bool hidden = narrow && (i == 3 || i == 4 || i == 5);
+        int w = hidden ? 0 : v.Px(widths[i]);
+        ListView_SetColumnWidth(v.list, i, w);
+        used += w;
     }
-    ListView_SetColumnWidth(v.list, 6, std::max(v.Px(80), static_cast<int>(client.right) - used));
+    // (room kept for the vertical scroll bar, which comes with the rows)
+    ListView_SetColumnWidth(v.list, 6, std::max(v.Px(80), static_cast<int>(client.right) - used - GetSystemMetrics(SM_CXVSCROLL)));
 }
 
 void ConnectionsView::Refresh() {

@@ -159,13 +159,29 @@ struct ClientView::Impl {
         InvalidateRect(parent, nullptr, FALSE);
     }
 
+    // the characters of a note before its value: its leading spaces and a "Label: " (as in "    SHA-256: B6:B5:...")
+    static size_t NoteIndent(const Entry& entry) {
+        if (entry.kind != "info" && entry.kind != "error") {
+            return 0;
+        }
+        size_t start = entry.text.find_first_not_of(L' ');
+        if (start == std::wstring::npos) {
+            return 0;
+        }
+        size_t colon = entry.text.find(L": ", start);
+        bool label = colon != std::wstring::npos && colon - start <= 24 && entry.text.find(L' ', start) >= colon;
+        return label ? colon + 2 : start;
+    }
+
     // the RTF of entries: the marker (C:, S:) dim, a wrapped line on under its text, not under the marker
     std::string SessionRtf(const std::deque<Entry>& entries, long long after, bool whole) const {
         COLORREF quiet = look::Color(look::Role::GrayText), accent = look::Color(look::Role::Accent), text = look::Color(look::Role::Text),
                  error = look::Color(look::Role::ErrorText);
+        // the width of a character of the monospace font, in twips
         HDC dc = GetDC(session);
-        int marker = look::TextWidth(dc, fonts.mono, L"C: ") * 1440 / static_cast<int>(fonts.dpi);
+        int character = look::TextWidth(dc, fonts.mono, L"0000000000") * 144 / static_cast<int>(fonts.dpi);
         ReleaseDC(session, dc);
+        int marker = character * 3;
         std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(accent) + RtfColor(text) +
                           RtfColor(error) + "}\\f0\\fs18\\li" + std::to_string(marker) + "\\fi-" + std::to_string(marker) + " ";
         // the entries with a paragraph mark between them: the document's own last mark ends the last one, and entries
@@ -177,6 +193,10 @@ struct ClientView::Impl {
             }
             rtf += first ? "" : "\\par\n";
             first = false;
+            // a wrapped line goes on under the start of its words: after the marker, and for a note (the TLS details)
+            // after its leading spaces and its "Label: " too
+            int hang = marker + character * static_cast<int>(NoteIndent(entry));
+            rtf += "\\pard\\li" + std::to_string(hang) + "\\fi-" + std::to_string(hang) + " ";
             int color = entry.kind == "sent" ? 2 : entry.kind == "data" ? 3 : entry.kind == "error" ? 4 : 1;
             rtf += "\\cf1 " + Rtf(Marker(entry.kind)) + "\\cf" + std::to_string(color) + " " + Rtf(entry.text);
         }

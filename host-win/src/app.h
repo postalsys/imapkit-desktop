@@ -250,6 +250,9 @@ HWND Switch(HWND parent, const std::wstring& name, int id);
 HWND CheckBox(HWND parent, const std::wstring& text, int id);
 // a control's tooltip
 void Tip(HWND control, const std::wstring& text);
+// a drop-down's WM_MEASUREITEM and WM_DRAWITEM (its list's rows), for the window it lies in; true when handled
+bool MeasureChoice(MEASUREITEMSTRUCT& item, HWND parent);
+bool DrawChoiceItem(const DRAWITEMSTRUCT& item);
 int CheckBoxWidth(HWND box);
 // a text field without a frame, its window draws the frame around it (FieldFrame)
 HWND Field(HWND parent, int id, DWORD style = 0);
@@ -278,6 +281,7 @@ enum ControlId {
     IDC_STATE = 302,     // the server's state: Running, Stopped...
     IDC_DETAIL = 303,    // under it: where IMAP listens, or why the server did not start
     IDC_SERVER = 304,    // Start or Stop
+    IDC_RAIL_MENU = 305,  // in a narrow window: opens the pane, and folds it into the rail again
     IDC_SECTION = 400,   // the section on the right
     IDC_TITLE = 401,     // its title
     IDC_SUBTITLE = 402,  // what it is for
@@ -347,6 +351,9 @@ public:
     // icon; true when it changed
     bool SetCompact(bool compact);
     static bool Compact();
+    // the window is narrow: the menu button shows, which opens the pane or folds it into the rail
+    void SetNarrow(bool narrow);
+    std::function<void()> onMenu;
     // the height its content needs at `dpi`, the window's least height
     static int Height(UINT dpi);
     void SetFonts(const Fonts& fonts);
@@ -390,6 +397,8 @@ private:
     HWND state_ = nullptr;
     HWND detail_ = nullptr;
     HWND button_ = nullptr;
+    HWND menu_ = nullptr;
+    bool narrow_ = false;
     Fonts fonts_;
     std::vector<Row> rows_;
     int hot_ = -1;
@@ -419,7 +428,7 @@ public:
         RowKind kind = RowKind::Normal;
         HWND title = nullptr;
         HWND description = nullptr;
-        // a name in monospace after the title (a quirk's), on a line of its own when they do not fit
+        // a name in monospace that starts the description (a quirk's), dim
         HWND code = nullptr;
         std::vector<HWND> controls;
         // shows the draft's values again (the rows of the settings table)
@@ -465,7 +474,7 @@ public:
     static constexpr int kFill = -1;
     // the color a label's words are drawn in
     void SetInk(HWND label, look::Role role);
-    // a name in monospace after the row's title, dim (a quirk's preset name)
+    // a name in monospace that starts the row's description, dim (a quirk's preset name)
     void SetCode(Row& row, const std::wstring& code);
     // the rows' words changed in place: laid out again with the next refresh
     void RequestLayout() { relayout_ = true; }
@@ -575,8 +584,8 @@ public:
     bool Command(int id, int code) override;
     bool Notify(NMHDR* header, LRESULT& result) override;
     // the cards the list and the log lie on, and the fields
-    // the IMAP counters on the title row
-    void LayoutTitleRow(const RECT& row) override;
+    // the IMAP counters asked for again (a session opened or closed)
+    void RefreshCounters();
     std::vector<RECT> Cards() const override;
     std::vector<HWND> Fields() const override;
 
@@ -593,6 +602,8 @@ void MessagesStoreEvent(const json& data);
 void MessagesLookChanged();
 // View > Focus on message: the selected message in focus mode
 void MessagesFocus();
+// whether the folders' flyout shows: the main window's frame stays active while it has the keyboard
+bool MessagesFlyoutShown();
 
 class MessagesView : public FullView {
 public:
