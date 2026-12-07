@@ -62,9 +62,9 @@ private func nodeBinary() -> URL? {
     // the filter finds a file name with the parts it is in
     #expect(invoice.rows(folded: [related], openEnvelopes: [], filter: "LOGO").map(\.node).map { invoice.nodes[$0].part } == ["", "1", "1.2", "1.2.2"])
     #expect(invoice.nodes.first { $0.part == "1.2.2" }?.spoken == "1.2.2, image/png, inline, logo.png, 96 bytes, base64")
-    #expect(invoice.problemSummary == "")
+    #expect(invoice.problemSummary == Words.problemsNone)
     let cid = StructureDocument(try #require(structures.first { $0.name == "unmatched-cid" }?.data))
-    #expect(cid.problemSummary == "2 warnings, 1 note")
+    #expect(cid.problemSummary == "2 warnings, 1 info")
     #expect(cid.nodes[1].spoken.contains(", Warning: cid: reference that no part matches"))
     // an embedded message has its envelope as a row, its fields while it is open
     let forward = StructureDocument(try #require(structures.first { $0.name == "forward-chain" }?.data))

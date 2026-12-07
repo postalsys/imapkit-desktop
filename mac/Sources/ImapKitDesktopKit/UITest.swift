@@ -762,7 +762,7 @@ final class UITest {
         check(view.reader.markedAttachment == "logo.png", "the inline image's button is marked in Message")
         structure.closeInspector()
         await wait("a closed inspector gives its place to the parts") {
-            structure.inspector.view.superview == nil && structure.view.bounds.height - structure.outline.scroll.frame.height < 60
+            !structure.inspectorShowing && structure.view.bounds.height - structure.outline.scroll.frame.height < 60
         }
         await shot(window, "mac-light-structure-outline")
         window.makeFirstResponder(structure.outline.table)
@@ -777,6 +777,7 @@ final class UITest {
         inspector.rawDecoded.selectedSegment = 1
         send(inspector.rawDecoded)
         await wait("Decoded shows the HTML part as text, not rendered") { inspector.kind == "text" && inspector.text.string.contains("cid:logo@example.com") }
+        check(inspector.shown?.section == "1.2.1", "the content shown is the selected part's")
         check(inspector.fetchRow.arrangedSubviews.count == 2 && !inspector.command.stringValue.isEmpty, "the inspector has the FETCH names and the command")
 
         // the keys: Up and Down, Left and Right fold, Mod+C copies the part's slice
@@ -827,12 +828,25 @@ final class UITest {
         if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
         await wait("Show in Structure selects the attachment's part") { view.reader.mode == .structure && structure.selectedNode?.part == "2" }
 
-        // a problem: the count in the bar, the next part with one, its words in the inspector
+        // another message never shows the content of the last one's part
+        structure.select(0)
+        structure.openInspector()
+        await wait("the message's TEXT shows") { inspector.shown?.section == "TEXT" && inspector.text.string.contains("invoice.pdf") }
+
+        // a problem: the count in the bar, the problems list, its words in the inspector
         await structureOf("A cid reference nothing matches", parts: 5)
-        check(structure.problemsButton.title == "2 warnings, 1 note", "the bar counts the problems")
+        await wait("the inspector shows the new message's part, not the last one's") {
+            inspector.shown?.section == structure.selectedNode?.section && !inspector.text.string.isEmpty && !inspector.text.string.contains("invoice.pdf")
+        }
+        check(structure.problemsButton.title == "2 warnings, 1 info", "the bar counts the problems")
         structure.problemsButton.performClick(nil)
-        await wait("the problems button selects a part with a problem") { structure.selectedNode?.problems.isEmpty == false }
-        check(text(in: inspector.view).contains { $0.contains("cid: reference that no part matches") }, "the inspector lists the problem")
+        await wait("the count opens the problems list") { structure.problemsShown && structure.problemsList.arrangedSubviews.count == 3 }
+        await pause(0.3)
+        await shot(window, "mac-light-structure-problems")
+        (structure.problemsList.arrangedSubviews.first as? NSButton)?.performClick(nil)
+        check(structure.selectedNode?.problems.isEmpty == false, "a problem's row selects its part")
+        structure.openInspector()
+        await wait("the inspector lists the problem") { text(in: inspector.view).contains { $0.contains("cid: reference that no part matches") } }
 
         // the forward chain: the envelopes, folded until opened
         await structureOf("Fwd: Fwd: Fwd: The original", parts: 10)

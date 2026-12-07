@@ -66,7 +66,7 @@ enum StructurePalette {
         guard !problems.isEmpty else { return nil }
         let warning = problems.contains(where: \.warning)
         let image = NSImage(systemSymbolName: warning ? "exclamationmark.triangle.fill" : "info.circle", accessibilityDescription: warning ? Words.problemWarning : Words.problemInfo)
-        return image?.withSymbolConfiguration(.init(pointSize: 10, weight: .semibold).applying(.init(paletteColors: [warning ? problem : .secondaryLabelColor])))
+        return image?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [warning ? problem : .secondaryLabelColor])))
     }
 }
 
@@ -100,6 +100,10 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     let inspector: StructureInspector
     let headerTable = NSTableView()
     private let split = NSSplitView()
+    /// under the editor: the inspector, or the problems list
+    private let lowerPane = NSView()
+    /// whether the inspector shows, so the selected part's content is asked for
+    var inspectorShowing: Bool { lowerPane.superview === split && !problemsShown }
     private let editorArea = NSView()
     private var headersScroll = NSScrollView()
 
@@ -155,13 +159,45 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
             self.wire.reload()
         }
 
-        problemsButton.isBordered = false
+        problemsButton.bezelStyle = .texturedRounded
+        problemsButton.showsBorderOnlyWhileMouseInside = true
+        problemsButton.setButtonType(.pushOnPushOff)
         problemsButton.controlSize = .small
         problemsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsButton.imagePosition = .imageLeading
-        problemsButton.contentTintColor = StructurePalette.problem
-        problemsButton.toolTip = "Select the next part with a problem"
-        problemsButton.onClick { [weak self] in self?.selectNextProblem() }
+        problemsButton.toolTip = "The problems of the message, a row each"
+        problemsButton.onClick { [weak self] in self?.showProblems(self?.problemsButton.state == .on) }
+        problemsList.orientation = .vertical
+        problemsList.alignment = .leading
+        problemsList.spacing = 0
+        problemsList.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        let flipped = FlippedView()
+        flipped.addSubview(problemsList)
+        problemsList.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            problemsList.topAnchor.constraint(equalTo: flipped.topAnchor),
+            problemsList.leadingAnchor.constraint(equalTo: flipped.leadingAnchor),
+            problemsList.trailingAnchor.constraint(equalTo: flipped.trailingAnchor),
+            problemsList.bottomAnchor.constraint(equalTo: flipped.bottomAnchor),
+        ])
+        problemsScroll.documentView = flipped
+        flipped.translatesAutoresizingMaskIntoConstraints = false
+        flipped.widthAnchor.constraint(equalTo: problemsScroll.contentView.widthAnchor).isActive = true
+        flipped.topAnchor.constraint(equalTo: problemsScroll.contentView.topAnchor).isActive = true
+        problemsScroll.hasVerticalScroller = true
+        problemsScroll.autohidesScrollers = true
+        problemsScroll.drawsBackground = false
+        problemsScroll.setAccessibilityName(Words.structureProblemsTitle)
+        for item in [inspector.view, problemsScroll] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            lowerPane.addSubview(item)
+            NSLayoutConstraint.activate([
+                item.topAnchor.constraint(equalTo: lowerPane.topAnchor),
+                item.leadingAnchor.constraint(equalTo: lowerPane.leadingAnchor),
+                item.trailingAnchor.constraint(equalTo: lowerPane.trailingAnchor),
+                item.bottomAnchor.constraint(equalTo: lowerPane.bottomAnchor),
+            ])
+        }
 
         for (button, symbol, tip) in [(expandAllButton, "rectangle.expand.vertical", Words.expandAll), (collapseAllButton, "rectangle.compress.vertical", Words.collapseAll),
                                       (filterButton, "line.3.horizontal.decrease.circle", Words.structureFilter + " (\u{2318}F)"),
@@ -249,7 +285,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         split.dividerStyle = .thin
         split.delegate = self
         split.addArrangedSubview(editorArea)
-        split.addArrangedSubview(inspector.view)
+        split.addArrangedSubview(lowerPane)
         split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
         split.setHoldingPriority(NSLayoutConstraint.Priority(260), forSubviewAt: 1)
 
@@ -291,15 +327,18 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         folded = []
         openEnvelopes = []
         selected = document?.nodes.isEmpty == false ? 0 : nil
-        let summary = document?.problemSummary ?? ""
-        problemsButton.title = summary
-        problemsButton.isHidden = summary.isEmpty
-        problemsButton.image = document.flatMap { StructurePalette.problemImage($0.nodes.flatMap(\.problems)) }
-        problemsButton.setAccessibilityName(summary.isEmpty ? nil : "\(Words.structureProblemsTitle): \(summary)")
+        let problems = document?.problems ?? []
+        problemsButton.title = document?.problemSummary ?? ""
+        problemsButton.isEnabled = !problems.isEmpty
+        problemsButton.image = StructurePalette.problemImage(problems.map(\.problem))
+        problemsButton.setAccessibilityName("\(Words.structureProblemsTitle): \(problemsButton.title)")
+        problemsList.setViews(problems.map(problemRow), in: .top)
+        if problems.isEmpty, problemsShown { showProblems(false) }
         copyButton.isEnabled = !bodystructure.isEmpty
         headerTable.reloadData()
         reload()
-        inspector.show(selectedNode, loadNow: !inspector.view.isHidden)
+        inspector.reset()
+        inspector.show(selectedNode, loadNow: inspectorShowing)
     }
 
     var selectedNode: StructureNode? { selected.flatMap { document?.nodes[$0] } }
@@ -324,7 +363,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         }
         if source !== outline { outline.syncSelection() }
         wire.syncSelection(moveCaret: source !== wire)
-        inspector.show(selectedNode, loadNow: !inspector.view.isHidden)
+        inspector.show(selectedNode, loadNow: inspectorShowing)
         onSelect?(selectedNode)
     }
 
@@ -357,7 +396,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         // a selected part that folds away gives the selection to the outermost folded part it is in
         if let selected, let hiding = document.ancestors(of: selected).last(where: folded.contains) { self.selected = hiding }
         reload()
-        inspector.show(selectedNode, loadNow: !inspector.view.isHidden)
+        inspector.show(selectedNode, loadNow: inspectorShowing)
     }
 
     /// The parts in the order the keys go through them: the parts in no folded part (in Outline, those the filter
@@ -388,12 +427,38 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         }
     }
 
-    private func selectNextProblem() {
-        guard let document else { return }
-        let withProblems = document.nodes.filter { !$0.problems.isEmpty }.map(\.index)
-        guard !withProblems.isEmpty else { return }
-        select(withProblems.first { $0 > (selected ?? -1) } ?? withProblems[0])
-        openInspector()
+    // MARK: - Problems
+
+    let problemsList = NSStackView()
+    private let problemsScroll = NSScrollView()
+    private(set) var problemsShown = false
+
+    /// The problems list takes the inspector's place under the editor while the count in the bar is on
+    func showProblems(_ show: Bool) {
+        problemsShown = show
+        problemsButton.state = show ? .on : .off
+        updateMode()
+        if !show { inspector.show(selectedNode, loadNow: inspectorShowing) }
+    }
+
+    /// A problem as a row: its glyph, its part's number and its words; a click selects the part
+    private func problemRow(_ entry: (node: Int, problem: PartProblem)) -> NSView {
+        let part = document?.nodes[entry.node].part ?? ""
+        let text = NSMutableAttributedString(string: (part.isEmpty ? "" : part + "   "), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        text.append(NSAttributedString(string: entry.problem.text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.labelColor]))
+        let button = NSButton(title: "", image: StructurePalette.problemImage([entry.problem]) ?? NSImage(), target: nil, action: nil)
+        button.attributedTitle = text
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
+        button.alignment = .left
+        button.bezelStyle = .texturedRounded
+        button.showsBorderOnlyWhileMouseInside = true
+        button.toolTip = "Select the part"
+        button.setAccessibilityName([part, entry.problem.spoken].filter { !$0.isEmpty }.joined(separator: ", "))
+        button.onClick { [weak self] in self?.select(entry.node) }
+        return button
     }
 
     /// Mod+C: the selected part's slice of the BODYSTRUCTURE
@@ -430,16 +495,19 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         hintsToggle.isHidden = mode != .wire
         for button in [expandAllButton, collapseAllButton, filterButton] { button.isHidden = mode == .headers }
         filterBar.isHidden = mode != .outline || (filter.isEmpty && !filterShown)
-        // a closed inspector leaves the split, so the editor takes the whole height
-        let shown = mode != .headers && !Self.inspectorClosed
-        if shown, inspector.view.superview !== split {
-            split.addArrangedSubview(inspector.view)
+        // the pane under the editor holds the inspector or the problems; closed, it leaves the split, so the editor
+        // takes the whole height
+        let shown = mode != .headers && (problemsShown || !Self.inspectorClosed)
+        if shown, lowerPane.superview !== split {
+            split.addArrangedSubview(lowerPane)
             split.setHoldingPriority(NSLayoutConstraint.Priority(260), forSubviewAt: 1)
-        } else if !shown, inspector.view.superview === split {
-            split.removeArrangedSubview(inspector.view)
-            inspector.view.removeFromSuperview()
+        } else if !shown, lowerPane.superview === split {
+            split.removeArrangedSubview(lowerPane)
+            lowerPane.removeFromSuperview()
         }
-        inspector.view.isHidden = !shown
+        lowerPane.isHidden = !shown
+        problemsScroll.isHidden = !problemsShown
+        inspector.view.isHidden = problemsShown
         split.adjustSubviews()
         placeInspector()
     }
@@ -515,19 +583,25 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     func openInspector() {
         guard mode != .headers else { return }
         Self.inspectorClosed = false
+        if problemsShown {
+            problemsShown = false
+            problemsButton.state = .off
+        }
         updateMode()
         inspector.show(selectedNode, loadNow: true)
     }
 
     func closeInspector() {
         Self.inspectorClosed = true
+        problemsShown = false
+        problemsButton.state = .off
         updateMode()
         view.window?.makeFirstResponder(mode == .wire ? wire.textView : outline.table)
     }
 
     /// The inspector at its remembered height, the editor at least 120 points
     private func placeInspector() {
-        guard !inspector.view.isHidden, split.bounds.height > 0 else { return }
+        guard lowerPane.superview === split, split.bounds.height > 0 else { return }
         let height = min(Self.inspectorHeight, max(120, split.bounds.height - 120))
         split.setPosition(split.bounds.height - height - split.dividerThickness, ofDividerAt: 0)
     }
@@ -536,10 +610,10 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
         // a drag of the divider is remembered, a resize of the pane keeps the inspector's height
-        guard !inspector.view.isHidden, split.bounds.height > 0 else { return }
+        guard lowerPane.superview === split, split.bounds.height > 0 else { return }
         if NSApp.currentEvent?.type == .leftMouseDragged {
-            Self.inspectorHeight = inspector.view.frame.height
-        } else if !placing, abs(inspector.view.frame.height - min(Self.inspectorHeight, max(120, split.bounds.height - 120))) > 1 {
+            Self.inspectorHeight = lowerPane.frame.height
+        } else if !placing, abs(lowerPane.frame.height - min(Self.inspectorHeight, max(120, split.bounds.height - 120))) > 1 {
             placing = true
             placeInspector()
             placing = false

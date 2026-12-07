@@ -163,13 +163,20 @@ struct StructureDocument {
     /// The golden text of the rows: a line each, every line ends with LF
     var goldenText: String { nodes.map { $0.goldenLine + "\n" }.joined() }
 
-    /// "2 warnings, 1 note", "" without problems
+    /// Every problem of the message with its part, in tree order
+    var problems: [(node: Int, problem: PartProblem)] {
+        nodes.flatMap { node in node.problems.map { (node.index, $0) } }
+    }
+
+    /// "2 warnings, 1 info" in the table's words, "No problems" without any
     var problemSummary: String {
-        let all = nodes.flatMap(\.problems)
-        let warnings = all.filter(\.warning).count
-        let notes = all.count - warnings
-        return [warnings > 0 ? "\(warnings) warning\(warnings == 1 ? "" : "s")" : nil, notes > 0 ? "\(notes) note\(notes == 1 ? "" : "s")" : nil]
-            .compactMap { $0 }.joined(separator: ", ")
+        let warnings = problems.filter(\.problem.warning).count
+        let infos = problems.count - warnings
+        func count(_ number: Int, one: String, many: String) -> String? {
+            number == 0 ? nil : number == 1 ? one : many.replacingOccurrences(of: "{n}", with: String(number))
+        }
+        let parts = [count(warnings, one: Words.problemsWarningOne, many: Words.problemsWarnings), count(infos, one: Words.problemsInfoOne, many: Words.problemsInfos)]
+        return parts.contains { $0 != nil } ? parts.compactMap { $0 }.joined(separator: ", ") : Words.problemsNone
     }
 
     /// The rows the Outline shows: every part that is in no folded part; an embedded message's envelope as a row of
@@ -339,11 +346,11 @@ struct WireDocument {
             }
             newline(indent)
         }
-        // subtype, parameters, then disposition, language and location
-        let names = [nil, nil, StructureHints.disposition, StructureHints.language, StructureHints.location]
+        // subtype, parameters (named when NIL, so every positional NIL is), then disposition, language and location
+        let names = [nil, StructureHints.params, StructureHints.disposition, StructureHints.language, StructureHints.location]
         for (index, field) in rest.enumerated() {
             if index > 0 { emit(" ", nil) }
-            if index < names.count, let name = names[index] { hint(name) }
+            if index < names.count, let name = names[index], index > 1 || field is NSNull { hint(name) }
             value(field, kind: index == 0 ? .type("multipart") : nil)
         }
         emit(")", .bracket)
@@ -377,8 +384,8 @@ struct WireDocument {
                 newline(indent + 1)
                 continue
             }
-            // the type and subtype and the parameters speak for themselves
-            if index > 2, index < names.count, let name = names[index] { hint(name) }
+            // the type and subtype and a list of parameters speak for themselves, a NIL is named
+            if index > 2 || (index == 2 && field is NSNull), index < names.count, let name = names[index] { hint(name) }
             value(field, kind: index < 2 ? .type(major) : nil)
         }
         emit(")", .bracket)

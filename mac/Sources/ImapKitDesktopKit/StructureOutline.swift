@@ -33,7 +33,7 @@ struct OutlineMetrics {
         self.width = width
         numberWidth = ceil(document.nodes.map { ($0.part as NSString).size(withAttributes: [.font: Self.numberFont]).width }.max() ?? 0)
         // the number, the problem icon and the fold arrow
-        gutter = 8 + max(numberWidth, 14) + 4 + 14 + 14
+        gutter = 8 + max(numberWidth, 14) + 4 + 16 + 14
         foldDetails = width < 560
         foldEncoding = width < 480
         let typeEnd = document.nodes.map { node in
@@ -310,9 +310,9 @@ final class StructureRowCell: NSTableCellView {
         let number = node.part as NSString
         let numberSize = number.size(withAttributes: [.font: OutlineMetrics.numberFont])
         draw(node.part, x: 8 + max(metrics.numberWidth, 14) - numberSize.width, y: 0, height: lineHeight, font: OutlineMetrics.numberFont,
-             color: .tertiaryLabelColor, maxX: metrics.gutter)
+             color: .secondaryLabelColor, maxX: metrics.gutter)
         if let icon = StructurePalette.problemImage(node.problems) {
-            icon.draw(in: NSRect(x: 8 + max(metrics.numberWidth, 14) + 3, y: (lineHeight - 12) / 2, width: 12, height: 12).integral)
+            icon.draw(in: NSRect(x: 8 + max(metrics.numberWidth, 14) + 2, y: (lineHeight - 14) / 2, width: 14, height: 14).integral)
         }
         if node.canFold { drawArrow(open: !folded, at: arrowRect) }
         // the chip, then the type in its color

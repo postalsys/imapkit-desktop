@@ -1,8 +1,46 @@
 // The inspector of the Structure editor, under it (docs/structure-view-plan.md): the selected part with its type and
 // details, its problems, its FETCH names and the ready command, each with Copy, and its content as Raw (BODY[n]) or
 // Decoded (BINARY[n]) from the sidecar's messagePart: text as monospaced text, an image the sidecar recognized by its
-// octets decoded by NSImage, anything else as rows of hex. Nothing of a part is ever rendered as HTML.
+// octets decoded by NSImage, anything else as rows of hex. Nothing of a part is ever rendered as HTML. Only the
+// answer for the part and the form shown now is drawn: the content goes when the selection or the message changes,
+// and a late answer is dropped.
 import AppKit
+
+/// A decoded picture on a checkerboard, scaled with nearest neighbor so a small one stays sharp
+final class PixelImageView: NSView {
+    var image: NSImage? { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let square: CGFloat = 8
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        for row in 0..<Int(ceil(bounds.height / square)) {
+            for column in 0..<Int(ceil(bounds.width / square)) where (row + column) % 2 == 0 {
+                NSRect(x: CGFloat(column) * square, y: CGFloat(row) * square, width: square, height: square).fill()
+            }
+        }
+        NSGraphicsContext.current?.imageInterpolation = .none
+        image?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+        NSColor.separatorColor.setStroke()
+        NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+    }
+}
+
+/// The size a picture is drawn at: a small one scaled up by a whole factor to at least 64 points, a large one fitting
+/// the space it has
+func inspectorImageSize(_ size: NSSize, fitting available: NSSize) -> NSSize {
+    let longest = max(size.width, size.height, 1)
+    var shown = size
+    if longest < 64 {
+        let factor = ceil(64 / longest)
+        shown = NSSize(width: size.width * factor, height: size.height * factor)
+    }
+    let fit = min(1, available.width / max(shown.width, 1), available.height / max(shown.height, 1))
+    return NSSize(width: max(1, (shown.width * fit).rounded()), height: max(1, (shown.height * fit).rounded()))
+}
 
 @MainActor
 final class StructureInspector: NSObject {
@@ -13,14 +51,15 @@ final class StructureInspector: NSObject {
     private let problems = NSStackView()
     let fetchRow = NSStackView()
     let command = NSTextField(labelWithString: "")
-    private let copyCommand = NSButton(title: "Copy", target: nil, action: nil)
+    private let copyCommand = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil) ?? NSImage(), target: nil, action: nil)
     private let commandRow = NSStackView()
     let rawDecoded = NSSegmentedControl(labels: [Words.partRaw, Words.partDecoded], trackingMode: .selectOne, target: nil, action: nil)
     let info = NSTextField(labelWithString: "")
     let truncatedNote = NSTextField(labelWithString: Words.partTruncated)
+    private let contentRow = NSStackView()
     let text = NSTextView()
     private let textScroll = NSTextView.scrollableTextView()
-    let imageView = NSImageView()
+    let imageView = PixelImageView()
     private let imageArea = NSView()
     private let placeholder = NSTextField(wrappingLabelWithString: Words.structureNoPart)
     private var stack = NSStackView()
@@ -30,8 +69,12 @@ final class StructureInspector: NSObject {
     /// Raw or Decoded is remembered while the app runs
     private static var decoded = true
     private var node: StructureNode?
-    /// the content shown: which part and how, so a repeat asks once
-    private(set) var loaded: (section: String, decoded: Bool)?
+    /// the request whose answer may be drawn: every new part, form or message makes the earlier ones stale
+    private var request = 0
+    /// what was asked for last (part and form), so a repeat asks once
+    private var asked: (section: String, decoded: Bool)?
+    /// the part and form of the content shown, nil while none is
+    private(set) var shown: (section: String, decoded: Bool)?
     /// the kind of content shown: text, image, hex, or nil while there is none
     private(set) var kind: String?
 
@@ -51,8 +94,6 @@ final class StructureInspector: NSObject {
         closeButton.toolTip = "\(Words.closeInspector) (Return opens it)"
         closeButton.setAccessibilityName(Words.closeInspector)
         closeButton.onClick { [weak self] in self?.owner?.closeInspector() }
-        let titleRow = NSStackView(views: [title, closeButton])
-        titleRow.setHuggingPriority(.defaultLow, for: .horizontal)
 
         problems.orientation = .vertical
         problems.alignment = .leading
@@ -63,18 +104,18 @@ final class StructureInspector: NSObject {
         command.isSelectable = true
         command.lineBreakMode = .byTruncatingTail
         command.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for button in [copyCommand] {
-            button.bezelStyle = .push
-            button.controlSize = .small
-        }
+        copyCommand.bezelStyle = .texturedRounded
+        copyCommand.showsBorderOnlyWhileMouseInside = true
+        copyCommand.imagePosition = .imageOnly
+        copyCommand.toolTip = "Copy the command"
         copyCommand.setAccessibilityName("Copy the command")
         copyCommand.onClick { [weak self] in
             guard let self else { return }
             copyToClipboard(self.command.stringValue)
-            self.copyCommand.flash(Words.copied, restore: "Copy")
+            self.copyCommand.toolTip = Words.copied
         }
         commandRow.setViews([command, copyCommand], in: .leading)
-        commandRow.spacing = 6
+        commandRow.spacing = 4
 
         rawDecoded.controlSize = .small
         rawDecoded.selectedSegment = Self.decoded ? 1 : 0
@@ -85,9 +126,11 @@ final class StructureInspector: NSObject {
         rawDecoded.action = #selector(rawDecodedChanged)
         info.textColor = .secondaryLabelColor
         info.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        info.lineBreakMode = .byTruncatingTail
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         truncatedNote.textColor = StructurePalette.problem
         truncatedNote.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
-        let contentRow = NSStackView(views: [rawDecoded, info, truncatedNote])
+        contentRow.setViews([rawDecoded, info, truncatedNote], in: .leading)
         contentRow.spacing = 8
 
         text.isEditable = false
@@ -107,11 +150,9 @@ final class StructureInspector: NSObject {
         textScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         textScroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
-        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.setAccessibilityElement(true)
+        imageView.setAccessibilityRole(.image)
         imageView.setAccessibilityName("Part image")
-        imageView.wantsLayer = true
-        imageView.layer?.borderWidth = 1
-        imageView.layer?.borderColor = NSColor.separatorColor.cgColor
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageArea.addSubview(imageView)
         imageWidth = imageView.widthAnchor.constraint(equalToConstant: 64)
@@ -126,23 +167,31 @@ final class StructureInspector: NSObject {
 
         placeholder.textColor = .secondaryLabelColor
 
-        stack = NSStackView(views: [titleRow, problems, fetchRow, commandRow, contentRow, textScroll, imageArea, placeholder])
+        stack = NSStackView(views: [title, problems, fetchRow, commandRow, contentRow, textScroll, imageArea, placeholder])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 10, right: 10)
         stack.setCustomSpacing(8, after: commandRow)
-        for item in [titleRow, textScroll, imageArea] as [NSView] {
+        for item in [textScroll, imageArea] as [NSView] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -22).isActive = true
         }
-        commandRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -22).isActive = true
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        for item in [commandRow, contentRow] as [NSView] {
+            item.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -22).isActive = true
+        }
+        // the title leaves room for the close button, which stays 16 points from the trailing edge
+        title.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -64).isActive = true
+        for item in [stack, closeButton] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(item)
+        }
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: view.topAnchor),
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            closeButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
         ])
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.group)
@@ -150,19 +199,26 @@ final class StructureInspector: NSObject {
         show(nil, loadNow: false)
     }
 
+    /// Another message: nothing of the last one stays
+    func reset() {
+        node = nil
+        clearContent()
+    }
+
     /// Shows a part; its content is asked for only while the inspector shows
     func show(_ node: StructureNode?, loadNow: Bool) {
         let changed = node?.index != self.node?.index || node?.section != self.node?.section
         self.node = node
-        let views: [NSView] = stack.arrangedSubviews
-        for item in views where item !== placeholder { item.isHidden = node == nil }
-        // the close button stays, so the inspector can be closed with no part selected
-        (views.first as? NSStackView)?.isHidden = false
+        if changed { clearContent() }
+        // the content's own views (text or picture) follow the content, not the selection
+        for item in [title, problems, fetchRow, commandRow, contentRow] as [NSView] { item.isHidden = node == nil }
+        if node == nil {
+            textScroll.isHidden = true
+            imageArea.isHidden = true
+        }
         placeholder.isHidden = node != nil
         guard let node else {
             title.stringValue = ""
-            loaded = nil
-            kind = nil
             return
         }
         let heading = NSMutableAttributedString()
@@ -182,10 +238,24 @@ final class StructureInspector: NSObject {
         problems.isHidden = node.problems.isEmpty
 
         fetchRow.setViews(node.fetch.map(fetchButton), in: .leading)
+        // no IMAP command reaches the Outbox, so its parts have none
         command.stringValue = node.command ?? ""
         commandRow.isHidden = node.command == nil
-        if changed { loaded = nil }
         if loadNow { load() }
+    }
+
+    /// The content goes: the text, the picture and the caption, and every answer still on its way
+    private func clearContent() {
+        request += 1
+        asked = nil
+        shown = nil
+        kind = nil
+        info.stringValue = ""
+        truncatedNote.isHidden = true
+        text.string = ""
+        imageView.image = nil
+        imageArea.isHidden = true
+        textScroll.isHidden = node == nil
     }
 
     private func problemLabel(_ problem: PartProblem) -> NSView {
@@ -200,7 +270,7 @@ final class StructureInspector: NSObject {
         return row
     }
 
-    /// A FETCH name as a small button that copies it
+    /// A FETCH name with the copy icon, a button that copies it
     private func fetchButton(_ name: String) -> NSView {
         let button = NSButton(title: name, image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil) ?? NSImage(), target: nil, action: nil)
         button.imagePosition = .imageTrailing
@@ -218,18 +288,23 @@ final class StructureInspector: NSObject {
 
     @objc private func rawDecodedChanged() {
         Self.decoded = rawDecoded.selectedSegment == 1
-        load()
+        let node = self.node
+        self.node = nil
+        show(node, loadNow: true)
     }
 
-    /// Asks the sidecar for the content of the part, once for each part and form
+    /// Asks the sidecar for the content of the part, once for each part and form; only the answer to the last
+    /// request is drawn
     func load() {
         guard let node, let owner else { return }
         let decoded = rawDecoded.selectedSegment == 1
-        guard loaded.map({ $0 != (node.section, decoded) }) ?? true else { return }
-        loaded = (node.section, decoded)
-        let section = node.section
-        owner.loadPart?(section, decoded) { [weak self] result in
-            guard let self, self.loaded.map({ $0 == (section, decoded) }) == true else { return }
+        guard asked.map({ $0 != (node.section, decoded) }) ?? true else { return }
+        asked = (node.section, decoded)
+        request += 1
+        let request = self.request
+        owner.loadPart?(node.section, decoded) { [weak self] result in
+            guard let self, self.request == request else { return }
+            self.shown = (node.section, decoded)
             switch result {
             case .success(let data): self.showContent(data)
             case .failure(let error): self.showText((error as? SidecarError)?.message ?? error.localizedDescription, note: true)
@@ -240,16 +315,16 @@ final class StructureInspector: NSObject {
     private func showContent(_ data: [String: Any]) {
         let size = data["size"] as? Int ?? 0
         truncatedNote.isHidden = data["truncated"] as? Bool != true
-        let read = data["fetch"] as? String ?? ""
-        info.stringValue = "\(read), \(sizeText(size))"
         kind = data["kind"] as? String
+        info.stringValue = caption(data, size: size, image: nil)
         if size == 0 {
             return showText(Words.partEmpty, note: true)
         }
         switch kind {
         case "image":
             if let base64 = data["base64"] as? String, let bytes = Data(base64Encoded: base64), let image = NSImage(data: bytes) {
-                showImage(image, type: data["imageType"] as? String ?? "")
+                showImage(image)
+                info.stringValue = caption(data, size: size, image: image)
             } else {
                 showText("The image could not be read.", note: true)
             }
@@ -258,6 +333,22 @@ final class StructureInspector: NSObject {
         default:
             showHex(data["rows"] as? [[String: Any]] ?? [])
         }
+    }
+
+    /// "BINARY[1.2.2], 70 bytes, image/png, 1 × 1 px" from the table's words
+    private func caption(_ data: [String: Any], size: Int, image: NSImage?) -> String {
+        let type = data["imageType"] as? String ?? data["type"] as? String ?? node?.type ?? ""
+        var text = Words.inspectorCaption.replacingOccurrences(of: "{fetch}", with: data["fetch"] as? String ?? "")
+            .replacingOccurrences(of: "{size}", with: sizeText(size)).replacingOccurrences(of: "{type}", with: type)
+        if let pixels = image.map(pixelSize) {
+            text += ", " + Words.inspectorImageSize.replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
+                .replacingOccurrences(of: "{height}", with: String(Int(pixels.height)))
+        }
+        return text
+    }
+
+    private func pixelSize(_ image: NSImage) -> NSSize {
+        image.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
     }
 
     private func showText(_ value: String, note: Bool) {
@@ -279,7 +370,7 @@ final class StructureInspector: NSObject {
         for row in rows {
             let offset = String(format: "%08x", row["offset"] as? Int ?? 0)
             let hex = (row["hex"] as? String ?? "").padding(toLength: 47, withPad: " ", startingAt: 0)
-            result.append(NSAttributedString(string: offset + "  ", attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]))
+            result.append(NSAttributedString(string: offset + "  ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
             result.append(NSAttributedString(string: hex + "  ", attributes: [.font: font, .foregroundColor: StructureColors.number.color]))
             result.append(NSAttributedString(string: (row["text"] as? String ?? "") + "\n", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
         }
@@ -287,22 +378,15 @@ final class StructureInspector: NSObject {
         text.scrollToBeginningOfDocument(nil)
     }
 
-    /// An image at its size, a small one larger so it can be seen, a large one fitting the inspector
-    private func showImage(_ image: NSImage, type: String) {
+    /// A picture by the one sizing rule (inspectorImageSize), on its checkerboard
+    private func showImage(_ image: NSImage) {
         textScroll.isHidden = true
         imageArea.isHidden = false
         imageView.image = image
-        let pixels = image.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? image.size
-        info.stringValue += ", \(type), \(Int(pixels.width)) \u{00D7} \(Int(pixels.height)) px"
-        let available = NSSize(width: max(64, imageArea.bounds.width), height: max(64, imageArea.bounds.height - 4))
-        var shown = image.size
-        if shown.width < 64, shown.height < 64 {
-            let factor = (64 / max(shown.width, shown.height, 1)).rounded(.down)
-            shown = NSSize(width: shown.width * factor, height: shown.height * factor)
-        }
-        let fit = min(1, available.width / max(shown.width, 1), available.height / max(shown.height, 1))
-        imageWidth?.constant = (shown.width * fit).rounded()
-        imageHeight?.constant = (shown.height * fit).rounded()
+        let pixels = pixelSize(image)
+        let size = inspectorImageSize(pixels, fitting: NSSize(width: max(64, imageArea.bounds.width), height: max(64, imageArea.bounds.height - 4)))
+        imageWidth?.constant = size.width
+        imageHeight?.constant = size.height
         imageView.setAccessibilityName("Part image, \(Int(pixels.width)) by \(Int(pixels.height)) pixels")
     }
 }

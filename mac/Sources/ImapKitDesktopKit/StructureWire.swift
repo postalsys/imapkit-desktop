@@ -69,35 +69,31 @@ final class WireRuler: NSRulerView {
             rect.origin.y += origin
             return rect
         }
-        let numberWidth = ruleThickness - 30
-        // the selected part's lines, a rule along the gutter's edge
-        if let selected = owner.selected, let lines = document.lines[selected], lines.first < lines.last {
+        let numberWidth = ruleThickness - 34
+        // the lines of each part of several lines: a 2 point bar on the gutter's edge, the selected part's in the accent
+        let spans = document.lines.filter { $0.value.first < $0.value.last && $0.value.last >= firstLine && $0.value.first <= lastLine }
+        for (index, lines) in spans.sorted(by: { ($0.key == owner.selected ? 1 : 0) < ($1.key == owner.selected ? 1 : 0) }) {
             let top = lineRect(lines.first)
             let bottom = lineRect(lines.last)
-            NSColor.controlAccentColor.withAlphaComponent(0.7).setFill()
-            NSRect(x: ruleThickness - 3, y: top.minY + 3, width: 2, height: bottom.maxY - top.minY - 6).fill()
+            (index == owner.selected ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
+            NSRect(x: ruleThickness - 2, y: top.minY + 2, width: 2, height: bottom.maxY - top.minY - 4).fill()
         }
         for line in firstLine...max(firstLine, lastLine) where line < document.lineStarts.count {
             let rect = lineRect(line)
-            // where a part of several lines ends: a faint tick on the gutter's edge
-            if let ending = document.lines.first(where: { $0.value.last == line && $0.value.first < line }), ending.key != owner.selected {
-                NSColor.separatorColor.setFill()
-                NSRect(x: ruleThickness - 8, y: rect.maxY - 2, width: 6, height: 1).fill()
-            }
             guard let index = document.opening[line] else { continue }
             let node = structure.nodes[index]
-            let attributes: [NSAttributedString.Key: Any] = [.font: OutlineMetrics.numberFont, .foregroundColor: NSColor.tertiaryLabelColor]
+            let attributes: [NSAttributedString.Key: Any] = [.font: OutlineMetrics.numberFont, .foregroundColor: NSColor.secondaryLabelColor]
             let number = node.part as NSString
             let size = number.size(withAttributes: attributes)
             let firstHeight = min(rect.height, 17)
             number.draw(at: NSPoint(x: 6 + numberWidth - size.width, y: rect.minY + (firstHeight - size.height) / 2), withAttributes: attributes)
             if let icon = StructurePalette.problemImage(node.problems) {
-                icon.draw(in: NSRect(x: numberWidth + 8, y: rect.minY + (firstHeight - 12) / 2, width: 12, height: 12).integral)
+                icon.draw(in: NSRect(x: numberWidth + 8, y: rect.minY + (firstHeight - 14) / 2, width: 14, height: 14).integral)
             }
             if node.canFold, let arrow = NSImage(systemSymbolName: owner.folded.contains(index) ? "chevron.right" : "chevron.down", accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 8, weight: .bold).applying(.init(paletteColors: [.secondaryLabelColor]))) {
                 let size = arrow.size
-                arrow.draw(in: NSRect(x: ruleThickness - 13 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height).integral)
+                arrow.draw(in: NSRect(x: ruleThickness - 12 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height).integral)
             }
         }
     }
@@ -196,7 +192,7 @@ final class StructureWire: NSObject {
             }
         }
         textView.textStorage?.setAttributedString(text)
-        ruler.ruleThickness = ceil(structure.nodes.map { ($0.part as NSString).size(withAttributes: [.font: OutlineMetrics.numberFont]).width }.max() ?? 0) + 42
+        ruler.ruleThickness = ceil(structure.nodes.map { ($0.part as NSString).size(withAttributes: [.font: OutlineMetrics.numberFont]).width }.max() ?? 0) + 46
         syncSelection()
     }
 
