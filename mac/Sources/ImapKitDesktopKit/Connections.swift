@@ -143,10 +143,26 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
     private let logView = NSTextView()
     private let filter = NSSearchField()
     private let scope = NSSegmentedControl(labels: ["Selected session", "All sessions"], trackingMode: .selectOne, target: nil, action: nil)
-    private let disconnect = NSButton(title: "Disconnect", target: nil, action: nil)
-    private let inject = NSButton(title: "Send raw data\u{2026}", target: nil, action: nil)
+    private let disconnect = ConnectionsView.toolbarItem("disconnect", "Disconnect", "Close the selected session (IMAP with BYE, SMTP with 421)")
+    private let inject = ConnectionsView.toolbarItem("inject", "Send raw data\u{2026}", "Write a line to the selected IMAP session as it is")
+    private let clearClosed = ConnectionsView.toolbarItem("clearClosed", "Clear closed", "Take the closed sessions out of the list")
+    /// The session's actions go into the window's toolbar while Connections shows
+    var toolbarItems: [NSToolbarItem] { [clearClosed, inject, disconnect] }
+
+    private static func toolbarItem(_ id: String, _ title: String, _ tip: String) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("connections.\(id)"))
+        item.title = title
+        item.label = title
+        item.toolTip = tip
+        item.isBordered = true
+        item.autovalidates = false
+        return item
+    }
     private var rows: [SessionInfo] = []
     private var shownGeneration = -1
+    /// the log follows its newest line until the user scrolls up, and again once they scroll back to its end
+    private var followsEnd = true
+    private var replacingLog = false
     private var statsTimer: Timer?
 
     private static let columns: [(String, String, CGFloat)] = [
@@ -197,19 +213,13 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         tableScroll.documentView = table
         tableScroll.hasVerticalScroller = true
 
-        disconnect.bezelStyle = .push
-        disconnect.onClick { [weak self] in self?.disconnectSelected() }
-        inject.bezelStyle = .push
-        inject.onClick { [weak self] in self?.injectRaw() }
-        let clearClosed = NSButton(title: "Clear closed", target: nil, action: nil)
-        clearClosed.bezelStyle = .push
-        clearClosed.onClick { [weak self] in self?.store.clearClosed() }
-        // the counters have a line of their own, the session's buttons go under the list, so neither is cut off
-        let sessionButtons = NSStackView(views: [NSView(), clearClosed, inject, disconnect])
+        for (item, action) in [(disconnect, #selector(disconnectSelected)), (inject, #selector(injectRaw)), (clearClosed, #selector(clearClosedSessions))] {
+            item.target = self
+            item.action = action
+        }
+        // the counters have a line of their own, the session's actions are in the toolbar, so neither is cut off
         counters.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         counters.lineBreakMode = .byTruncatingTail
-        sessionButtons.spacing = 8
-        sessionButtons.setHuggingPriority(.defaultLow, for: .horizontal)
 
         scope.selectedSegment = 1
         scope.target = self
@@ -244,8 +254,10 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         logScroll.documentView = logView
         logView.isVerticallyResizable = true
         logView.autoresizingMask = [.width]
+        logScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(logScrolled), name: NSView.boundsDidChangeNotification, object: logScroll.contentView)
 
-        let top = NSStackView(views: [counters, tableScroll, sessionButtons])
+        let top = NSStackView(views: [counters, tableScroll])
         top.orientation = .vertical
         top.spacing = 8
         top.alignment = .leading
@@ -255,7 +267,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         bottom.spacing = 8
         bottom.alignment = .leading
         bottom.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)
-        for (stack, views) in [(top, [counters, tableScroll, sessionButtons]), (bottom, [logButtons, logScroll])] {
+        for (stack, views) in [(top, [counters, tableScroll]), (bottom, [logButtons, logScroll])] {
             for item in views { item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         }
         let split = NSSplitView()
@@ -270,9 +282,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
             split.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             split.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             split.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
-            // the counters, six sessions and the buttons at least; the log takes the rest and every change of the window's
-            // size
-            top.heightAnchor.constraint(greaterThanOrEqualToConstant: 260),
+            // the counters and five sessions at least; the log takes the rest and every change of the window's size
+            top.heightAnchor.constraint(greaterThanOrEqualToConstant: 200),
             bottom.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
         ])
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
@@ -303,6 +314,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         let open = selected.map { !$0.closed } ?? false
         disconnect.isEnabled = open
         inject.isEnabled = open && selected?.kind == "imap"
+        clearClosed.isEnabled = rows.contains(where: \.closed)
     }
 
     private func refreshStats() {
@@ -337,15 +349,33 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
             let color: NSColor = line.direction == "in" ? .systemBlue : line.direction == "out" ? .labelColor : .secondaryLabelColor
             let prefix = formatter.string(from: line.time) + (showSession ? " \(sessionTitle(line.session).padding(toLength: 8, withPad: " ", startingAt: 0))" : "") + " \(who) "
             let paragraph = hangingIndent(prefix, font: font)
-            text.append(NSAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
+            text.append(NSAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph]))
             text.append(NSAttributedString(string: line.text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         }
-        let atEnd = logView.visibleRect.maxY >= logView.bounds.maxY - 20
+        replacingLog = true
         logView.textStorage?.setAttributedString(text)
         if lines.isEmpty {
             logView.textStorage?.setAttributedString(NSAttributedString(string: "No traffic yet.", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
         }
-        if atEnd { logView.scrollToEndOfDocument(nil) }
+        replacingLog = false
+        if followsEnd { scrollLogToEnd() }
+    }
+
+    /// Scrolls to the newest line once the text and the view are laid out (the view may only now come on screen)
+    private func scrollLogToEnd() {
+        Task { @MainActor [weak self] in
+            guard let self, let container = self.logView.textContainer else { return }
+            self.logView.layoutManager?.ensureLayout(for: container)
+            self.replacingLog = true
+            self.logView.scrollToEndOfDocument(nil)
+            self.replacingLog = false
+        }
+    }
+
+    /// The user scrolled: the log follows its newest line again when they are back at its end
+    @objc private func logScrolled() {
+        guard !replacingLog, let clip = logView.enclosingScrollView?.contentView else { return }
+        followsEnd = clip.bounds.maxY >= logView.frame.height - 24
     }
 
     @objc private func scopeChanged() { showLog() }
@@ -363,12 +393,14 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         try? logText(shownLines, dataOnly: false).write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func disconnectSelected() {
+    @objc private func clearClosedSessions() { store.clearClosed() }
+
+    @objc private func disconnectSelected() {
         guard let session = selected, !session.closed else { return }
         app.sidecar.send("disconnect", ["id": session.id]) { [weak self] reply in self?.app.report(reply) }
     }
 
-    private func injectRaw() {
+    @objc private func injectRaw() {
         guard let session = selected, !session.closed, let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = "Send raw data to \(session.title)"
@@ -404,7 +436,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         }
         let label = NSTextField(labelWithString: text)
         label.lineBreakMode = .byTruncatingTail
-        label.textColor = session.closed ? .tertiaryLabelColor : .labelColor
+        // closed sessions are quieter, still readable (secondary, not tertiary, for the contrast of WCAG AA)
+        label.textColor = session.closed ? .secondaryLabelColor : .labelColor
         return label
     }
 
@@ -415,7 +448,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
     }
 }
 
-/// The IMAP counters as one line: sessions, logins, commands with NO and BAD, the latency, the traffic
+/// The IMAP counters as one line, after "IMAP:": sessions, logins, commands with NO and BAD, the latency, the traffic
 func statsLine(_ stats: [String: Any]) -> String {
     let commands = stats["commands"] as? [String: Any] ?? [:]
     let bytes = stats["bytes"] as? [String: Any] ?? [:]
@@ -429,7 +462,7 @@ func statsLine(_ stats: [String: Any]) -> String {
         return "\(number) \(word)\(number == 1 ? "" : "s")"
     }
     var parts = [
-        count(stats["sessions"], "session"),
+        "IMAP: " + count(stats["sessions"], "session"),
         count(stats["logins"], "login"),
         "\(count(commands["total"], "command")) (\(commands["NO"] as? Int ?? 0) NO, \(commands["BAD"] as? Int ?? 0) BAD)",
     ]

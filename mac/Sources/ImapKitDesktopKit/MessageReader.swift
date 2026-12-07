@@ -27,9 +27,9 @@ final class MessageReader: NSObject {
     private(set) var mode = ReaderMode.message
     let modeSwitcher = NSSegmentedControl(labels: ["Message", "Structure", "Source"], trackingMode: .selectOne, target: nil, action: nil)
     private let modeBar = NSView()
-    private let copyBodystructure = NSButton(title: "Copy BODYSTRUCTURE", target: nil, action: nil)
-    /// keeps the switcher clear of Copy BODYSTRUCTURE, only while that shows
-    private var clearOfCopy: NSLayoutConstraint?
+    /// Copy BODYSTRUCTURE, an icon at the bar's trailing edge so the switcher stays centered in a narrow pane
+    private let copyBodystructure = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy BODYSTRUCTURE") ?? NSImage(),
+                                             target: nil, action: nil)
     /// the message whose structure and source are shown, so a switch back and forth loads them once
     private var structureOf: (String, Int)?
     private var sourceOf: (String, Int)?
@@ -115,29 +115,21 @@ final class MessageReader: NSObject {
         modeSwitcher.setToolTip("The message as a reader sees it", forSegment: 0)
         modeSwitcher.setToolTip("The parts, header fields and BODYSTRUCTURE as IMAP describes them", forSegment: 1)
         modeSwitcher.setToolTip("The raw message as the server stores it", forSegment: 2)
-        copyBodystructure.bezelStyle = .push
-        copyBodystructure.controlSize = .small
-        copyBodystructure.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        copyBodystructure.toolTip = "Copy the BODYSTRUCTURE as a FETCH sends it"
-        copyBodystructure.onClick { [weak self] in
-            guard let self else { return }
-            copyToClipboard(self.structure.bodystructure)
-            self.copyBodystructure.flash(Words.copied, restore: "Copy BODYSTRUCTURE")
-        }
-        clearOfCopy = copyBodystructure.leadingAnchor.constraint(greaterThanOrEqualTo: modeSwitcher.trailingAnchor, constant: 8)
+        copyBodystructure.bezelStyle = .texturedRounded
+        copyBodystructure.showsBorderOnlyWhileMouseInside = true
+        copyBodystructure.imagePosition = .imageOnly
+        copyBodystructure.toolTip = "Copy BODYSTRUCTURE, as a FETCH sends it"
+        copyBodystructure.setAccessibilityLabel("Copy BODYSTRUCTURE")
+        copyBodystructure.onClick { [weak self] in copyToClipboard(self?.structure.bodystructure ?? "") }
         let modeLine = SeparatorLine()
         for item in [modeSwitcher, copyBodystructure, modeLine] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             modeBar.addSubview(item)
         }
-        // the switcher is centered, and moves left for Copy BODYSTRUCTURE when the pane is narrow
-        let centered = modeSwitcher.centerXAnchor.constraint(equalTo: modeBar.centerXAnchor)
-        centered.priority = .defaultLow
-        copyBodystructure.setContentCompressionResistancePriority(.required, for: .horizontal)
         modeSwitcher.controlSize = .small
         NSLayoutConstraint.activate([
             modeSwitcher.topAnchor.constraint(equalTo: modeBar.topAnchor, constant: 8),
-            centered,
+            modeSwitcher.centerXAnchor.constraint(equalTo: modeBar.centerXAnchor),
             modeSwitcher.leadingAnchor.constraint(greaterThanOrEqualTo: modeBar.leadingAnchor, constant: 10),
             copyBodystructure.centerYAnchor.constraint(equalTo: modeSwitcher.centerYAnchor),
             copyBodystructure.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor, constant: -10),
@@ -222,7 +214,6 @@ final class MessageReader: NSObject {
         structure.view.isHidden = !open || mode != .structure
         sourcePreview.view.isHidden = !open || mode != .source
         copyBodystructure.isHidden = mode != .structure
-        clearOfCopy?.isActive = mode == .structure
         copyBodystructure.isEnabled = !structure.bodystructure.isEmpty
     }
 
