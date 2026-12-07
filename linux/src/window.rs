@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, pango};
+use gtk::{gio, glib, pango};
 
 use crate::app::APPEARANCE_SWITCHER;
 use crate::generated::{COMMANDS, SECTIONS, Section, SectionInfo, group_title, words};
@@ -265,6 +265,22 @@ impl MainWindow {
                 main.split.set_show_content(true);
             }
         });
+        // F6 (and Shift+F6) moves between the sidebar and the section
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Global);
+        for trigger in ["F6", "<Shift>F6"] {
+            let weak = Rc::downgrade(&main);
+            keys.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(trigger),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    if let Some(main) = weak.upgrade() {
+                        main.next_pane();
+                    }
+                    glib::Propagation::Stop
+                })),
+            ));
+        }
+        main.window.add_controller(keys);
         main.select(Section::Overview);
         main.split.set_show_content(false);
         main
@@ -277,6 +293,23 @@ impl MainWindow {
         }
         self.show(section);
         self.split.set_show_content(true);
+    }
+
+    /// F6: the focus from the sidebar to the section's first control, or back to the sidebar's selected row
+    pub fn next_pane(&self) {
+        let in_sidebar = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .is_some_and(|focus| focus.is_ancestor(&self.list) || focus == *self.list.upcast_ref::<gtk::Widget>());
+        if in_sidebar {
+            self.split.set_show_content(true);
+            if let Some(content) = self.toolbar.content() {
+                content.child_focus(gtk::DirectionType::TabForward);
+            }
+        } else {
+            self.split.set_show_content(false);
+            if let Some(row) = self.list.selected_row() {
+                row.grab_focus();
+            }
+        }
     }
 
     pub fn selected(&self) -> Section {

@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::generated::words;
+
 /// The values of an editor dialog by their keys
 pub type Values = Map<String, Value>;
 
@@ -10,18 +12,27 @@ fn text<'a>(values: &'a Values, key: &str) -> &'a str {
     values.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// What is wrong with an account, None when it will do; `index` is the account edited, None for a new one
-pub fn check_account(users: &[Value], index: Option<usize>, values: &Values) -> Option<String> {
-    let name = text(values, "username");
-    if name.is_empty() || name.chars().any(char::is_whitespace) {
-        return Some("A user name has no spaces, like alice@example.com.".to_string());
+/// What is wrong with an account's name while it is typed: None when it will do, Some(None) for an empty name (the
+/// dialog's button waits for one), Some(reason) otherwise; `index` is the account edited, None for a new one
+pub fn check_account_name(users: &[Value], index: Option<usize>, values: &Values) -> Option<Option<String>> {
+    let name = text(values, "username").trim();
+    if name.is_empty() {
+        return Some(None);
+    }
+    if name.chars().any(char::is_whitespace) {
+        return Some(Some("A user name has no spaces, like alice@example.com.".to_string()));
     }
     let taken = users
         .iter()
         .enumerate()
         .any(|(at, user)| Some(at) != index && user.get("username").and_then(Value::as_str) == Some(name));
-    if taken {
-        return Some(format!("There is already an account {name}."));
+    taken.then(|| Some(words::ACCOUNT_EXISTS.replace("{name}", name)))
+}
+
+/// What is wrong with an account, None when it will do; `index` is the account edited, None for a new one
+pub fn check_account(users: &[Value], index: Option<usize>, values: &Values) -> Option<String> {
+    if let Some(problem) = check_account_name(users, index, values) {
+        return Some(problem.unwrap_or_else(|| "Enter a user name, like alice@example.com.".to_string()));
     }
     if text(values, "password").is_empty() {
         return Some("The account needs a password.".to_string());
@@ -103,7 +114,7 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// The IMAP counters as one line: sessions, logins, commands with NO and BAD, the latency, the traffic
+/// The IMAP counters as one line after "IMAP:": sessions, logins, commands with NO and BAD, the latency, the traffic
 pub fn stats_line(stats: &Value) -> String {
     let number = |path: &[&str]| {
         path.iter()
@@ -133,7 +144,7 @@ pub fn stats_line(stats: &Value) -> String {
         size(number(&["bytes", "in"])),
         size(number(&["bytes", "out"]))
     ));
-    parts.join("  \u{b7}  ")
+    format!("IMAP: {}", parts.join("  \u{b7}  "))
 }
 
 #[cfg(test)]
@@ -151,12 +162,17 @@ mod tests {
         let check = |index, value| check_account(&users, index, &values(value));
         assert_eq!(
             check(None, json!({ "username": "testuser", "password": "x" })).as_deref(),
-            Some("There is already an account testuser.")
+            Some("An account named testuser already exists.")
         );
         // the account edited keeps its own name
         assert_eq!(check(Some(0), json!({ "username": "testuser", "password": "x" })), None);
         assert!(check(None, json!({ "username": "a b", "password": "x" })).is_some());
         assert!(check(None, json!({ "username": "", "password": "x" })).is_some());
+        // while the name is typed: empty waits, a taken one says why
+        let name = |value| check_account_name(&users, None, &values(value));
+        assert_eq!(name(json!({ "username": "" })), Some(None));
+        assert!(matches!(name(json!({ "username": "testuser" })), Some(Some(_))));
+        assert_eq!(name(json!({ "username": "alice" })), None);
         assert_eq!(
             check(None, json!({ "username": "alice@example.com", "password": "" })).as_deref(),
             Some("The account needs a password.")
@@ -208,7 +224,7 @@ mod tests {
                 "sessions": 2, "logins": 1, "commands": { "total": 7, "NO": 1, "BAD": 0 },
                 "latency": { "p95": 1.234 }, "bytes": { "in": 100, "out": 2048 }
             })),
-            "2 sessions  \u{b7}  1 login  \u{b7}  7 commands (1 NO, 0 BAD)  \u{b7}  p95 1.23 ms  \u{b7}  in 100 bytes, out 2.0 KB"
+            "IMAP: 2 sessions  \u{b7}  1 login  \u{b7}  7 commands (1 NO, 0 BAD)  \u{b7}  p95 1.23 ms  \u{b7}  in 100 bytes, out 2.0 KB"
         );
     }
 }

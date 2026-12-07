@@ -199,7 +199,7 @@ impl ClientView {
             .input_purpose(gtk::InputPurpose::Digits)
             .build();
         port.update_property(&[gtk::accessible::Property::Label("Port")]);
-        let tls = gtk::CheckButton::with_label("TLS");
+        let tls = gtk::CheckButton::with_label(words::CLIENT_TLS);
         let connect = gtk::Button::builder()
             .label("Connect")
             .css_classes(["suggested-action"])
@@ -494,13 +494,17 @@ impl ClientView {
         });
         for line in &lines[self.shown.get()..] {
             let mut end = buffer.end_iter();
+            // a line break between lines, none after the last, so the session does not scroll past its end
+            if buffer.char_count() > 0 {
+                buffer.insert(&mut end, "\n");
+            }
             buffer.insert_with_tags_by_name(&mut end, line.marker(), &["hanging", "marker"]);
             let mut end = buffer.end_iter();
             let kind = match line.kind.as_str() {
                 "sent" | "data" | "error" => line.kind.as_str(),
                 _ => "info",
             };
-            buffer.insert_with_tags_by_name(&mut end, &format!("{}\n", line.text), &["hanging", kind]);
+            buffer.insert_with_tags_by_name(&mut end, &line.text, &["hanging", kind]);
         }
         self.shown.set(lines.len());
         if at_end {

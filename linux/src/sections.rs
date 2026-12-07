@@ -108,6 +108,10 @@ impl ListGroup {
 /// Reads a field of an editor dialog
 type Reader = Box<dyn Fn() -> Value>;
 
+/// Checks a dialog's values while they are typed: None lets the accept button go, Some keeps it disabled, with the
+/// reason to show or None
+pub type Ready = Box<dyn Fn(&Values) -> Option<Option<String>>>;
+
 /// Shows the app's state again in a group a section draws itself
 type Refresher = Box<dyn Fn(&SectionContent)>;
 
@@ -119,19 +123,23 @@ pub enum Field {
     Choice(&'static str, &'static str, Vec<(String, String)>),
 }
 
-/// An editor dialog of a list's item: its fields over the item's values, Cancel and the accept button. Accepting
-/// checks the values first and keeps the dialog open with the reason when they do not do
+/// An editor dialog of a list's item: its fields over the item's values, Cancel and the accept button. `ready` keeps
+/// the accept button disabled while the values can not do yet; accepting checks them and keeps the dialog open with
+/// the reason when they do not do
+#[allow(clippy::too_many_arguments)]
 pub fn edit_dialog(
     app: &Rc<App>,
     title: &str,
     accept: &str,
     fields: Vec<Field>,
     values: Values,
+    ready: Option<Ready>,
     check: impl Fn(&Values) -> Option<String> + 'static,
     done: impl Fn(Values) + 'static,
 ) -> adw::Dialog {
     let group = adw::PreferencesGroup::new();
     let mut readers: Vec<(&'static str, Reader)> = Vec::new();
+    let mut fields_changed: Vec<gtk::Widget> = Vec::new();
     let mut first: Option<gtk::Widget> = None;
     for field in fields {
         let text_of = |key: &str| values.get(key).map(forms::shown).unwrap_or_default();
@@ -160,6 +168,7 @@ pub fn edit_dialog(
             }
         };
         row.set_widget_name(key);
+        fields_changed.push(row.clone());
         if first.is_none() {
             first = Some(row.clone());
         }
@@ -211,12 +220,43 @@ pub fn edit_dialog(
     cancel.connect_clicked(move |_| {
         closing.close();
     });
+    let readers = Rc::new(readers);
+    let read_all = {
+        let readers = readers.clone();
+        move |values: &Values| {
+            let mut result = values.clone();
+            for (key, read) in readers.iter() {
+                result.insert(key.to_string(), read());
+            }
+            result
+        }
+    };
+    if let Some(ready) = ready {
+        let ready = Rc::new(ready);
+        let update = {
+            let (error, button, values, read_all) =
+                (error.clone(), accept_button.clone(), values.clone(), read_all.clone());
+            Rc::new(move || {
+                let problem = ready(&read_all(&values));
+                button.set_sensitive(problem.is_none());
+                let reason = problem.flatten();
+                error.set_label(reason.as_deref().unwrap_or(""));
+                error.set_visible(reason.is_some());
+            })
+        };
+        for field in &fields_changed {
+            let update = update.clone();
+            if let Some(entry) = field.downcast_ref::<adw::EntryRow>() {
+                entry.connect_changed(move |_| update());
+            } else if let Some(combo) = field.downcast_ref::<adw::ComboRow>() {
+                combo.connect_selected_notify(move |_| update());
+            }
+        }
+        update();
+    }
     let closing = dialog.clone();
     accept_button.connect_clicked(move |_| {
-        let mut result = values.clone();
-        for (key, read) in &readers {
-            result.insert(key.to_string(), read());
-        }
+        let result = read_all(&values);
         match check(&result) {
             Some(problem) => {
                 error.set_label(&problem);
@@ -379,38 +419,16 @@ impl SectionContent {
                 .unwrap_or(Value::Null);
             let weak = content.app.clone();
             parts.show(groups.clone(), "", || {
-                groups
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|group| {
-                        let expander = adw::ExpanderRow::builder()
-                            .title(group.get("title").and_then(Value::as_str).unwrap_or(""))
-                            .expanded(true)
-                            .build();
-                        for row in group.get("rows").and_then(Value::as_array).into_iter().flatten() {
-                            let label = row.get("label").and_then(Value::as_str).unwrap_or("");
-                            let value = row.get("value").and_then(Value::as_str).unwrap_or("").to_string();
-                            let copy = icon_button("edit-copy-symbolic", words::COPY, label);
-                            let line = adw::ActionRow::builder()
-                                .title(label)
-                                .subtitle(glib::markup_escape_text(&value))
-                                .subtitle_selectable(true)
-                                .css_classes(["property"])
-                                .build();
-                            line.add_suffix(&copy);
-                            let weak = weak.clone();
-                            copy.connect_clicked(move |button| {
-                                button.clipboard().set_text(&value);
-                                if let Some(app) = weak.upgrade() {
-                                    app.toast(words::COPIED);
-                                }
-                            });
-                            expander.add_row(&line);
-                        }
-                        expander.upcast()
-                    })
-                    .collect()
+                // a group of rows for each part, under the section's group with its Copy all
+                let column = gtk::Box::builder()
+                    .orientation(gtk::Orientation::Vertical)
+                    .spacing(18)
+                    .margin_top(6)
+                    .build();
+                for group in groups.as_array().into_iter().flatten() {
+                    column.append(&client_settings_part(group, &weak));
+                }
+                vec![column.upcast()]
             });
         });
     }
@@ -611,6 +629,10 @@ impl SectionContent {
                 Field::Text("Password", "password"),
             ],
             values,
+            Some({
+                let users = users.clone();
+                Box::new(move |values: &Values| forms::check_account_name(&users, index, values))
+            }),
             move |values| forms::check_account(&users, index, values),
             move |values| {
                 if let Some(app) = weak.upgrade() {
@@ -694,6 +716,7 @@ impl SectionContent {
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
             let rules = app.state.borrow().items("script");
+            clear.set_sensitive(!rules.is_empty());
             let target = content.app.clone();
             list.show(json!(rules.clone()), words::SCRIPT_EMPTY, || {
                 rules
@@ -958,6 +981,7 @@ impl SectionContent {
                 Field::Choice("Sign-in", "consent", consents),
             ],
             values,
+            None,
             move |values| forms::check_client(&clients, index, values),
             move |values| {
                 if let Some(app) = weak.upgrade() {
@@ -1089,10 +1113,7 @@ impl SectionContent {
                 .and_then(Value::as_str)
                 .filter(|_| state.server == ServerState::Running)
                 .map(|base| format!("{base}openapi.json"));
-            openapi.set_subtitle(&glib::markup_escape_text(
-                url.as_deref()
-                    .unwrap_or("Turn on the REST API and start the server to open it."),
-            ));
+            openapi.set_subtitle(&glib::markup_escape_text(url.as_deref().unwrap_or(words::OPENAPI_OFF)));
             openapi.set_sensitive(url.is_some());
             document.replace(url);
         });
@@ -1122,6 +1143,46 @@ impl SectionView for SectionContent {
         *kept = refreshers;
         kept.extend(added);
     }
+}
+
+/// A part of the email client settings (incoming, outgoing, account, OAuth): a row a value with Copy, the value after
+/// the restart under one that the restart changes, and a part that only comes with the restart said so
+fn client_settings_part(group: &Value, app: &Weak<App>) -> adw::PreferencesGroup {
+    let part = adw::PreferencesGroup::builder()
+        .title(group.get("title").and_then(Value::as_str).unwrap_or(""))
+        .build();
+    if group.get("pending").and_then(Value::as_bool) == Some(true) {
+        part.set_description(Some(words::AFTER_RESTART_GROUP));
+    }
+    for row in group.get("rows").and_then(Value::as_array).into_iter().flatten() {
+        let label = row.get("label").and_then(Value::as_str).unwrap_or("");
+        let value = row.get("value").and_then(Value::as_str).unwrap_or("").to_string();
+        let mut subtitle = glib::markup_escape_text(&value).to_string();
+        if let Some(after) = row.get("pending").and_then(Value::as_str) {
+            let line = words::AFTER_RESTART.replace("{value}", after);
+            subtitle += &format!(
+                "\n<span size=\"small\" alpha=\"55%\">{}</span>",
+                glib::markup_escape_text(&line)
+            );
+        }
+        let copy = icon_button("edit-copy-symbolic", words::COPY, label);
+        let line = adw::ActionRow::builder()
+            .title(label)
+            .subtitle(subtitle)
+            .subtitle_selectable(true)
+            .css_classes(["property"])
+            .build();
+        line.add_suffix(&copy);
+        let app = app.clone();
+        copy.connect_clicked(move |button| {
+            button.clipboard().set_text(&value);
+            if let Some(app) = app.upgrade() {
+                app.toast(words::COPIED);
+            }
+        });
+        part.add(&line);
+    }
+    part
 }
 
 /// Replaces an item of a list of the draft, or adds one for None
@@ -1174,6 +1235,7 @@ fn edit_rejected(app: &Rc<App>, index: Option<usize>) {
             Field::Text("Reply text", "message"),
         ],
         values,
+        None,
         forms::check_rejected,
         move |values| {
             if let Some(app) = weak.upgrade() {

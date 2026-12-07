@@ -147,9 +147,10 @@ impl Test {
             self.shows(&format!("127.0.0.1:{port}")),
             "Overview shows where IMAP listens",
         );
-        let Some(imap) = descendants::<adw::SpinRow>(main.window.upcast_ref())
+        let Some(imap) = descendants::<adw::ActionRow>(main.window.upcast_ref())
             .into_iter()
             .find(|row| row.title() == "IMAP port")
+            .and_then(|row| descendants::<gtk::SpinButton>(row.upcast_ref()).into_iter().next())
         else {
             self.check(false, "Overview has the IMAP port row");
             return;
@@ -160,10 +161,15 @@ impl Test {
             self.app.state.borrow().changed() && main.restart_bar.reveals_child()
         })
         .await;
-        self.wait("the client settings show the new port", || {
-            self.texts().iter().any(|text| text == &changed.to_string())
+        let after = words::AFTER_RESTART.replace("{value}", &changed.to_string());
+        self.wait("the client settings show the new port after the restart", || {
+            self.texts().iter().any(|text| text.contains(&after))
         })
         .await;
+        self.check(
+            self.texts().iter().any(|text| text.starts_with(&format!("{port}\n"))),
+            "the client settings keep the port the server listens on",
+        );
         self.shot("linux-light-overview-changed").await;
         self.app.run(Command::RestartServer);
         self.wait("Restart applies the change", || {
@@ -176,6 +182,27 @@ impl Test {
         );
         self.wait("the restart bar goes", || !main.restart_bar.reveals_child())
             .await;
+    }
+
+    /// F6: from the sidebar to the section's first control and back
+    async fn next_pane(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Overview);
+        if let Some(row) = main.list.selected_row() {
+            row.grab_focus();
+        }
+        pause(200).await;
+        let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
+        main.next_pane();
+        self.wait("F6 moves to the section", || {
+            focus().is_some_and(|widget| !widget.is_ancestor(&main.list) && widget.is_ancestor(&main.split))
+        })
+        .await;
+        main.next_pane();
+        self.wait("F6 moves back to the sidebar", || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
     }
 
     /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
@@ -242,15 +269,17 @@ impl Test {
             self.check(false, "the dialog has the user name, the password and Add");
             return;
         };
+        self.check(!accept.is_sensitive(), "Add waits for a user name");
         user.set_text("testuser");
         password.set_text("secret");
-        accept.emit_clicked();
-        self.wait("a name that is taken is refused in the dialog", || {
-            self.shows("There is already an account testuser.")
+        let exists = words::ACCOUNT_EXISTS.replace("{name}", "testuser");
+        self.wait("a name that is taken is refused while it is typed", || {
+            self.shows(&exists) && !accept.is_sensitive()
         })
         .await;
         self.shot("linux-light-accounts-sheet").await;
         user.set_text("alice@example.com");
+        self.check(accept.is_sensitive() && !self.shows(&exists), "a free name lets Add go");
         accept.emit_clicked();
         self.wait("Add puts the account in the draft", || {
             self.app.state.borrow().items("users").len() == 2 && dialog().is_none()
@@ -370,6 +399,11 @@ impl Test {
             disconnect.emit_clicked();
         }
         self.wait("Disconnect closes it", || self.shows("Not connected")).await;
+        self.app.client.clear();
+        self.wait("Clear leaves the line that says how to start", || {
+            session() == words::CLIENT_EMPTY
+        })
+        .await;
     }
 
     fn messages_view(&self) -> Option<Rc<crate::messages::MessagesView>> {
@@ -607,6 +641,7 @@ impl Test {
         self.app.set_preferences(json!({ "appearance": "light" }));
         self.wait("the appearance is light", || !adw::StyleManager::default().is_dark())
             .await;
+        self.next_pane().await;
         self.overview().await;
         self.extensions().await;
         self.accounts().await;
@@ -838,6 +873,12 @@ async fn draw_web_view(snapshot: &gtk::Snapshot, view: &webkit::WebView, window:
             }
         }
         ancestor = widget.parent();
+    }
+    // inside the window's one-pixel border, which GTK draws over the window's content after the web views
+    let inside_border = graphene::Rect::new(1.0, 1.0, window.width() as f32 - 2.0, window.height() as f32 - 2.0);
+    match seen.intersection(&inside_border) {
+        Some(inside) => seen = inside,
+        None => return,
     }
     snapshot.push_clip(&seen);
     snapshot.append_texture(&texture, &bounds);

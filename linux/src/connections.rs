@@ -312,12 +312,12 @@ impl ConnectionsView {
         session_bar.append(&clear_closed);
         // what is done to the selected session, in the header bar
         let header_button = |label: &str, icon_name: &str, tooltip: &str| {
-            let labeled = gtk::Button::builder().label(label).tooltip_text(tooltip).build();
-            let icon = gtk::Button::builder()
-                .icon_name(icon_name)
-                .tooltip_text(label)
+            let labeled = gtk::Button::builder()
+                .label(label)
+                .tooltip_text(tooltip)
                 .visible(false)
                 .build();
+            let icon = gtk::Button::builder().icon_name(icon_name).tooltip_text(label).build();
             icon.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches('\u{2026}'))]);
             [labeled, icon]
         };
@@ -345,6 +345,7 @@ impl ConnectionsView {
             .css_classes(["data-table"])
             .build();
         table.update_property(&[gtk::accessible::Property::Label("Sessions")]);
+        let mut columns = Vec::new();
         for (index, (title, text)) in COLUMNS.iter().enumerate() {
             let text = *text;
             let factory = gtk::SignalListItemFactory::new();
@@ -380,6 +381,7 @@ impl ConnectionsView {
                 .expand(index == 1 || index == 5)
                 .build();
             table.append_column(&column);
+            columns.push(column);
         }
         let table_scroll = gtk::ScrolledWindow::builder()
             .child(&table)
@@ -482,11 +484,24 @@ impl ConnectionsView {
             .width_request(300)
             .height_request(300)
             .build();
-        // a narrow section leaves the header bar room for its title: the header buttons become icons
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
+        // the narrow look is the default, so the section never asks for more than a narrow window has: the header
+        // buttons as icons, the log's scope in short words, and the sessions keep to Session, User, State and Started.
+        // A wide section shows the words
+        let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 561px").expect("a condition"));
         for [labeled, icon] in [&inject, &disconnect] {
-            narrow.add_setter(labeled, "visible", Some(&false.to_value()));
-            narrow.add_setter(icon, "visible", Some(&true.to_value()));
+            wide.add_setter(labeled, "visible", Some(&true.to_value()));
+            wide.add_setter(icon, "visible", Some(&false.to_value()));
+        }
+        wide.add_setter(&selected_only, "label", Some(&"Selected session".to_value()));
+        wide.add_setter(&all, "label", Some(&"All sessions".to_value()));
+        root.add_breakpoint(wide);
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
+        for column in columns.iter().filter(|column| {
+            column
+                .title()
+                .is_some_and(|title| ["Mailbox", "TLS", "Address"].contains(&title.as_str()))
+        }) {
+            narrow.add_setter(column, "visible", Some(&false.to_value()));
         }
         root.add_breakpoint(narrow);
 
