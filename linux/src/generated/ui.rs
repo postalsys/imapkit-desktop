@@ -397,6 +397,9 @@ pub mod words {
     pub const PART_DECODED: &str = "Decoded";
     pub const PART_TRUNCATED: &str = "Truncated at 1 MB";
     pub const IMPORT_SAMPLES: &str = "Import sample messages";
+    pub const STRUCTURE_ENVELOPE: &str = "Envelope";
+    pub const SHOW_IN_STRUCTURE: &str = "Show in Structure";
+    pub const CLOSE_INSPECTOR: &str = "Close the inspector";
     pub const STRUCTURE_PROBLEMS_TITLE: &str = "Problems";
     pub const PROBLEM_INFO: &str = "Info";
     pub const PROBLEM_WARNING: &str = "Warning";
