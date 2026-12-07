@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <set>
 
 // GDI+ uses min and max, which NOMINMAX keeps out of the Windows headers
 namespace Gdiplus {
@@ -33,9 +32,6 @@ constexpr int IDM_TRAY_OPEN = 2101;
 // the window is shown once the sidecar said hello (its appearance known), or after this long without
 constexpr UINT_PTR kShowTimer = 1;
 constexpr UINT kShowDelay = 3000;
-// store events come in bursts, the Outbox's count is asked for once they settle
-constexpr UINT_PTR kOutboxTimer = 2;
-constexpr UINT kOutboxDelay = 250;
 
 const wchar_t* kJsonFilter = L"JSON files (*.json)\0*.json\0All files (*.*)\0*.*\0";
 const wchar_t* kMainClass = L"ImapKitDesktopMain";
@@ -46,10 +42,12 @@ Fonts g_fonts;
 Sidebar g_sidebar;
 SectionView g_section;
 AppState g_state;
-// whether a status of the server came in: until then a hello that says it does not run means it is starting
-bool g_statusSeen = false;
-std::set<std::string> g_sessions;
-HMENU g_menus[3] = {};
+// the menus of the menu bar, in order, and their popups
+constexpr struct {
+    const wchar_t* title;
+    gen::Menu menu;
+} kMenus[] = {{L"&File", gen::Menu::File}, {L"&View", gen::Menu::View}, {L"&Help", gen::Menu::Help}};
+HMENU g_menus[std::size(kMenus)] = {};
 int g_showCommand = SW_SHOWDEFAULT;
 bool g_shown = false;
 bool g_closing = false;
@@ -110,7 +108,8 @@ void Paint(HWND hwnd) {
     RECT client;
     GetClientRect(hwnd, &client);
     {
-        look::Canvas canvas(dc, client, look::Glass(), look::Color(look::Role::Mica));
+        // only what needs painting goes through the buffer, the shapes are cut to it
+        look::Canvas canvas(dc, paint.rcPaint, look::Glass(), look::Color(look::Role::Mica));
         int radius = LayerRadius();
         // past the right and bottom edges, so only the top left corner is rounded
         RECT layer = {Sidebar::Width(g_dpi), 0, client.right + radius, client.bottom + radius};
@@ -156,31 +155,36 @@ std::string PreferenceText(const json& value) {
 }
 
 std::wstring TrayTip() {
-    std::wstring tip = gen::words::AppName;
-    tip += L"\n";
-    tip += StateLabel(g_state.server);
-    if (g_state.server == ServerState::Running) {
-        tip += L": IMAP " + std::to_wstring(g_state.status.value("imapPort", 0));
-    }
-    return tip;
+    return std::wstring(gen::words::AppName) + L"\n" + StateLabel(g_state.server) + L": " + g_state.detail;
 }
 
-// the sidebar and the notification area icon after the state changed
+// the sidebar and the notification area icon after the state changed, each only when what it shows did
 void StateChanged() {
     g_sidebar.Update(g_state);
-    TraySetTip(TrayTip());
+    static std::wstring tip;
+    if (std::wstring now = TrayTip(); now != tip) {
+        tip = now;
+        TraySetTip(tip);
+    }
 }
 
+// the server's state and its line, as the sidecar names them (docs/protocol.md, status)
 void ApplyStatus(const json& status) {
-    g_statusSeen = true;
-    g_state.status = status;
-    g_state.error = JsonText(status, "error");
-    if (!g_state.error.empty()) {
-        g_state.server = ServerState::Failed;
-    } else {
-        g_state.server = status.value("running", false) ? ServerState::Running : ServerState::Stopped;
-    }
+    std::string state = JsonString(status, "state");
+    g_state.server = state == "running"    ? ServerState::Running
+                     : state == "starting" ? ServerState::Starting
+                     : state == "failed"   ? ServerState::Failed
+                                           : ServerState::Stopped;
+    g_state.detail = JsonText(status, "detail");
     StateChanged();
+}
+
+void ApplyCounts(const json& counts) {
+    if (counts.is_object()) {
+        g_state.openSessions = counts.value("openSessions", 0);
+        g_state.outboxUnread = counts.value("outboxUnread", 0);
+        StateChanged();
+    }
 }
 
 void ApplyPreferences(const json& preferences) {
@@ -202,43 +206,11 @@ void SetPreferences(const json& changes) {
     });
 }
 
-void RefreshOutbox() {
-    TheSidecar().Call("outboxStatus", json::object(), [](const json& result, const std::string& error) {
-        if (error.empty() && result.is_object()) {
-            g_state.outboxUnread = result.value("unseen", 0);
-            StateChanged();
-        }
-    });
-}
-
-void RefreshSessions() {
-    TheSidecar().Call("sessions", json::object(), [](const json& result, const std::string& error) {
-        if (!error.empty() || !result.is_array()) {
-            return;
-        }
-        g_sessions.clear();
-        for (const json& session : result) {
-            g_sessions.insert(JsonString(session, "id"));
-        }
-        g_state.openSessions = static_cast<int>(g_sessions.size());
-        StateChanged();
-    });
-}
-
 void OnSidecarEvent(const std::string& name, const json& data) {
     if (name == "status") {
         ApplyStatus(data);
-    } else if (name == "session") {
-        std::string id = JsonString(data, "id");
-        if (JsonString(data, "type") == "close") {
-            g_sessions.erase(id);
-        } else if (!id.empty()) {
-            g_sessions.insert(id);
-        }
-        g_state.openSessions = static_cast<int>(g_sessions.size());
-        StateChanged();
-    } else if (name == "store") {
-        SetTimer(g_main, kOutboxTimer, kOutboxDelay, nullptr);
+    } else if (name == "counts") {
+        ApplyCounts(data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }
@@ -249,16 +221,18 @@ void Hello() {
         if (error.empty() && result.is_object()) {
             g_state.version = JsonString(result, "version");
             ApplyPreferences(result.value("preferences", json::object()));
-            const json& status = result.value("status", json::object());
-            // the sidecar starts the server as it starts: not running yet is starting, unless a status said otherwise
-            if (!g_statusSeen && (status.value("running", false) || !JsonString(status, "error").empty())) {
-                ApplyStatus(status);
-            }
-            RefreshSessions();
-            RefreshOutbox();
+            ApplyStatus(result.value("status", json::object()));
+            ApplyCounts(result.value("counts", json::object()));
         }
         ShowMainWindow();
     });
+}
+
+// a start that the sidecar refused, or a sidecar that ended: the state says it could not start, its line why
+void Failed(const std::wstring& why) {
+    g_state.server = ServerState::Failed;
+    g_state.detail = why;
+    StateChanged();
 }
 
 void StartServer() {
@@ -267,11 +241,9 @@ void StartServer() {
     TheSidecar().Call("start", json::object(), [](const json& result, const std::string& error) {
         if (error.empty()) {
             ApplyStatus(result);
-            return;
+        } else {
+            Failed(Widen(error));
         }
-        g_state.server = ServerState::Failed;
-        g_state.error = Widen(error);
-        StateChanged();
     });
 }
 
@@ -280,7 +252,7 @@ void StopServer() {
         if (error.empty()) {
             ApplyStatus(result);
         } else {
-            MessageBoxW(g_main, Widen(error).c_str(), L"Stop failed", MB_ICONERROR);
+            MessageBoxW(g_main, Widen(error).c_str(), gen::words::AppName, MB_ICONERROR);
         }
     });
 }
@@ -322,44 +294,71 @@ std::optional<gen::Command> Resolve(gen::Command command) {
     return std::nullopt;
 }
 
+// `text` with each {name} of `values` filled in
+std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values) {
+    for (const auto& [name, value] : values) {
+        for (size_t at; (at = text.find(name)) != std::wstring::npos;) {
+            text.replace(at, wcslen(name), value);
+        }
+    }
+    return text;
+}
+
+// a question with the button of its action and the one that declines it (Cancel, Later), true for the action
+bool Ask(HWND owner, const wchar_t* title, const std::wstring& text, const wchar_t* action, const wchar_t* decline, PCWSTR icon) {
+    TASKDIALOG_BUTTON buttons[] = {{IDOK, action}, {IDCANCEL, decline}};
+    TASKDIALOGCONFIG dialog = {sizeof(dialog)};
+    dialog.hwndParent = owner;
+    dialog.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    dialog.pszWindowTitle = gen::words::AppName;
+    dialog.pszMainIcon = icon;
+    dialog.pszMainInstruction = title;
+    dialog.pszContent = text.c_str();
+    dialog.cButtons = static_cast<UINT>(std::size(buttons));
+    dialog.pButtons = buttons;
+    dialog.nDefaultButton = IDOK;
+    int pressed = 0;
+    return SUCCEEDED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr)) && pressed == IDOK;
+}
+
 void CheckForUpdates(HWND hwnd) {
     TheSidecar().Call("checkUpdate", json::object(), [hwnd](const json& result, const std::string& error) {
         if (!error.empty()) {
-            MessageBoxW(hwnd, (L"Could not check for updates: " + Widen(error)).c_str(), gen::words::AppName, MB_ICONWARNING);
+            MessageBoxW(hwnd, Words(gen::words::UpdateFailed, {{L"{error}", Widen(error)}}).c_str(), gen::words::AppName, MB_ICONWARNING);
             return;
         }
         std::wstring current = JsonText(result, "current");
         if (!result.value("newer", false)) {
-            MessageBoxW(hwnd, (L"ImapKit Desktop " + current + L" is the latest version.").c_str(), gen::words::AppName, MB_ICONINFORMATION);
+            MessageBoxW(hwnd, Words(gen::words::UpdateLatest, {{L"{current}", current}}).c_str(), gen::words::AppName, MB_ICONINFORMATION);
             return;
         }
-        std::wstring text = L"ImapKit Desktop " + JsonText(result, "latest") + L" is available, you have " + current +
-                            L".\n\nDownload the installer now? Run it to update, your mailboxes and settings are kept.";
-        if (MessageBoxW(hwnd, text.c_str(), gen::words::AppName, MB_ICONINFORMATION | MB_YESNO) == IDYES) {
+        // the sidecar names the installer of this platform, which updates the app in place
+        std::wstring text = Words(gen::words::UpdateAvailable, {{L"{latest}", JsonText(result, "latest")}, {L"{current}", current}});
+        if (Ask(hwnd, text.c_str(), L"", gen::words::Download, gen::words::Later, TD_INFORMATION_ICON)) {
             ShellExecuteW(nullptr, L"open", JsonText(result, "download").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
     });
 }
 
 void ImportMailboxes(HWND hwnd) {
-    std::wstring file = OpenFileDialog(hwnd, L"Import mailboxes", kJsonFilter);
-    if (!file.empty() && MessageBoxW(hwnd, L"Replace every mailbox with the ones in the file? Connected clients are disconnected.", L"Import mailboxes",
-                                     MB_ICONWARNING | MB_OKCANCEL) == IDOK) {
-        TheSidecar().Call("importStorage", {{"file", Narrow(file)}}, ErrorReporter(hwnd, L"Import"));
+    std::wstring file = OpenFileDialog(hwnd, Info(gen::Command::ImportMailboxes).label, kJsonFilter);
+    // Phase 1 has no account picker: the sidecar imports into the first test account
+    if (!file.empty() && Ask(hwnd, gen::words::ImportTitle, Words(gen::words::ImportText, {{L"{account}", L"the first test account"}}),
+                             gen::words::ImportAction, gen::words::Cancel, TD_WARNING_ICON)) {
+        TheSidecar().Call("importStorage", {{"file", Narrow(file)}}, ErrorReporter(hwnd, gen::words::ImportAction));
     }
 }
 
 void ExportMailboxes(HWND hwnd) {
-    std::wstring file = SaveFileDialog(hwnd, L"Export mailboxes", kJsonFilter, L"json", L"mailboxes");
+    std::wstring file = SaveFileDialog(hwnd, Info(gen::Command::ExportMailboxes).label, kJsonFilter, L"json", L"mailboxes");
     if (!file.empty()) {
         TheSidecar().Call("exportStorage", {{"file", Narrow(file)}}, ErrorReporter(hwnd, L"Export"));
     }
 }
 
 void ResetMailboxes(HWND hwnd) {
-    if (MessageBoxW(hwnd, L"Remove every message and folder and start over with the default mailboxes?", L"Reset mailboxes",
-                    MB_ICONWARNING | MB_OKCANCEL) == IDOK) {
-        TheSidecar().Call("reset", json::object(), ErrorReporter(hwnd, L"Reset"));
+    if (Ask(hwnd, gen::words::ResetTitle, gen::words::ResetText, gen::words::ResetAction, gen::words::Cancel, TD_WARNING_ICON)) {
+        TheSidecar().Call("reset", json::object(), ErrorReporter(hwnd, gen::words::ResetAction));
     }
 }
 
@@ -374,10 +373,8 @@ void ThirdPartyNotices(HWND hwnd) {
 }
 
 void About(HWND hwnd) {
-    MessageBoxW(hwnd,
-                L"ImapKit Desktop " APP_VERSION_W L"\n\nA mock IMAP and SMTP server for testing email clients, "
-                L"powered by ImapKit (imapkit.com).",
-                gen::words::AppName, MB_ICONINFORMATION);
+    std::wstring text = std::wstring(gen::words::AppName) + L" " APP_VERSION_W L"\n\n" + gen::words::About;
+    MessageBoxW(hwnd, text.c_str(), gen::words::AppName, MB_ICONINFORMATION);
 }
 
 // Every command of Windows, in one switch without a default: a command added to the table fails the build (C4062 is
@@ -451,29 +448,25 @@ std::wstring KeyText(const gen::Key& key) {
     return text + (name == "period" ? L"." : name == "comma" ? L"," : Widen(name));
 }
 
-// the access keys some items have rather than the first free letter: the word that names them
-const std::map<std::wstring, wchar_t> kPreferredKeys = {{L"Appearance", L'a'}, {L"Show messages as sent", L'm'}};
-
-// the label with an access key: its preferred one, else the first letter of a word that no other item of the menu has
-// (nor keeps for itself, `reserved`), else any free letter
-std::wstring AccessKey(const std::wstring& label, std::wstring& used, const std::wstring& reserved = L"") {
+// the label with an access key: the table's (`key`, a letter that begins a word of it) when it has one, else the first
+// letter of a word that no other item of the menu has nor keeps for itself (`reserved`), else any free letter
+std::wstring AccessKey(const std::wstring& label, std::wstring& used, const std::wstring& reserved, const char* key = nullptr) {
     auto take = [&](size_t at) {
         used += static_cast<wchar_t>(towlower(label[at]));
         return label.substr(0, at) + L"&" + label.substr(at);
     };
     auto taken = [&](size_t at) { return used.find(static_cast<wchar_t>(towlower(label[at]))) != std::wstring::npos; };
-    if (auto preferred = kPreferredKeys.find(label); preferred != kPreferredKeys.end()) {
-        for (size_t at = 0; at < label.size(); at++) {
-            if (towlower(label[at]) == preferred->second && (at == 0 || label[at - 1] == L' ') && !taken(at)) {
-                return take(at);
-            }
+    auto wordStart = [&](size_t at) { return at == 0 || label[at - 1] == L' '; };
+    for (size_t at = 0; key && at < label.size(); at++) {
+        if (towlower(label[at]) == towlower(static_cast<wchar_t>(key[0])) && wordStart(at) && !taken(at)) {
+            return take(at);
         }
     }
     auto free = [&](size_t at) {
         return iswalpha(label[at]) && !taken(at) && reserved.find(static_cast<wchar_t>(towlower(label[at]))) == std::wstring::npos;
     };
     for (size_t at = 0; at < label.size(); at++) {
-        if ((at == 0 || label[at - 1] == L' ') && free(at)) {
+        if (wordStart(at) && free(at)) {
             return take(at);
         }
     }
@@ -492,9 +485,14 @@ void FillMenu(HMENU popup, gen::Menu which) {
         DeleteMenu(popup, 0, MF_BYPOSITION);
     }
     std::map<HMENU, std::wstring> used;
+    // the access keys the table gives the commands of this menu, which no other item takes
     std::wstring reserved;
-    for (const auto& [label, key] : kPreferredKeys) {
-        reserved += key;
+    for (const gen::CommandInfo& info : gen::kCommands) {
+        for (const char* key : {info.accessKey, info.submenuAccessKey}) {
+            if (info.menu == which && key) {
+                reserved += static_cast<wchar_t>(towlower(static_cast<wchar_t>(key[0])));
+            }
+        }
     }
     if (which == gen::Menu::View) {
         // the sections that have a key, so the keys can be found: Overview Ctrl+1 to Client Ctrl+4
@@ -521,7 +519,7 @@ void FillMenu(HMENU popup, gen::Menu which) {
             if (!submenu || wcscmp(submenuTitle, info.submenu) != 0) {
                 submenu = CreatePopupMenu();
                 submenuTitle = info.submenu;
-                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), AccessKey(info.submenu, used[popup], reserved).c_str());
+                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), AccessKey(info.submenu, used[popup], reserved, info.submenuAccessKey).c_str());
             }
             target = submenu;
         }
@@ -530,7 +528,7 @@ void FillMenu(HMENU popup, gen::Menu which) {
         if (info.separatorBefore && GetMenuItemCount(target) > 0 && !afterSeparator) {
             AppendMenuW(target, MF_SEPARATOR, 0, nullptr);
         }
-        std::wstring text = AccessKey(info.label, used[target], reserved);
+        std::wstring text = AccessKey(info.label, used[target], reserved, info.accessKey);
         if (info.key.name) {
             text += L"\t" + KeyText(info.key);
         }
@@ -548,12 +546,10 @@ void FillMenu(HMENU popup, gen::Menu which) {
 
 HMENU BuildMenu() {
     HMENU bar = CreateMenu();
-    const wchar_t* titles[] = {L"&File", L"&View", L"&Help"};
-    const gen::Menu menus[] = {gen::Menu::File, gen::Menu::View, gen::Menu::Help};
-    for (int i = 0; i < 3; i++) {
+    for (size_t i = 0; i < std::size(kMenus); i++) {
         g_menus[i] = CreatePopupMenu();
-        FillMenu(g_menus[i], menus[i]);
-        AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(g_menus[i]), titles[i]);
+        FillMenu(g_menus[i], kMenus[i].menu);
+        AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(g_menus[i]), kMenus[i].title);
     }
     return bar;
 }
@@ -611,7 +607,7 @@ void ShowTrayMenu() {
     // the letters of Open and Exit taken
     std::wstring used = L"ox";
     int id = TrayMenu(g_main, {{IDM_TRAY_OPEN, L"&Open ImapKit Desktop"},
-                               {CommandId(toggle), AccessKey(Info(toggle).label, used)},
+                               {CommandId(toggle), AccessKey(Info(toggle).label, used, L"")},
                                {0, L""},
                                {CommandId(gen::Command::Quit), L"E&xit"}});
     if (id) {
@@ -644,9 +640,7 @@ void OnCreate(HWND hwnd) {
     TheSidecar().onEvent = OnSidecarEvent;
     std::wstring error;
     if (!TheSidecar().Start(hwnd, error)) {
-        g_state.server = ServerState::Failed;
-        g_state.error = error;
-        StateChanged();
+        Failed(error);
         ShowMainWindow();
         MessageBoxW(hwnd, error.c_str(), gen::words::AppName, MB_ICONERROR);
     } else {
@@ -728,10 +722,9 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             // nothing at all over Mica, so it shows
             return reinterpret_cast<LRESULT>(look::Glass() ? GetStockObject(BLACK_BRUSH) : look::Brush(look::Role::Mica));
         case WM_INITMENUPOPUP: {
-            const gen::Menu menus[] = {gen::Menu::File, gen::Menu::View, gen::Menu::Help};
-            for (int i = 0; i < 3; i++) {
+            for (size_t i = 0; i < std::size(kMenus); i++) {
                 if (reinterpret_cast<HMENU>(wParam) == g_menus[i]) {
-                    FillMenu(g_menus[i], menus[i]);
+                    FillMenu(g_menus[i], kMenus[i].menu);
                 }
             }
             return 0;
@@ -740,8 +733,6 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             KillTimer(hwnd, wParam);
             if (wParam == kShowTimer) {
                 ShowMainWindow();
-            } else if (wParam == kOutboxTimer) {
-                RefreshOutbox();
             }
             return 0;
         case WM_SYSCOMMAND:
@@ -795,9 +786,7 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         }
         case WM_SIDECAR_EXIT:
             if (!g_closing) {
-                g_state.server = ServerState::Failed;
-                g_state.error = L"The sidecar ended with code " + std::to_wstring(wParam) + L".";
-                StateChanged();
+                Failed(L"The sidecar ended with code " + std::to_wstring(wParam) + L".");
             }
             return 0;
         case WM_ENDSESSION:
@@ -837,6 +826,11 @@ const wchar_t* StateLabel(ServerState state) {
     return gen::words::StateStopped;
 }
 
+int BadgeCount(const AppState& state, const char* badge) {
+    std::string name = badge ? badge : "";
+    return name == "openSessions" ? state.openSessions : name == "outboxUnread" ? state.outboxUnread : 0;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // --data-dir <folder> keeps the settings and mailboxes there instead of %APPDATA%\ImapKitDesktop
     int argc = 0;
@@ -857,7 +851,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 0;
     }
     g_showCommand = show;
-    // WebView2 and the icons' imaging need a single threaded apartment
+    // COM for the icons' imaging (WIC), single threaded as WebView2 (the previews of Phase 2) needs it
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     // GDI+ draws the shapes over Mica (look::Canvas)
     ULONG_PTR gdiplus = 0;

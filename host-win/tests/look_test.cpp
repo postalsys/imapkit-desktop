@@ -23,7 +23,6 @@ void Mode(bool dark) {
     COLORREF mica = dark ? dark::kMica : light::kMica;
     COLORREF layer = dark ? dark::kLayer : light::kLayer;
     COLORREF stroke = dark ? dark::kLayerStroke : light::kLayerStroke;
-    COLORREF error = dark ? kErrorDark : kErrorLight;
     COLORREF accent = dark ? DarkLinkColor(dark::kAccentLight) : LinkColor(light::kAccentDark);
 
     // words read on the layer and on the sidebar (WCAG AA 4.5 to 1, the text AAA)
@@ -31,7 +30,6 @@ void Mode(bool dark) {
     Check(Contrast(text, mica) >= 7, dark ? "dark: text on Mica" : "text on Mica");
     Check(Contrast(gray, layer) >= 4.5, dark ? "dark: gray text on the layer" : "gray text on the layer");
     Check(Contrast(gray, mica) >= 4.5, dark ? "dark: gray text on Mica" : "gray text on Mica");
-    Check(Contrast(error, mica) >= 4.5 && Contrast(error, layer) >= 4.5, dark ? "dark: error words" : "error words");
 
     // the layer stands apart from Mica, and its edge from both
     Check(layer != mica, dark ? "dark: the layer differs from Mica" : "the layer differs from Mica");
@@ -53,14 +51,17 @@ void Mode(bool dark) {
           dark ? "dark: a button's states differ" : "a button's states differ");
 
     // Start, the accent button: its words read on the accent at rest, under the mouse (90 percent) and pressed (85)
-    for (int alpha : {0xFF, 0xE6, 0xD9}) {
+    for (int alpha : {fill::kAccentRest, fill::kAccentHot, fill::kAccentPressed}) {
         Check(Contrast(TextOnAccent(dark), Over(Argb(alpha, accent), mica)) >= 4.5, dark ? "dark: words on the accent button" : "words on the accent button");
     }
+    // the buttons' lines show on their faces: the standard one's on Mica, the accent one's lower edge on the accent
+    Check(Over(fill::ControlStroke(dark), Over(fill::Button(dark), mica)) != Over(fill::Button(dark), mica), dark ? "dark: a button's line shows" : "a button's line shows");
+    Check(Over(fill::AccentEdge(), accent) != accent && Over(fill::AccentStroke(dark), accent) != accent, dark ? "dark: the accent button's lines show" : "the accent button's lines show");
     // the state's dot shows on Mica (3 to 1), and each state has its own color
-    Status states[] = {Status::Running, Status::Starting, Status::Failed, Status::Stopped};
-    for (Status state : states) {
+    ServerState states[] = {ServerState::Running, ServerState::Starting, ServerState::Failed, ServerState::Stopped};
+    for (ServerState state : states) {
         Check(Contrast(StatusColor(state, dark), mica) >= 3, dark ? "dark: the state's dot shows" : "the state's dot shows");
-        for (Status other : states) {
+        for (ServerState other : states) {
             Check(state == other || StatusColor(state, dark) != StatusColor(other, dark), dark ? "dark: the dots differ" : "the dots differ");
         }
     }

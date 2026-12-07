@@ -10,17 +10,6 @@ const wchar_t* kSectionClass = L"ImapKitDesktopSection";
 // what a section's words may be wide at most, at 96 DPI, so lines stay readable in a wide window
 constexpr int kTextWidth = 640;
 
-// the height `text` takes in `font` when it wraps at `width`
-int TextHeight(HWND window, HFONT font, const std::wstring& text, int width) {
-    HDC dc = GetDC(window);
-    HGDIOBJ old = SelectObject(dc, font);
-    RECT rect = {0, 0, width, 0};
-    DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-    SelectObject(dc, old);
-    ReleaseDC(window, dc);
-    return rect.bottom;
-}
-
 }  // namespace
 
 void SectionView::Create(HWND parent) {
@@ -79,13 +68,13 @@ void SectionView::LayoutChildren() {
     // the window starts 8 pixels into the layer: the words 36 pixels from its left edge and 28 from its top
     int left = Px(28), top = Px(20);
     int width = std::max(Px(120), std::min<int>(Px(kTextWidth), client.right - left - Px(36)));
-    int titleHeight = TextHeight(title_, fonts_.title, GetWindowString(title_), width);
+    int titleHeight = look::TextHeight(title_, fonts_.title, GetWindowString(title_), width);
     MoveWindow(title_, left, top, width, titleHeight, TRUE);
     top += titleHeight + Px(4);
-    int subtitleHeight = TextHeight(subtitle_, fonts_.text, GetWindowString(subtitle_), width);
+    int subtitleHeight = look::TextHeight(subtitle_, fonts_.text, GetWindowString(subtitle_), width);
     MoveWindow(subtitle_, left, top, width, subtitleHeight, TRUE);
     top += subtitleHeight + Px(28);
-    MoveWindow(body_, left, top, width, TextHeight(body_, fonts_.text, GetWindowString(body_), width), TRUE);
+    MoveWindow(body_, left, top, width, look::TextHeight(body_, fonts_.text, GetWindowString(body_), width), TRUE);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -105,18 +94,14 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             {
                 look::Canvas canvas(dc, client, false, look::Color(look::Role::Layer));
                 // F6 brought the keyboard here: Windows 11's focus ring around the section's heading
-                if (view && GetFocus() == hwnd && !(SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+                if (view && GetFocus() == hwnd && look::ShowsFocus(hwnd)) {
                     RECT title, subtitle, ring;
                     GetWindowRect(view->title_, &title);
                     GetWindowRect(view->subtitle_, &subtitle);
                     UnionRect(&ring, &title, &subtitle);
                     MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&ring), 2);
                     InflateRect(&ring, view->Px(8), view->Px(6));
-                    uint32_t ink = look::Argb(255, look::Color(look::Role::Text));
-                    int radius = view->Px(4);
-                    canvas.Stroke(ring, ink, radius);
-                    InflateRect(&ring, -1, -1);
-                    canvas.Stroke(ring, ink, radius - 1);
+                    canvas.FocusRing(ring, view->Px(4));
                 }
             }
             EndPaint(hwnd, &paint);

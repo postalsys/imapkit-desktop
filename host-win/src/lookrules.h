@@ -29,9 +29,7 @@ constexpr COLORREF kMica = RGB(0xF3, 0xF3, 0xF3);
 // the layer the content lies on, over Mica (LayerFillColorDefault), and its edge (CardStrokeColorDefault)
 constexpr COLORREF kLayer = RGB(0xF9, 0xF9, 0xF9);
 constexpr COLORREF kLayerStroke = RGB(0xE5, 0xE5, 0xE5);
-constexpr COLORREF kLine = RGB(0xE0, 0xE0, 0xE0);
-// the accent when Windows names none: Windows 11's default blue, and its darker step that links are drawn in
-constexpr COLORREF kAccent = RGB(0x00, 0x78, 0xD4);
+// the darker step of Windows 11's default blue, the accent in light when Windows names none
 constexpr COLORREF kAccentDark = RGB(0x00, 0x5F, 0xB8);
 }  // namespace light
 
@@ -42,27 +40,27 @@ constexpr COLORREF kGrayText = RGB(0xC5, 0xC5, 0xC5);
 constexpr COLORREF kMica = RGB(0x20, 0x20, 0x20);
 constexpr COLORREF kLayer = RGB(0x27, 0x27, 0x27);
 constexpr COLORREF kLayerStroke = RGB(0x1C, 0x1C, 0x1C);
-constexpr COLORREF kLine = RGB(0x3D, 0x3D, 0x3D);
 // the accent's lighter step when Windows names none (Windows' blue), the color links are drawn in
 constexpr COLORREF kAccentLight = RGB(0x4C, 0xC2, 0xFF);
 }  // namespace dark
 
-// words that say something went wrong: Windows' red, lightened in dark (WinUI's critical colors)
+// Windows' red, lightened in dark (WinUI's critical colors): the dot of a server that could not start
 constexpr COLORREF kErrorLight = RGB(0xC4, 0x2B, 0x1C);
 constexpr COLORREF kErrorDark = RGB(0xFF, 0x99, 0xA4);
 
-// the dot of the server's state, WinUI's status colors: success, caution, critical, and a quiet gray for stopped
-enum class Status { Running, Starting, Failed, Stopped };
+// the server's state, as the sidecar names it (docs/protocol.md, status)
+enum class ServerState { Starting, Running, Stopped, Failed };
 
-inline COLORREF StatusColor(Status status, bool dark) {
-    switch (status) {
-        case Status::Running:
+// the dot of the server's state, WinUI's status colors: success, caution, critical, and a quiet gray for stopped
+inline COLORREF StatusColor(ServerState state, bool dark) {
+    switch (state) {
+        case ServerState::Running:
             return dark ? RGB(0x6C, 0xCB, 0x5F) : RGB(0x0F, 0x7B, 0x0F);
-        case Status::Starting:
+        case ServerState::Starting:
             return dark ? RGB(0xFC, 0xE1, 0x00) : RGB(0x9D, 0x5D, 0x00);
-        case Status::Failed:
+        case ServerState::Failed:
             return dark ? kErrorDark : kErrorLight;
-        case Status::Stopped:
+        case ServerState::Stopped:
             return dark ? RGB(0x9D, 0x9D, 0x9D) : RGB(0x7A, 0x7A, 0x7A);
     }
     return 0;
@@ -135,6 +133,19 @@ inline uint32_t ButtonPressed(bool dark) {
 inline uint32_t ButtonEdge(bool dark) {
     return dark ? Argb(0x17, RGB(0xFF, 0xFF, 0xFF)) : Argb(0x29, RGB(0, 0, 0));
 }
+// a standard control's faint line around it (ControlStrokeColorDefault)
+inline uint32_t ControlStroke(bool dark) {
+    return dark ? Argb(0x12, RGB(0xFF, 0xFF, 0xFF)) : Argb(0x0F, RGB(0, 0, 0));
+}
+// an accent button's line around it, and its darker lower edge (ControlStrokeColorOnAccent)
+inline uint32_t AccentStroke(bool dark) {
+    return dark ? Argb(0x14, RGB(0, 0, 0)) : Argb(0x14, RGB(0xFF, 0xFF, 0xFF));
+}
+inline uint32_t AccentEdge() {
+    return Argb(0x66, RGB(0, 0, 0));
+}
+// an accent button's face at rest, under the mouse and pressed: the accent in these opacities
+constexpr int kAccentRest = 0xFF, kAccentHot = 0xE6, kAccentPressed = 0xD9;
 }  // namespace fill
 
 }  // namespace look
