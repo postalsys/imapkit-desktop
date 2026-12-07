@@ -95,6 +95,12 @@ inline COLORREF DarkLinkColor(COLORREF accentLight) {
     return Contrast(accentLight, dark::kLayer) >= 4.5 ? accentLight : dark::kAccentLight;
 }
 
+// the words on an accent button (WinUI's TextOnAccentFillColorPrimary): white on the darker accent of light, black on
+// the lighter one of dark
+inline COLORREF TextOnAccent(bool dark) {
+    return dark ? RGB(0, 0, 0) : RGB(0xFF, 0xFF, 0xFF);
+}
+
 // a color with an opacity, for what is drawn over Mica (WinUI's translucent fills): 0xAARRGGBB, as GDI+ takes it
 constexpr uint32_t Argb(int alpha, COLORREF color) {
     return (static_cast<uint32_t>(alpha) << 24) | (static_cast<uint32_t>(GetRValue(color)) << 16) |

@@ -206,6 +206,9 @@ private:
     std::vector<Row> rows_;
     int hot_ = -1;
     bool buttonHot_ = false;
+    // whether the mouse gave the list or the button the keyboard focus: no focus ring then
+    bool listPointer_ = false;
+    bool buttonPointer_ = false;
     int selectedRow_ = -1;
     gen::Section selected_ = gen::Section::Overview;
     ServerState server_ = ServerState::Starting;

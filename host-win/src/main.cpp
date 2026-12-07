@@ -451,13 +451,27 @@ std::wstring KeyText(const gen::Key& key) {
     return text + (name == "period" ? L"." : name == "comma" ? L"," : Widen(name));
 }
 
-// the label with an access key: the first letter of a word that no other item of the menu has, else any free letter
-std::wstring AccessKey(const std::wstring& label, std::wstring& used) {
+// the access keys some items have rather than the first free letter: the word that names them
+const std::map<std::wstring, wchar_t> kPreferredKeys = {{L"Appearance", L'a'}, {L"Show messages as sent", L'm'}};
+
+// the label with an access key: its preferred one, else the first letter of a word that no other item of the menu has
+// (nor keeps for itself, `reserved`), else any free letter
+std::wstring AccessKey(const std::wstring& label, std::wstring& used, const std::wstring& reserved = L"") {
     auto take = [&](size_t at) {
         used += static_cast<wchar_t>(towlower(label[at]));
         return label.substr(0, at) + L"&" + label.substr(at);
     };
-    auto free = [&](size_t at) { return iswalpha(label[at]) && used.find(static_cast<wchar_t>(towlower(label[at]))) == std::wstring::npos; };
+    auto taken = [&](size_t at) { return used.find(static_cast<wchar_t>(towlower(label[at]))) != std::wstring::npos; };
+    if (auto preferred = kPreferredKeys.find(label); preferred != kPreferredKeys.end()) {
+        for (size_t at = 0; at < label.size(); at++) {
+            if (towlower(label[at]) == preferred->second && (at == 0 || label[at - 1] == L' ') && !taken(at)) {
+                return take(at);
+            }
+        }
+    }
+    auto free = [&](size_t at) {
+        return iswalpha(label[at]) && !taken(at) && reserved.find(static_cast<wchar_t>(towlower(label[at]))) == std::wstring::npos;
+    };
     for (size_t at = 0; at < label.size(); at++) {
         if ((at == 0 || label[at - 1] == L' ') && free(at)) {
             return take(at);
@@ -478,6 +492,23 @@ void FillMenu(HMENU popup, gen::Menu which) {
         DeleteMenu(popup, 0, MF_BYPOSITION);
     }
     std::map<HMENU, std::wstring> used;
+    std::wstring reserved;
+    for (const auto& [label, key] : kPreferredKeys) {
+        reserved += key;
+    }
+    if (which == gen::Menu::View) {
+        // the sections that have a key, so the keys can be found: Overview Ctrl+1 to Client Ctrl+4
+        for (size_t i = 0; i < std::size(gen::kSections); i++) {
+            const gen::SectionInfo& section = gen::kSections[i];
+            if (section.key.name) {
+                std::wstring text = AccessKey(section.title, used[popup], reserved) + L"\t" + KeyText(section.key);
+                AppendMenuW(popup, MF_STRING, static_cast<UINT_PTR>(kSectionBase + static_cast<int>(i)), text.c_str());
+            }
+        }
+        if (GetMenuItemCount(popup) > 0) {
+            AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        }
+    }
     HMENU submenu = nullptr;
     const wchar_t* submenuTitle = nullptr;
     for (const gen::CommandInfo& info : gen::kCommands) {
@@ -490,14 +521,16 @@ void FillMenu(HMENU popup, gen::Menu which) {
             if (!submenu || wcscmp(submenuTitle, info.submenu) != 0) {
                 submenu = CreatePopupMenu();
                 submenuTitle = info.submenu;
-                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), AccessKey(info.submenu, used[popup]).c_str());
+                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), AccessKey(info.submenu, used[popup], reserved).c_str());
             }
             target = submenu;
         }
-        if (info.separatorBefore && GetMenuItemCount(target) > 0) {
+        // the first command after the sections has their separator already
+        bool afterSeparator = GetMenuItemCount(target) > 0 && (GetMenuState(target, static_cast<UINT>(GetMenuItemCount(target) - 1), MF_BYPOSITION) & MF_SEPARATOR);
+        if (info.separatorBefore && GetMenuItemCount(target) > 0 && !afterSeparator) {
             AppendMenuW(target, MF_SEPARATOR, 0, nullptr);
         }
-        std::wstring text = AccessKey(info.label, used[target]);
+        std::wstring text = AccessKey(info.label, used[target], reserved);
         if (info.key.name) {
             text += L"\t" + KeyText(info.key);
         }
