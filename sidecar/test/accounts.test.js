@@ -41,10 +41,10 @@ describe('test accounts', () => {
         // without an account the first one is meant
         assert.deepStrictEqual(await paths(), await paths('testuser'));
         assert.deepStrictEqual(
-            (await sidecar.call('accounts')).map(account => [account.user, account.address]),
+            (await sidecar.call('accounts')).map(account => [account.user, account.address, account.draftsPath, account.trashPath]),
             [
-                ['testuser', 'testuser@imapkit.local'],
-                ['alice', 'alice@imapkit.local']
+                ['testuser', 'testuser@imapkit.local', 'Drafts', 'Trash'],
+                ['alice', 'alice@imapkit.local', 'Drafts', 'Trash']
             ]
         );
     });

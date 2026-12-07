@@ -87,8 +87,20 @@ describe('sidecar features', () => {
         await sidecar.call('createMailbox', { name: 'zeta' });
         await sidecar.call('createMailbox', { name: 'Alpha' });
         await sidecar.call('createMailbox', { parent: 'Alpha', name: 'Child' });
-        const paths = (await sidecar.call('mailboxes')).map(folder => folder.path);
-        assert.deepStrictEqual(paths, ['INBOX', 'Drafts', 'Sent', 'Junk', 'Trash', 'Alpha', 'Alpha/Child', 'zeta']);
+        const folders = await sidecar.call('mailboxes');
+        assert.deepStrictEqual(
+            folders.map(folder => [folder.path, folder.depth, folder.icon]),
+            [
+                ['INBOX', 0, 'mail_inbox'],
+                ['Drafts', 0, 'drafts'],
+                ['Sent', 0, 'send'],
+                ['Junk', 0, 'mail_prohibited'],
+                ['Trash', 0, 'delete'],
+                ['Alpha', 0, 'folder'],
+                ['Alpha/Child', 1, 'folder'],
+                ['zeta', 0, 'folder']
+            ]
+        );
         for (const path of ['Alpha/Child', 'Alpha', 'zeta']) {
             await sidecar.call('deleteMailbox', { path });
         }

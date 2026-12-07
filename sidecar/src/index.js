@@ -16,7 +16,7 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import imapkit, { quirks, validateStorage } from 'imapkit';
-import { MailServer } from './mail-server.js';
+import { MailServer, specialPath } from './mail-server.js';
 import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
@@ -189,15 +189,15 @@ async function replaceStorage(storage, account) {
     return server.status();
 }
 
-/**
- * Finds the Trash mailbox, deleted messages go there first like in Outlook Express
- *
- * @return {String|null} path
- */
-function trashPath() {
-    const trash = server.control.listMailboxes().find(mailbox => (mailbox.specialUse || []).includes('\\Trash'));
-    return trash ? trash.path : null;
-}
+// the icons of shell/icons for the special folders, the rest are folder (and INBOX is mail_inbox)
+const FOLDER_ICONS = {
+    '\\Sent': 'send',
+    '\\Drafts': 'drafts',
+    '\\Trash': 'delete',
+    '\\Junk': 'mail_prohibited',
+    '\\Archive': 'archive',
+    '\\All': 'archive'
+};
 
 /**
  * A mailbox as the folder tree shows it
@@ -207,6 +207,7 @@ function trashPath() {
  */
 function folderInfo(mailbox) {
     const cut = mailbox.path.lastIndexOf(mailbox.delimiter);
+    const specialUse = (mailbox.specialUse || [])[0] || null;
     return {
         path: mailbox.path,
         // INBOX is the one name the server keeps in upper case, a mail client shows it as Inbox
@@ -215,7 +216,8 @@ function folderInfo(mailbox) {
         delimiter: mailbox.delimiter,
         messages: mailbox.messages,
         unseen: mailbox.unseen,
-        specialUse: (mailbox.specialUse || [])[0] || null,
+        specialUse,
+        icon: mailbox.path.toUpperCase() === 'INBOX' ? 'mail_inbox' : FOLDER_ICONS[specialUse] || 'folder',
         selectable: mailbox.selectable,
         // the GUI keeps INBOX in place, DELETE of INBOX is refused and RENAME of it moves its messages
         canRename: mailbox.path !== 'INBOX',
@@ -229,7 +231,7 @@ const FOLDER_ORDER = ['\\Drafts', '\\Templates', '\\Sent', '\\Archive', '\\Junk'
 
 /**
  * Orders folders for the folder tree: at every level Inbox, then the special folders, then the rest by name.
- * Subfolders come right after their parent
+ * Subfolders come right after their parent, each folder gets its `depth` in the tree
  *
  * @param {Array} folders Folders of folderInfo()
  * @return {Array} folders
@@ -249,18 +251,19 @@ function sortFolders(folders) {
         byParent.set(folder.parent, siblings);
     }
     const sorted = [];
-    const visit = parent => {
+    const visit = (parent, depth) => {
         const siblings = (byParent.get(parent) || []).sort(
             (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
         );
         for (const folder of siblings) {
-            sorted.push(folder);
-            visit(folder.path);
+            sorted.push(Object.assign(folder, { depth }));
+            visit(folder.path, depth + 1);
         }
     };
-    visit(null);
-    // folders whose parent is not listed (a \\Noselect level that LIST left out) go at the end, nothing is lost
-    return sorted.concat(folders.filter(folder => !sorted.includes(folder)));
+    visit(null, 0);
+    // folders whose parent is not listed (a \\Noselect level that LIST left out) go at the end at the top level,
+    // nothing is lost
+    return sorted.concat(folders.filter(folder => !sorted.includes(folder)).map(folder => Object.assign(folder, { depth: 0 })));
 }
 
 /**
@@ -437,7 +440,7 @@ const methods = {
         if (params.path === OUTBOX) {
             return outbox.remove(params.uids);
         }
-        const trash = trashPath();
+        const trash = specialPath(server.control.listMailboxes(), '\\Trash');
         if (trash && trash !== params.path) {
             return server.control.moveMessages(params.path, params.uids, trash);
         }
