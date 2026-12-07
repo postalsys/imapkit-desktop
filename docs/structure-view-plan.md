@@ -89,8 +89,8 @@ Wire mode, hints on (dim labels):
 | multipart/*       | #5B6470                  | #9AA4B0                  | chip, type token (no bar) |
 | strings (Wire)    | ink                      | ink                      |                           |
 | numbers (Wire)    | #0B5394                  | #9CC8FF                  |                           |
-| NIL (Wire)        | ink at 45%               | ink at 45%               |                           |
-| hints             | ink at 45%, italic       | ink at 45%, italic       |                           |
+| NIL (Wire)        | #6A6E75                  | #9EA3AA                  | quiet, still AA           |
+| hints             | #6A6E75, italic          | #9EA3AA, italic          | quiet, still AA           |
 | matching brackets | accent background at 18% | accent background at 25% |                           |
 
 The values are a starting point. The UX review checks contrast on all three platforms in both themes, and the final values go into `shell/ui.toml` (`[colors.structure]`), so `scripts/gen-shells.mjs` writes them into each shell.
