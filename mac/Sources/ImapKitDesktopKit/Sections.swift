@@ -772,7 +772,12 @@ final class SectionContent: NSObject {
             boxes.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for group in groups {
                 let pending = group["pending"] as? Bool == true
-                let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil)
+                // with two or more test accounts, the Account group picks whose user name and password show
+                let accounts = app.overview?["accounts"] as? [String] ?? []
+                let picker = group["id"] as? String == "account" && accounts.count > 1
+                    ? Self.accountPicker(accounts, shown: app.overview?["account"] as? String) { [weak app] name in app?.overviewAccount = name }
+                    : nil
+                let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil, accessory: picker)
                 box.heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
                 box.heading.textColor = .secondaryLabelColor
                 if pending { box.descriptionLabel?.textColor = .tertiaryLabelColor }
@@ -783,6 +788,22 @@ final class SectionContent: NSObject {
                 box.widthAnchor.constraint(equalTo: boxes.widthAnchor).isActive = true
             }
         }
+    }
+
+    /// The Account group's pop-up of the test accounts
+    private static func accountPicker(_ accounts: [String], shown: String?, choose: @escaping (String) -> Void) -> NSPopUpButton {
+        let popup = NSPopUpButton()
+        popup.controlSize = .small
+        popup.addItems(withTitles: accounts)
+        popup.selectItem(withTitle: shown ?? accounts[0])
+        popup.setAccessibilityLabel("Account")
+        popup.toolTip = "Whose user name and password show and go into Copy all"
+        let target = ClosureTarget.attached(to: popup) { [weak popup] in
+            if let name = popup?.titleOfSelectedItem { choose(name) }
+        }
+        popup.target = target
+        popup.action = #selector(ClosureTarget.run)
+        return popup
     }
 
     private static func clientSettingRow(_ row: [String: Any]) -> RowView {

@@ -17,7 +17,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = Words.appName
-        window.minSize = NSSize(width: 760, height: 480)
+        window.minSize = NSSize(width: 720, height: 500)
         window.setFrameAutosaveName("MainWindow")
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
@@ -25,8 +25,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.delegate = self
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 210
-        sidebarItem.maximumThickness = 300
+        sidebarItem.minimumThickness = 220
+        sidebarItem.maximumThickness = 280
         sidebarItem.canCollapse = true
         split.addSplitViewItem(sidebarItem)
         let contentItem = NSSplitViewItem(viewController: content)
@@ -39,17 +39,25 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         toolbar.displayMode = .iconOnly
         toolbar.delegate = self
         window.toolbar = toolbar
-        // the split view controller sized the window to fit its minimum; the first start opens it at its full size
+        // the split view controller sized the window to fit its minimum; the first start opens it at 1280 x 800 where
+        // that is at most 85% of the screen, else at 1040 x 700
         if !window.setFrameUsingName("MainWindow") {
-            window.setContentSize(NSSize(width: 1040, height: 700))
+            window.setContentSize(Self.firstSize(window.screen ?? NSScreen.main))
             window.center()
         }
+        split.splitView.setPosition(220, ofDividerAt: 0)
         sidebar.onSelect = { [weak self] section in self?.show(section) }
         select(.overview)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The size of a first start: 1280 x 800 where it takes at most 85% of the screen's visible area
+    static func firstSize(_ screen: NSScreen?) -> NSSize {
+        let visible = screen?.visibleFrame.size ?? .zero
+        return visible.width * 0.85 >= 1280 && visible.height * 0.85 >= 800 ? NSSize(width: 1280, height: 800) : NSSize(width: 1040, height: 700)
+    }
 
     // MARK: toolbar
 
@@ -279,17 +287,22 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 }
 
-/// The split of the window. A sidebar that collapsed because the window got narrow comes back when the window is wide
-/// enough again, as in Mail; one the user hid (the toolbar's button, View > Hide Sidebar) stays hidden
+/// The split of the window. The sidebar folds away below a window of about 920 points and comes back above it, as in
+/// Mail; one the user hid (the toolbar's button, View > Hide Sidebar) stays hidden, one the user showed in a narrow
+/// window stays until the window narrows again
 @MainActor
 final class MainSplitController: NSSplitViewController {
-    /// the window's width from which a sidebar that the narrowing hid shows again
-    static let roomForSidebar: CGFloat = 900
+    /// the window's width under which the sidebar folds away, with 16 points between folding and coming back
+    static let foldBelow: CGFloat = 912
+    static let showFrom: CGFloat = 928
     private var hiddenByUser = false
+    private var foldedByWidth = false
+    private var lastWidth: CGFloat = 0
 
     override func toggleSidebar(_ sender: Any?) {
         let item = splitViewItems.first
         hiddenByUser = !(item?.isCollapsed ?? true)
+        foldedByWidth = false
         super.toggleSidebar(sender)
     }
 
@@ -303,9 +316,16 @@ final class MainSplitController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        guard let item = splitViewItems.first, item.isCollapsed, !hiddenByUser,
-              (view.window?.frame.width ?? 0) >= Self.roomForSidebar else { return }
-        item.animator().isCollapsed = false
+        guard let item = splitViewItems.first, let width = view.window?.frame.width, width != lastWidth else { return }
+        let narrowing = width < lastWidth
+        lastWidth = width
+        if narrowing, width < Self.foldBelow, !item.isCollapsed {
+            foldedByWidth = true
+            item.animator().isCollapsed = true
+        } else if !narrowing, width >= Self.showFrom, item.isCollapsed, foldedByWidth, !hiddenByUser {
+            foldedByWidth = false
+            item.animator().isCollapsed = false
+        }
     }
 }
 

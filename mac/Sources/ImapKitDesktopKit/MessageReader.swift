@@ -12,7 +12,7 @@ enum ReaderMode: Int {
 
 @MainActor
 final class MessageReader: NSObject {
-    let view = NSView()
+    let view = LayoutView()
     let preview = MessagePreview()
     let structure = StructureView()
     let sourcePreview = MessagePreview()
@@ -30,6 +30,23 @@ final class MessageReader: NSObject {
     /// Copy BODYSTRUCTURE, an icon at the bar's trailing edge so the switcher stays centered in a narrow pane
     private let copyBodystructure = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: Words.copyBodystructure) ?? NSImage(),
                                              target: nil, action: nil)
+    /// the message actions (read, flag, move, delete, save), given by the section, at the bar's leading edge
+    private let actions = NSStackView()
+    /// Source's Wrap lines, at the bar's trailing edge while the source shows
+    let wrapLines = NSButton(checkboxWithTitle: "Wrap lines", target: nil, action: nil)
+    /// focus mode: the button at the end of the bar, and the line over it with the way back and the place in the list
+    let expandButton = NSButton(image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Focus on message") ?? NSImage(),
+                                target: nil, action: nil)
+    private let navigation = NSStackView()
+    let backButton = NSButton(title: "", target: nil, action: nil)
+    private let position = NSTextField(labelWithString: "")
+    private let upButton = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "Previous message") ?? NSImage(), target: nil, action: nil)
+    private let downButton = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Next message") ?? NSImage(), target: nil, action: nil)
+    var onBack: (() -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onFocus: (() -> Void)?
+    /// the source document of the sidecar, shown with line numbers as Wrap lines says
+    private var sourceHtml = ""
     /// the message whose structure and source are shown, so a switch back and forth loads them once
     private var structureOf: (String, Int)?
     private var sourceOf: (String, Int)?
@@ -57,9 +74,10 @@ final class MessageReader: NSObject {
         emptyLabel.alignment = .center
 
         fromLabel.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
-        fromLabel.lineBreakMode = .byTruncatingTail
+        // the address goes on a line of its own when it does not fit beside the name, it is never cut off (showSender)
+        fromLabel.lineBreakMode = .byCharWrapping
         fromLabel.isSelectable = true
-        fromLabel.maximumNumberOfLines = 1
+        fromLabel.maximumNumberOfLines = 0
         fromLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subjectLabel.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .regular)
         subjectLabel.isSelectable = true
@@ -69,6 +87,17 @@ final class MessageReader: NSObject {
         details.alignment = .leading
         details.spacing = 2
 
+        // the header's lines wrap at the pane's width as it is now (a label keeps the width it first wrapped at), and
+        // the sender's address moves beside or under the name
+        view.onLayout = { [weak self] _ in
+            guard let self else { return }
+            let width = self.headerWidth
+            guard width != self.senderWidth else { return }
+            for label in [self.fromLabel, self.subjectLabel] + self.details.arrangedSubviews.compactMap({ $0 as? NSTextField }) {
+                label.preferredMaxLayoutWidth = width
+            }
+            self.showSender()
+        }
         let lines = NSStackView(views: [fromLabel, subjectLabel, details])
         lines.orientation = .vertical
         lines.alignment = .leading
@@ -82,6 +111,8 @@ final class MessageReader: NSObject {
         header.spacing = 10
         header.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         avatar.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        // the lines take the header's width (headerWidth), they do not hug their text
+        lines.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -72).isActive = true
         avatar.heightAnchor.constraint(equalToConstant: 34).isActive = true
         header.setAccessibilityElement(true)
         header.setAccessibilityRole(.group)
@@ -121,22 +152,75 @@ final class MessageReader: NSObject {
         copyBodystructure.toolTip = "\(Words.copyBodystructure), as a FETCH sends it"
         copyBodystructure.setAccessibilityLabel(Words.copyBodystructure)
         copyBodystructure.onClick { [weak self] in copyToClipboard(self?.structure.bodystructure ?? "") }
-        let modeLine = SeparatorLine()
-        for item in [modeSwitcher, copyBodystructure, modeLine] as [NSView] {
-            item.translatesAutoresizingMaskIntoConstraints = false
-            modeBar.addSubview(item)
-        }
         modeSwitcher.controlSize = .small
+        actions.spacing = 0
+        wrapLines.controlSize = .small
+        wrapLines.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        wrapLines.state = .on
+        wrapLines.toolTip = "Wrap long lines; a marker shows where a line goes on"
+        wrapLines.onClick { [weak self] in self?.showSource() }
+        for button in [expandButton, upButton, downButton] {
+            button.bezelStyle = .texturedRounded
+            button.showsBorderOnlyWhileMouseInside = true
+            button.imagePosition = .imageOnly
+        }
+        expandButton.toolTip = "Focus on message"
+        expandButton.onClick { [weak self] in self?.onFocus?() }
+        upButton.toolTip = "Previous message (Up)"
+        upButton.onClick { [weak self] in self?.onStep?(-1) }
+        downButton.toolTip = "Next message (Down)"
+        downButton.onClick { [weak self] in self?.onStep?(1) }
+        backButton.bezelStyle = .texturedRounded
+        backButton.showsBorderOnlyWhileMouseInside = true
+        backButton.toolTip = "Back to the list (Esc)"
+        backButton.onClick { [weak self] in self?.onBack?() }
+        position.textColor = .secondaryLabelColor
+        position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        navigation.setViews([backButton, position, upButton, downButton], in: .leading)
+        navigation.spacing = 6
+        navigation.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 0, right: 10)
+        navigation.isHidden = true
+        let trailing = NSStackView(views: [wrapLines, copyBodystructure, expandButton])
+        trailing.spacing = 4
+        let bar = NSView()
+        for item in [actions, modeSwitcher, trailing] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            bar.addSubview(item)
+        }
+        // the switcher is centered when there is room, else it keeps clear of the actions and the buttons at the end
+        let centered = modeSwitcher.centerXAnchor.constraint(equalTo: bar.centerXAnchor)
+        centered.priority = .defaultHigh - 1
+        // the gaps between them give way below the priority of a window resize: the bar never holds the window wider,
+        // a narrower section changes the layout instead (MessagesLayout)
+        func gap(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
+            constraint.priority = NSLayoutConstraint.Priority(490)
+            return constraint
+        }
         NSLayoutConstraint.activate([
-            modeSwitcher.topAnchor.constraint(equalTo: modeBar.topAnchor, constant: 8),
-            modeSwitcher.centerXAnchor.constraint(equalTo: modeBar.centerXAnchor),
-            modeSwitcher.leadingAnchor.constraint(greaterThanOrEqualTo: modeBar.leadingAnchor, constant: 10),
-            copyBodystructure.centerYAnchor.constraint(equalTo: modeSwitcher.centerYAnchor),
-            copyBodystructure.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor, constant: -10),
-            modeLine.topAnchor.constraint(equalTo: modeSwitcher.bottomAnchor, constant: 8),
-            modeLine.leadingAnchor.constraint(equalTo: modeBar.leadingAnchor),
-            modeLine.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor),
-            modeLine.bottomAnchor.constraint(equalTo: modeBar.bottomAnchor),
+            actions.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 6),
+            actions.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            modeSwitcher.topAnchor.constraint(equalTo: bar.topAnchor, constant: 8),
+            modeSwitcher.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
+            centered,
+            gap(modeSwitcher.leadingAnchor.constraint(greaterThanOrEqualTo: actions.trailingAnchor, constant: 8)),
+            gap(trailing.leadingAnchor.constraint(greaterThanOrEqualTo: modeSwitcher.trailingAnchor, constant: 8)),
+            trailing.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -6),
+            trailing.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+        ])
+        let modeLine = SeparatorLine()
+        let barStack = NSStackView(views: [navigation, bar, modeLine])
+        barStack.orientation = .vertical
+        barStack.spacing = 0
+        for item in [navigation, bar, modeLine] as [NSView] {
+            item.widthAnchor.constraint(equalTo: barStack.widthAnchor).isActive = true
+        }
+        barStack.translatesAutoresizingMaskIntoConstraints = false
+        modeBar.addSubview(barStack)
+        NSLayoutConstraint.activate([
+            barStack.topAnchor.constraint(equalTo: modeBar.topAnchor),
+            barStack.leadingAnchor.constraint(equalTo: modeBar.leadingAnchor),
+            barStack.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor),
+            barStack.bottomAnchor.constraint(equalTo: modeBar.bottomAnchor),
         ])
 
         let line = SeparatorLine()
@@ -194,6 +278,23 @@ final class MessageReader: NSObject {
         updateMode()
     }
 
+    /// The message actions of the section, at the bar's leading edge
+    func setActions(_ buttons: [NSView]) {
+        actions.setViews(buttons, in: .leading)
+    }
+
+    /// The line over the bar: `back` is the way back ("‹ Inbox"), `position` the place in the list ("3 of 12") with
+    /// the steps up and down; nil hides them
+    func setNavigation(back: String?, position: String?, focus: Bool) {
+        navigation.isHidden = back == nil
+        backButton.title = back ?? ""
+        self.position.stringValue = position ?? ""
+        for item in [self.position, upButton, downButton] as [NSView] { item.isHidden = position == nil }
+        expandButton.image = NSImage(systemSymbolName: focus ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                                     accessibilityDescription: focus ? "Leave focus" : "Focus on message")
+        expandButton.toolTip = focus ? "Leave focus (Esc)" : "Focus on message (\u{21E7}\u{2318}\u{21A9})"
+    }
+
     /// Shows the message, its structure or its source, loading what the open message has not loaded yet
     func setMode(_ mode: ReaderMode) {
         self.mode = mode
@@ -215,6 +316,7 @@ final class MessageReader: NSObject {
         sourcePreview.view.isHidden = !open || mode != .source
         copyBodystructure.isHidden = mode != .structure
         copyBodystructure.isEnabled = !structure.bodystructure.isEmpty
+        wrapLines.isHidden = mode != .source
     }
 
     private func loadMode() {
@@ -227,7 +329,8 @@ final class MessageReader: NSObject {
         }
         if mode == .source {
             load("messageSource", uid: uid, loaded: &sourceOf) { [weak self] data in
-                self?.sourcePreview.show(data["sourceHtml"] as? String ?? "")
+                self?.sourceHtml = data["sourceHtml"] as? String ?? ""
+                self?.showSource()
             }
         }
     }
@@ -246,6 +349,11 @@ final class MessageReader: NSObject {
             }
             show(data)
         }
+    }
+
+    /// The source in SF Mono with line numbers, wrapped as Wrap lines says
+    private func showSource() {
+        sourcePreview.show(sourceDocument(sourceHtml, wrap: wrapLines.state == .on))
     }
 
     /// The previews in the look of the app's setting
@@ -279,16 +387,8 @@ final class MessageReader: NSObject {
         updateMode()
         let name = message["fromName"] as? String ?? ""
         let address = message["fromAddress"] as? String ?? ""
-        let sender = NSMutableAttributedString(string: name.isEmpty ? (address.isEmpty ? "(no sender)" : address) : name,
-                                               attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
-        if !name.isEmpty, !address.isEmpty {
-            sender.append(NSAttributedString(string: "  " + address,
-                                             attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]))
-        }
-        let oneLine = NSMutableParagraphStyle()
-        oneLine.lineBreakMode = .byTruncatingTail
-        sender.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: sender.length))
-        fromLabel.attributedStringValue = sender
+        sender = (name, address)
+        showSender()
         fromLabel.toolTip = message["from"] as? String
         avatar.initials = senderInitials(name: name, address: address)
         let subject = message["subject"] as? String ?? ""
@@ -316,6 +416,29 @@ final class MessageReader: NSObject {
         preview.show(message["previewHtml"] as? String ?? "", remoteImages: remoteImages)
     }
 
+    /// the sender's name and address, put on one line or two as the width allows
+    private var sender = (name: "", address: "")
+    private var senderWidth: CGFloat = 0
+
+    /// The sender: the address beside the name when both fit, on a line of its own when not, never cut off
+    private func showSender() {
+        let (name, address) = sender
+        senderWidth = headerWidth
+        let nameText = NSAttributedString(string: name.isEmpty ? (address.isEmpty ? "(no sender)" : address) : name,
+                                          attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        let text = NSMutableAttributedString(attributedString: nameText)
+        if !name.isEmpty, !address.isEmpty {
+            let addressText = NSAttributedString(string: address, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+            let fits = senderWidth <= 0 || nameText.size().width + 12 + addressText.size().width <= senderWidth
+            text.append(NSAttributedString(string: fits ? "  " : "\n"))
+            text.append(addressText)
+        }
+        fromLabel.attributedStringValue = text
+    }
+
+    /// The width of the header's lines: the pane less the initials and the margins (InitialsView 34, gaps 14, 10, 14)
+    private var headerWidth: CGFloat { max(0, view.bounds.width - 72) }
+
     /// A line of the header: its label in the quiet color, then the value
     private func detailLine(_ row: (String, String)) -> NSView {
         let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -327,6 +450,7 @@ final class MessageReader: NSObject {
         // a long list of recipients wraps, up to three lines
         label.maximumNumberOfLines = 3
         label.toolTip = row.1
+        label.preferredMaxLayoutWidth = headerWidth
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return label
     }
@@ -563,3 +687,24 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
 }
 
 private var sheetOwnerKey: UInt8 = 0
+
+/// The sidecar's source document with a line each, numbered in a gutter, in SF Mono 12: with `wrap` a long line goes on
+/// under itself after a hooked arrow, without it the line runs on (the real line ends show either way)
+func sourceDocument(_ html: String, wrap: Bool) -> String {
+    guard let open = html.range(of: "<pre"), let close = html.range(of: "</pre>", options: .backwards),
+          let start = html.range(of: ">", range: open.upperBound..<close.lowerBound) else { return html }
+    // CRLF is one Character in Swift, isNewline takes it as well as a bare LF
+    var lines = html[start.upperBound..<close.lowerBound].split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+    // the source's last line break ends the last line, it starts none
+    if lines.count > 1, lines.last == "" { lines.removeLast() }
+    let gutter = max(2, String(lines.count).count)
+    let marker = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E"
+        + "%3Cpath d='M8 1v4H2m2-2L2 5l2 2' stroke='%23888' fill='none'/%3E%3C/svg%3E"
+    let style = "<style>.src{font-family:ui-monospace,\"SF Mono\",Menlo,monospace;font-size:12px;line-height:1.45;--g:\(gutter)ch}"
+        + ".src .l{position:relative;min-height:1.45em;padding-left:calc(var(--g) + 2ch);white-space:\(wrap ? "pre-wrap" : "pre");overflow-wrap:anywhere}"
+        + ".src .l::before{content:attr(data-n);position:absolute;left:0;width:var(--g);text-align:right;opacity:.45;user-select:none}"
+        + ".src .l::after{content:\"\";position:absolute;top:1.45em;bottom:0;left:calc(var(--g) + .5ch);width:1.2ch;"
+        + "background:url(\"\(marker)\") repeat-y 0 .3em/1.2ch 1.45em;opacity:.8}</style>"
+    let body = lines.enumerated().map { "<div class=\"l\" data-n=\"\($0.offset + 1)\">\($0.element)</div>" }.joined()
+    return String(html[..<open.lowerBound]) + style + "<div class=\"src\">" + body + "</div>" + String(html[close.upperBound...])
+}

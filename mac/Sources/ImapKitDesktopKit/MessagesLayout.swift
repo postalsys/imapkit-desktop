@@ -1,0 +1,217 @@
+// The layout of Messages (docs/design.md, Messages): where the folders, the list and the reading pane go for the
+// section's width C, the Reading pane preference (right, bottom or off), Show folders and focus mode.
+//
+// - C of 1000 and up: three panes, folders 200 (160 to 280), list 320 (260 to 480), the reading pane the rest (420 at
+//   least)
+// - C from 700 to 999: the folders fold into a picker over the list; list 300, the reading pane the rest
+// - C under 700: one pane at a time, the list, or the reading pane with a way back
+//
+// The tiers change 8 points past their bounds either way (16 points of hysteresis). The dividers are remembered.
+import AppKit
+
+/// How wide the section is, and what that leaves room for
+enum MessagesTier: Equatable {
+    case wide, middle, narrow
+
+    /// The tier for a width, staying in `current` within 8 points of a bound
+    static func of(width: CGFloat, current: MessagesTier?) -> MessagesTier {
+        func tier(_ bound1000: CGFloat, _ bound700: CGFloat) -> MessagesTier {
+            width >= bound1000 ? .wide : width >= bound700 ? .middle : .narrow
+        }
+        switch current {
+        case nil: return tier(1000, 700)
+        case .wide: return tier(992, 692)
+        case .middle: return tier(1008, 692)
+        case .narrow: return tier(1008, 708)
+        }
+    }
+}
+
+/// The Reading pane preference
+enum ReadingPane: String {
+    case right, bottom, off
+}
+
+/// A view that says when it was laid out, for the layout to follow its width
+final class LayoutView: NSView {
+    var onLayout: ((NSView) -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?(self)
+    }
+}
+
+@MainActor
+final class MessagesLayout: NSObject, NSSplitViewDelegate {
+    let view = LayoutView()
+    private let folderPane: NSView
+    private let listPane: NSView
+    private let readerPane: NSView
+    private let outer = NSSplitView()
+    private let inner = NSSplitView()
+
+    private(set) var tier: MessagesTier?
+    private(set) var readingPane = ReadingPane.right
+    private(set) var showFolders = true
+    /// the reading pane over the whole section
+    private(set) var focus = false
+    /// in the narrow tier: the reading pane shows instead of the list
+    private(set) var narrowReader = false
+    /// tells the section what changed, for its bars (the picker, the way back, the focus line)
+    var onChange: (() -> Void)?
+    /// the arrangement last made, so a layout pass that changes nothing does not arrange again
+    private var arranged: String?
+    private var placing = false
+
+    init(folders: NSView, list: NSView, reader: NSView) {
+        folderPane = folders
+        listPane = list
+        readerPane = reader
+        super.init()
+        for split in [outer, inner] {
+            split.dividerStyle = .thin
+            split.delegate = self
+        }
+        outer.isVertical = true
+        outer.addArrangedSubview(inner)
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(outer)
+        NSLayoutConstraint.activate([
+            outer.topAnchor.constraint(equalTo: view.topAnchor),
+            outer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            outer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            outer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        view.onLayout = { [weak self] view in self?.follow(width: view.bounds.width) }
+    }
+
+    /// The folders show in the section (not in the picker)
+    var foldersInPane: Bool { tier == .wide && showFolders && !focus }
+
+    /// The list shows: everywhere but focus mode and the reading pane of the narrow tier
+    var listShown: Bool { !focus && !(tier == .narrow && narrowReader) }
+
+    /// The reading pane shows beside or under the list, or alone
+    var readerShown: Bool {
+        focus || (tier == .narrow ? narrowReader : readingPane != .off)
+    }
+
+    func set(readingPane: ReadingPane, showFolders: Bool) {
+        guard readingPane != self.readingPane || showFolders != self.showFolders else { return }
+        self.readingPane = readingPane
+        self.showFolders = showFolders
+        arrange()
+    }
+
+    func set(focus: Bool) {
+        guard focus != self.focus else { return }
+        self.focus = focus
+        arrange()
+    }
+
+    /// The narrow tier shows the reading pane (a message opened) or the list (the way back)
+    func set(narrowReader: Bool) {
+        guard narrowReader != self.narrowReader else { return }
+        self.narrowReader = narrowReader
+        arrange()
+    }
+
+    private func follow(width: CGFloat) {
+        guard width > 0 else { return }
+        let next = MessagesTier.of(width: width, current: tier)
+        guard next != tier else { return }
+        tier = next
+        // a narrow section opens on the list
+        if next != .narrow { narrowReader = false }
+        // the layout is changed after this pass, not inside it
+        Task { @MainActor [weak self] in self?.arrange() }
+    }
+
+    /// Puts the panes into the splits for the state: the folders in the outer split, the list and the reading pane
+    /// side by side or one over the other in the inner one
+    private func arrange() {
+        guard let tier else { return }
+        let key = "\(tier) \(readingPane) \(showFolders) \(focus) \(narrowReader)"
+        guard key != arranged else { return }
+        arranged = key
+        placing = true
+        for split in [outer, inner] {
+            split.arrangedSubviews.filter { $0 !== inner }.forEach { split.removeArrangedSubview($0); $0.removeFromSuperview() }
+        }
+        if foldersInPane {
+            // the picker's popover holds the folders by constraints; the split sets their frame
+            folderPane.removeFromSuperview()
+            folderPane.translatesAutoresizingMaskIntoConstraints = true
+            outer.insertArrangedSubview(folderPane, at: 0)
+        }
+        inner.isVertical = readingPane != .bottom || focus || tier == .narrow
+        if listShown { inner.addArrangedSubview(listPane) }
+        if readerShown { inner.addArrangedSubview(readerPane) }
+        // the folders and the list keep their sizes, the reading pane takes what the window gains or loses
+        outer.setHoldingPriority(foldersInPane ? .defaultLow + 2 : .defaultLow - 1, forSubviewAt: 0)
+        if outer.arrangedSubviews.count > 1 { outer.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1) }
+        if inner.arrangedSubviews.count > 1 {
+            inner.setHoldingPriority(.defaultLow + 1, forSubviewAt: 0)
+            inner.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1)
+        }
+        view.layoutSubtreeIfNeeded()
+        placeDividers()
+        placing = false
+        onChange?()
+    }
+
+    // MARK: dividers
+
+    private static let foldersKey = "MessagesFoldersWidth"
+    private static let listKey = "MessagesListWidth"
+    private static let listHeightKey = "MessagesListHeight"
+
+    private func remembered(_ key: String, _ fallback: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+        let value = UserDefaults.standard.object(forKey: key) as? Double
+        return min(high, max(low, value.map { CGFloat($0) } ?? fallback))
+    }
+
+    /// The dividers at the remembered sizes (the design's sizes the first time), in their bounds
+    private func placeDividers() {
+        if foldersInPane {
+            outer.setPosition(remembered(Self.foldersKey, 200, 160, 280), ofDividerAt: 0)
+        }
+        guard inner.arrangedSubviews.count == 2 else { return }
+        if inner.isVertical {
+            let list = tier == .middle ? 300 : remembered(Self.listKey, 320, 260, 480)
+            // the reading pane keeps its 420 points; a list that would leave less gives way
+            inner.setPosition(min(list, max(240, inner.bounds.width - 420)), ofDividerAt: 0)
+        } else {
+            inner.setPosition(remembered(Self.listHeightKey, max(160, inner.bounds.height * 0.4), 120, max(120, inner.bounds.height - 200)),
+                              ofDividerAt: 0)
+        }
+    }
+
+    /// A divider the user dragged is remembered
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard !placing, notification.userInfo?["NSSplitViewDividerIndex"] != nil,
+              let split = notification.object as? NSSplitView, let first = split.arrangedSubviews.first else { return }
+        if split === outer, foldersInPane {
+            UserDefaults.standard.set(Double(first.frame.width), forKey: Self.foldersKey)
+        } else if split === inner, split.arrangedSubviews.count == 2, first === listPane {
+            if split.isVertical {
+                if tier == .wide { UserDefaults.standard.set(Double(first.frame.width), forKey: Self.listKey) }
+            } else {
+                UserDefaults.standard.set(Double(first.frame.height), forKey: Self.listHeightKey)
+            }
+        }
+    }
+
+    /// The panes stay in their bounds while a divider is dragged
+    func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        if splitView === outer, foldersInPane { return min(280, max(160, proposedPosition)) }
+        if splitView === inner, splitView.isVertical, splitView.arrangedSubviews.count == 2 {
+            let most = min(480, splitView.bounds.width - 420)
+            return min(max(260, most), max(260, proposedPosition))
+        }
+        return proposedPosition
+    }
+
+    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
+}

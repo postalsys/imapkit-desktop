@@ -73,6 +73,13 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     // the reading pane
     let reader: MessageReader
 
+    // the layout for the section's width (MessagesLayout), and the picker that holds the folders when they fold
+    private(set) var layout: MessagesLayout!
+    private var folderPane: NSView!
+    let picker = NSButton(title: "", target: nil, action: nil)
+    private let pickerPopover = NSPopover()
+    private var keyMonitor: Any?
+
     // the actions
     private var actionButtons: [String: NSButton] = [:]
 
@@ -101,6 +108,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         observation = app.state.observe { [weak self] in
             guard let self else { return }
             self.reader.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
+            self.layout.set(readingPane: ReadingPane(rawValue: self.app.state.preferences["readingPane"] as? String ?? "") ?? .right,
+                            showFolders: self.app.state.preferences["showFolders"] as? Bool ?? true)
             // the test accounts changed in the settings: the pop-up follows
             let names = (self.app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String }
             if users != names {
@@ -114,30 +123,23 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         app.onStoreEvent = nil
         observation.map(app.state.unobserve)
         observation = nil
+        keyMonitor.map(NSEvent.removeMonitor)
+        keyMonitor = nil
+        pickerPopover.close()
     }
 
     // MARK: - Building
 
     private func build() {
         let actions = buildActions()
-        let split = PanesSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        let folderPane = buildFolderPane()
+        folderPane = buildFolderPane()
         let listPane = buildListPane()
-        split.addArrangedSubview(folderPane)
-        split.addArrangedSubview(listPane)
-        split.addArrangedSubview(reader.view)
-        split.autosaveName = "MessagesSplit"
+        layout = MessagesLayout(folders: folderPane, list: listPane, reader: reader.view)
+        layout.onChange = { [weak self] in self?.layoutChanged() }
         let line = SeparatorLine()
-        for item in [actions, line, split] as [NSView] {
+        for item in [actions, line, layout.view] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(item)
-        }
-        func atLeast(_ anchor: NSLayoutDimension, _ value: CGFloat) -> NSLayoutConstraint {
-            let constraint = anchor.constraint(greaterThanOrEqualToConstant: value)
-            constraint.priority = .defaultHigh
-            return constraint
         }
         NSLayoutConstraint.activate([
             actions.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
@@ -146,25 +148,130 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             line.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
             line.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            split.topAnchor.constraint(equalTo: line.bottomAnchor),
-            split.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            split.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            atLeast(folderPane.widthAnchor, 140), atLeast(listPane.widthAnchor, 240), atLeast(reader.view.widthAnchor, 260),
+            layout.view.topAnchor.constraint(equalTo: line.bottomAnchor),
+            layout.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            layout.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            layout.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        // the reading pane takes what the window gains or loses, the folders and the list keep their widths
-        split.setHoldingPriority(.defaultLow + 2, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
-        split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 2)
-        split.firstLayout = { split in
-            // the panes start at the widths of Apple Mail, unless the user moved the dividers before
-            guard UserDefaults.standard.object(forKey: "NSSplitView Subview Frames MessagesSplit") == nil else { return }
-            let folders: CGFloat = 175
-            let list = min(320, max(240, (split.bounds.width - folders) * 0.45))
-            split.setPosition(folders, ofDividerAt: 0)
-            split.setPosition(folders + split.dividerThickness + list, ofDividerAt: 1)
+        reader.onBack = { [weak self] in self?.goBack() }
+        reader.onStep = { [weak self] step in self?.step(step) }
+        reader.onFocus = { [weak self] in self?.toggleFocus() }
+        pickerPopover.behavior = .transient
+        pickerPopover.contentViewController = NSViewController()
+        pickerPopover.contentViewController?.view = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 420))
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.view.window, self.layoutKey(event) else { return event }
+            return nil
         }
         updateActions()
+    }
+
+    // MARK: - Layout
+
+    /// The bars follow the layout: the picker over the list while the folders are not beside it, the way back and the
+    /// place in the list over the reading pane in focus mode and in the narrow tier
+    private func layoutChanged() {
+        picker.isHidden = layout.foldersInPane || !layout.listShown
+        if layout.foldersInPane, folderPane.superview === pickerPopover.contentViewController?.view { pickerPopover.close() }
+        updatePicker()
+        updateNavigation()
+    }
+
+    private func updatePicker() {
+        let folder = isOutbox ? "Outbox" : currentMailbox?.name ?? place.path
+        picker.title = "\(place.account ?? "") \u{00B7} \(folder)"
+        picker.setAccessibilityLabel("Folder: \(place.account ?? ""), \(folder)")
+    }
+
+    private func updateNavigation() {
+        let folder = isOutbox ? "Outbox" : currentMailbox?.name ?? place.path
+        let index = selectedUids.first.flatMap { uid in rows.firstIndex { $0.uid == uid } }
+        let back = layout.focus || (layout.tier == .narrow && layout.narrowReader) ? "\u{2039} \(folder)" : nil
+        let place = layout.focus ? index.map { "\($0 + 1) of \(rows.count)" } : nil
+        reader.setNavigation(back: back, position: place, focus: layout.focus)
+    }
+
+    /// The folders in a popover under the picker, the account pop-up, the tree and the Outbox as in the pane
+    @objc private func showPicker() {
+        guard let holder = pickerPopover.contentViewController?.view else { return }
+        if folderPane.superview !== holder {
+            folderPane.removeFromSuperview()
+            folderPane.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(folderPane)
+            NSLayoutConstraint.activate([
+                folderPane.topAnchor.constraint(equalTo: holder.topAnchor),
+                folderPane.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                folderPane.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                folderPane.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            ])
+        }
+        pickerPopover.show(relativeTo: picker.bounds, of: picker, preferredEdge: .maxY)
+    }
+
+    /// Focus on message: the reading pane over the whole section, or back to the panes
+    func toggleFocus() {
+        guard layout.focus || selectedUids.count == 1 else { return }
+        setFocus(!layout.focus)
+    }
+
+    func setFocus(_ focus: Bool) {
+        layout.set(focus: focus)
+        updateNavigation()
+        if !focus { view.window?.makeFirstResponder(table) }
+    }
+
+    /// The way back: out of focus mode, or from the reading pane to the list in the narrow tier
+    func goBack() {
+        if layout.focus {
+            setFocus(false)
+        } else if layout.tier == .narrow, layout.narrowReader {
+            layout.set(narrowReader: false)
+            view.window?.makeFirstResponder(table)
+        }
+    }
+
+    /// The previous (-1) or next (1) message of the list, in focus mode
+    func step(_ by: Int) {
+        guard let uid = selectedUids.first, let index = rows.firstIndex(where: { $0.uid == uid }) else { return }
+        let next = index + by
+        guard next >= 0, next < rows.count else { return }
+        table.selectRowIndexes([next], byExtendingSelection: false)
+        table.scrollRowToVisible(next)
+        updateNavigation()
+    }
+
+    /// Opens the selected message where the layout shows it: in focus mode when the reading pane is off, in the
+    /// reading pane of the narrow tier
+    @objc private func openSelected() {
+        guard selectedUids.count == 1 else { return }
+        if layout.tier == .narrow, !layout.focus {
+            layout.set(narrowReader: true)
+        } else if !layout.focus {
+            setFocus(true)
+        }
+    }
+
+    /// The keys of the layout: Escape and Command-[ go back, Shift-Command-Return focuses, Up and Down step in focus
+    private func layoutKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        let back = layout.focus || (layout.tier == .narrow && layout.narrowReader)
+        if back, (modifiers.isEmpty && event.keyCode == 53) || (modifiers == [.command] && event.charactersIgnoringModifiers == "[") {
+            goBack()
+            return true
+        }
+        if modifiers == [.command, .shift], event.keyCode == 36 || event.keyCode == 76 {
+            toggleFocus()
+            return true
+        }
+        if layout.focus, modifiers.isEmpty || modifiers == [.function] || modifiers == [.numericPad],
+           !(view.window?.firstResponder is NSTextView) {
+            switch event.keyCode {
+            case 126: step(-1); return true
+            case 125: step(1); return true
+            default: break
+            }
+        }
+        return false
     }
 
     /// An action of the bar: an icon of shell/icons that shows its border under the pointer, with its name as tip
@@ -184,23 +291,18 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func buildActions() -> NSView {
-        func gap() -> NSView {
-            let spacer = NSView()
-            spacer.widthAnchor.constraint(equalToConstant: 10).isActive = true
-            return spacer
-        }
-        let views: [NSView] = [
-            actionButton("compose", icon: "compose", "New message") { [weak self] in self?.compose() },
-            actionButton("import", icon: "arrow_import", "Import .eml files") { [weak self] in self?.importFiles() },
-            gap(),
-            actionButton("delete", icon: "delete", "Delete") { [weak self] in self?.deleteSelected() },
+        // the message's actions go in the reading pane's bar, so they stay in focus mode; Structure and Source are
+        // the switcher's (and the menu's)
+        reader.setActions([
             actionButton("read", icon: "mail_read", "Mark as read") { [weak self] in self?.toggleRead() },
             actionButton("flag", icon: "flag", "Flag") { [weak self] in self?.toggleFlag() },
             actionButton("move", icon: "folder_arrow_right", "Move to") { [weak self] in self?.showMoveMenu() },
-            gap(),
-            actionButton("structure", icon: "text_bullet_list_tree", Words.showStructure) { [weak self] in self?.showStructure() },
-            actionButton("source", icon: "code", Words.showSource) { [weak self] in self?.showSource() },
+            actionButton("delete", icon: "delete", Words.deleteAction) { [weak self] in self?.deleteSelected() },
             actionButton("save", icon: "save", Words.saveEml) { [weak self] in self?.saveSelected() },
+        ])
+        let views: [NSView] = [
+            actionButton("compose", icon: "compose", "New message") { [weak self] in self?.compose() },
+            actionButton("import", icon: "arrow_import", "Import .eml files") { [weak self] in self?.importFiles() },
             NSView(),
         ]
         let stack = NSStackView(views: views)
@@ -290,6 +392,10 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         table.setAccessibilityLabel("Messages")
         table.registerForDraggedTypes([.fileURL])
         table.onKey = { [weak self] event in self?.key(event) ?? false }
+        // a double click opens the message in focus mode
+        table.target = self
+        table.doubleAction = #selector(openDoubleClicked)
+        table.action = #selector(openClicked)
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -308,16 +414,33 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         titles.alignment = .leading
         titles.spacing = 1
         counts.widthAnchor.constraint(equalTo: titles.widthAnchor).isActive = true
+        // the folders' picker over the list, "testuser · Inbox", while the folders are not beside it
+        picker.bezelStyle = .push
+        picker.controlSize = .small
+        picker.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+        picker.imagePosition = .imageTrailing
+        picker.imageScaling = .scaleProportionallyDown
+        picker.lineBreakMode = .byTruncatingMiddle
+        picker.toolTip = "The account and its folders"
+        picker.target = self
+        picker.action = #selector(showPicker)
+        picker.isHidden = true
         let pane = NSView()
-        for item in [titles, search, scroll] as [NSView] {
+        let heading = NSStackView(views: [picker, titles])
+        heading.orientation = .vertical
+        heading.alignment = .leading
+        heading.spacing = 8
+        titles.widthAnchor.constraint(equalTo: heading.widthAnchor).isActive = true
+        picker.widthAnchor.constraint(lessThanOrEqualTo: heading.widthAnchor).isActive = true
+        for item in [heading, search, scroll] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             pane.addSubview(item)
         }
         NSLayoutConstraint.activate([
-            titles.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8),
-            titles.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 14),
-            titles.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -10),
-            search.topAnchor.constraint(equalTo: titles.bottomAnchor, constant: 8),
+            heading.topAnchor.constraint(equalTo: pane.topAnchor, constant: 8),
+            heading.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 14),
+            heading.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -10),
+            search.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 10),
             search.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -10),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 6),
@@ -471,6 +594,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private var isOutbox: Bool { place.path == outboxPath }
 
     private func updateTitle() {
+        updatePicker()
         folderTitle.stringValue = isOutbox ? "Outbox" : currentMailbox?.name ?? place.path
         let total = allMessages.count
         let unseen = allMessages.filter { !$0.seen }.count
@@ -592,6 +716,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         } else if (item as? FolderListItem) === outboxItem {
             openFolder(outboxPath)
         }
+        // a folder chosen in the picker closes it
+        if pickerPopover.isShown { pickerPopover.close() }
     }
 
     // MARK: folder menu
@@ -763,6 +889,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private func selectionChanged() {
         updateActions()
         let selected = selectedUids
+        updateNavigation()
         if selected.count == 1 {
             place.uid = selected[0]
             if reader.uid != selected[0] { reader.open(path: place.path, uid: selected[0]) }
@@ -802,8 +929,6 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         actionButtons["read"]?.isEnabled = any
         actionButtons["flag"]?.isEnabled = any
         actionButtons["move"]?.isEnabled = any
-        actionButtons["structure"]?.isEnabled = one
-        actionButtons["source"]?.isEnabled = one
         actionButtons["save"]?.isEnabled = one
         // the toggles say what a click does
         let markRead = selected.isEmpty || selected.contains { !$0.seen }
@@ -948,8 +1073,24 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     /// The keys of the list: Delete and Backspace delete, Shift-Command-U marks read or unread, Shift-Command-L flags
+    /// A click on a row in the narrow tier opens the message, there is no reading pane beside the list
+    @objc private func openClicked() {
+        guard table.clickedRow >= 0, layout.tier == .narrow, selectedUids.count == 1 else { return }
+        layout.set(narrowReader: true)
+    }
+
+    @objc private func openDoubleClicked() {
+        guard table.clickedRow >= 0 else { return }
+        if layout.tier == .narrow { layout.set(narrowReader: true) } else { setFocus(true) }
+    }
+
     private func key(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
+        // Return opens the message where the reading pane is off or the section is narrow
+        if modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76, layout.readingPane == .off || layout.tier == .narrow {
+            openSelected()
+            return true
+        }
         if modifiers.isEmpty, event.keyCode == 51 || event.keyCode == 117 {
             deleteSelected()
             return true
@@ -1084,6 +1225,14 @@ final class MessageRowView: NSTableCellView {
     private let size = NSTextField(labelWithString: "")
     private var seen = true
     private var flagged = false
+    private var deleted = false
+
+    /// one line, cut at its end
+    private static let oneLine: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
 
     /// The unread dot, drawn in the color the button gives it
     private static let dotImage: NSImage = {
@@ -1158,12 +1307,18 @@ final class MessageRowView: NSTableCellView {
     func show(_ message: MessageSummary) {
         seen = message.seen
         flagged = message.flagged
+        deleted = message.deleted
         sender.stringValue = message.sender.isEmpty ? "(no sender)" : message.sender
         sender.font = .systemFont(ofSize: NSFont.systemFontSize, weight: message.seen ? .medium : .bold)
         sender.toolTip = message.from
         date.stringValue = listDateText(message.received)
         date.toolTip = headerDateText(message.received)
-        subject.stringValue = message.subject.isEmpty ? Words.noSubject : message.subject
+        // a message marked \\Deleted (expunged at the next EXPUNGE or CLOSE) shows its subject struck through
+        let subjectText = message.subject.isEmpty ? Words.noSubject : message.subject
+        var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .paragraphStyle: Self.oneLine]
+        if message.deleted { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        subject.attributedStringValue = NSAttributedString(string: subjectText, attributes: attributes)
+        toolTip = message.states.isEmpty ? nil : message.states
         size.stringValue = sizeText(message.size)
         clip.isHidden = !message.hasAttachments
         clip.setAccessibilityLabel(message.hasAttachments ? "Has attachments" : nil)
@@ -1172,7 +1327,7 @@ final class MessageRowView: NSTableCellView {
         dot.setAccessibilityLabel(read)
         flag.toolTip = message.flagged ? "Unflag" : "Flag"
         flag.setAccessibilityLabel(flag.toolTip)
-        setAccessibilityLabel([message.seen ? nil : "Unread", message.flagged ? "Flagged" : nil, message.sender, message.subject, date.stringValue]
+        setAccessibilityLabel([message.states.isEmpty ? nil : message.states, message.sender, message.subject, date.stringValue]
             .compactMap { $0 }.joined(separator: ", "))
         updateColors()
     }

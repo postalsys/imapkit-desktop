@@ -36,8 +36,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// The overview of the server (the sidecar's overview method): the email client settings
     public private(set) var overview: [String: Any]?
     private let overviewRequest = SingleRequest()
-    /// what the last overview was asked for: the draft, the saved settings and the status
+    /// what the last overview was asked for: the draft, the saved settings, the status and the account
     private var overviewAsked: String?
+    /// whose user name and password the Overview shows (its Account picker), kept while the app runs; nil for the
+    /// first account
+    var overviewAccount: String? {
+        didSet { refreshOverview() }
+    }
     /// The client events of the plaintext client, to the Client section while it shows
     var onClientEvent: (([String: Any]) -> Void)?
     /// The store events of the sidecar (mailboxes and messages changed), to the Messages section while it shows
@@ -152,17 +157,20 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// Asks the sidecar for the overview of the draft (or the running server) when the draft, the saved settings or
     /// the status changed (not for counts or preferences); one request at a time, asked again with what is current
     /// when something changed while one was out
-    private func refreshOverview() {
+    func refreshOverview() {
         guard sidecar != nil, state.version != "" else { return }
-        let asked = fingerprint([state.draft, state.config, state.status])
+        let asked = fingerprint([state.draft, state.config, state.status, overviewAccount ?? ""])
         guard asked != overviewAsked else { return }
         overviewAsked = asked
         overviewRequest.run { [weak self] done in
             guard let self else { return done() }
-            let params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
+            var params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
+            if let account = self.overviewAccount { params["account"] = account }
             self.sidecar.send("overview", params) { [weak self] reply in
                 if let self, case .success(let value) = reply, let overview = value as? [String: Any],
                    !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
+                    // an account that went away: the sidecar shows the first one, and so does the picker from now on
+                    if let asked = self.overviewAccount, overview["account"] as? String != asked { self.overviewAccount = nil }
                     self.overview = overview
                     self.mainWindow.refreshSection()
                 }
@@ -221,7 +229,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         func add(_ menu: NSMenu, _ commands: [CommandInfo]) {
             for command in commands {
                 if command.separatorBefore && !menu.items.isEmpty { menu.addItem(.separator()) }
-                menu.addItem(item(command))
+                // a command of a submenu (View > Reading pane) goes into it, the submenu made at its first command
+                guard let title = command.submenu else {
+                    menu.addItem(item(command))
+                    continue
+                }
+                let holder = menu.items.first { $0.title == title && $0.submenu != nil } ?? {
+                    let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    holder.submenu = NSMenu(title: title)
+                    menu.addItem(holder)
+                    return holder
+                }()
+                holder.submenu?.addItem(item(command))
             }
         }
         let byMenu = { (menu: Menu) in commands.filter { $0.menu == menu } }
@@ -336,6 +355,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case .settings: showSettings()
         case .quit: NSApp.terminate(nil)
         case .messagesAsSent: setPreferences(["messagesAsSent": !state.messagesAsSent])
+        case .readingPaneRight: setPreferences(["readingPane": "right"])
+        case .readingPaneBottom: setPreferences(["readingPane": "bottom"])
+        case .readingPaneOff: setPreferences(["readingPane": "off"])
+        case .showFolders: setPreferences(["showFolders": !(state.preferences["showFolders"] as? Bool ?? true)])
+        case .focusMessage: focusMessage()
         case .checkUpdates: checkUpdates()
         case .thirdPartyNotices: openNotices()
         case .about: about()
@@ -358,6 +382,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         default:
             return true
         }
+    }
+
+    /// Focus on message: the open message over the whole Messages section
+    private func focusMessage() {
+        showMainWindow(nil)
+        if mainWindow.selectedSection != .messages { mainWindow.select(.messages) }
+        (mainWindow.fullSection as? MessagesView)?.toggleFocus()
     }
 
     // MARK: - File and Help

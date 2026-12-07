@@ -115,3 +115,23 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(roots[1].info.icon == "folder")
     #expect(MailboxInfo(["name": "no path"]) == nil)
 }
+
+@Test func theSourceIsNumberedLineByLine() {
+    let html = "<html><body><pre>A: 1\r\nB: 2\r\n\r\nbody\r\n</pre></body></html>"
+    let document = sourceDocument(html, wrap: true)
+    #expect(document.components(separatedBy: "class=\"l\"").count - 1 == 4)
+    #expect(document.contains("data-n=\"4\">body</div>"))
+    #expect(document.contains("white-space:pre-wrap"))
+    #expect(sourceDocument(html, wrap: false).contains("white-space:pre;"))
+    #expect(sourceDocument("<p>no pre</p>", wrap: true) == "<p>no pre</p>")
+}
+
+@Test func messagesTiersHaveHysteresis() {
+    #expect(MessagesTier.of(width: 1000, current: nil) == .wide)
+    #expect(MessagesTier.of(width: 995, current: .wide) == .wide)
+    #expect(MessagesTier.of(width: 1005, current: .middle) == .middle)
+    #expect(MessagesTier.of(width: 1010, current: .middle) == .wide)
+    #expect(MessagesTier.of(width: 699, current: nil) == .narrow)
+    #expect(MessagesTier.of(width: 695, current: .middle) == .middle)
+    #expect(MessagesTier.of(width: 705, current: .narrow) == .narrow)
+}
