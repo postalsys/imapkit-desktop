@@ -68,7 +68,7 @@ Three panes: the folders (the account picker above them, then the account's mail
 
 ### Client
 
-The plaintext client: the connection line (preset, host, port, TLS, Connect or Disconnect), the session (typed lines in the accent color, server lines in the text color, the client's own notes quieter), the command line with Send. The TLS details (chain, verification, protocol, cipher) as a group of rows when connected with TLS.
+The plaintext client: the connection line (preset, host, port, SSL/TLS for TLS from the first byte, Connect or Disconnect), the session (typed lines in the accent color, server lines in the text color, the client's own notes quieter, an empty session saying what to do), the command line with Send. The TLS details (protocol, cipher, the certificate and its verification) are notes in the session when TLS starts, at connect or after STARTTLS, so they stay in the saved transcript.
 
 ## Appearance
 
