@@ -215,10 +215,11 @@ fn decide(view: &webkit::WebView, decision: &webkit::PolicyDecision, kind: webki
                 return true;
             }
             decision.ignore();
-            let link = ["http://", "https://", "mailto:"]
-                .iter()
-                .any(|scheme| uri.to_ascii_lowercase().starts_with(scheme));
-            if link {
+            // only a link the user clicked opens in the browser: a meta refresh or a form of the message must not
+            let clicked = action
+                .as_ref()
+                .is_some_and(|action| action.navigation_type() == webkit::NavigationType::LinkClicked);
+            if opens_externally(clicked, &uri) {
                 let window = view.root().and_downcast::<gtk::Window>();
                 gtk::UriLauncher::new(&uri).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
             }
@@ -226,6 +227,15 @@ fn decide(view: &webkit::WebView, decision: &webkit::PolicyDecision, kind: webki
         }
         _ => false,
     }
+}
+
+/// Whether a navigation the preview refused opens in the browser: a link the user clicked, to the web or to mail
+fn opens_externally(clicked: bool, uri: &str) -> bool {
+    let uri = uri.to_ascii_lowercase();
+    clicked
+        && ["http://", "https://", "mailto:"]
+            .iter()
+            .any(|scheme| uri.starts_with(scheme))
 }
 
 /// The items of a page's context menu that copy, and nothing else
@@ -239,5 +249,20 @@ fn keep_copying(menu: &webkit::ContextMenu) {
         if !keep {
             menu.remove(&item);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_clicked_link_opens_in_the_browser() {
+        assert!(opens_externally(true, "https://example.com/"));
+        assert!(opens_externally(true, "MAILTO:someone@example.com"));
+        // a meta refresh or any navigation the message starts by itself opens nothing
+        assert!(!opens_externally(false, "https://attacker.example/t?id=1"));
+        assert!(!opens_externally(true, "file:///etc/passwd"));
+        assert!(!opens_externally(true, "javascript:alert(1)"));
     }
 }
