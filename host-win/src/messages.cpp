@@ -353,6 +353,7 @@ struct MessagesView::Impl {
     bool narrowReader = false;
     RECT area = {};
     RECT flyoutRect = {};
+    size_t flyoutRows = 0;  // the rows the flyout was sized for
     // a divider being dragged: 1 the folders', 2 the list's, 3 the one over a reading pane at the bottom
     int dragging = 0;
     int dragFrom = 0, dragValue = 0;
@@ -708,6 +709,11 @@ struct MessagesView::Impl {
         SendMessageW(folders, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(folders, nullptr, TRUE);
         UpdateTitle();
+        // the open flyout follows the number of rows
+        if (flyout && folderRows.size() != flyoutRows) {
+            flyoutRows = folderRows.size();
+            Relayout();
+        }
     }
 
     void FolderSelected() {
@@ -2583,9 +2589,15 @@ void MessagesView::Layout(const RECT& area) {
     RECT panel = v.folderPane;
     if (folded) {
         // under the picker, clear of the list's edge
+        // as tall as its rows and 8 pixels under the last, at most 520 pixels (or the room there is), and the list
+        // scrolls beyond that
         int flyoutWidth = std::min<int>(v.Px(kFlyoutWidth), width);
+        int most = std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52));
+        int rows = static_cast<int>(SendMessageW(v.folders, LB_GETCOUNT, 0, 0));
+        int rowHeight = static_cast<int>(SendMessageW(v.folders, LB_GETITEMHEIGHT, 0, 0));
+        int fits = v.Px(51) + std::max(0, rows) * std::max(0, rowHeight) + v.Px(8);
         v.flyoutRect = {v.listPane.left + v.Px(12), v.listPane.top + v.Px(42), v.listPane.left + v.Px(12) + flyoutWidth,
-                        v.listPane.top + v.Px(42) + std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52))};
+                        v.listPane.top + v.Px(42) + std::min(most, fits)};
         panel = v.flyoutRect;
     }
     bool panelShown = (!folded && listShown) || (folded && v.flyout && listShown);
