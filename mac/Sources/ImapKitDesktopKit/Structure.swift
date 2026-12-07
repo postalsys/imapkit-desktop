@@ -166,7 +166,11 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         problemsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsButton.imagePosition = .imageLeading
         problemsButton.toolTip = "Show problems"
-        problemsButton.onClick { [weak self] in self?.showProblems(self?.problemsButton.state == .on) }
+        problemsButton.onClick { [weak self] in
+            guard let self else { return }
+            // with no problems there is no list to show
+            self.showProblems(self.problemsButton.state == .on && self.document?.problems.isEmpty == false)
+        }
         problemsList.orientation = .vertical
         problemsList.alignment = .leading
         problemsList.spacing = 0
@@ -353,8 +357,10 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         openEnvelopes = []
         selected = document?.nodes.isEmpty == false ? 0 : nil
         let problems = document?.problems ?? []
-        problemsButton.title = document?.problemSummary ?? ""
-        problemsButton.isEnabled = !problems.isEmpty
+        // "No problems" stays readable (the secondary color), it is not a disabled button
+        problemsButton.attributedTitle = NSAttributedString(string: document?.problemSummary ?? "", attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: problems.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor,
+        ])
         problemsButton.image = StructurePalette.problemImage(problems.map(\.problem))
         problemsButton.setAccessibilityName("\(Words.structureProblemsTitle): \(problemsButton.title)")
         problemsList.setViews(problems.map(problemRow), in: .top)
@@ -458,6 +464,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     private let problemsScroll = NSScrollView()
     private let problemsPane = NSView()
     private(set) var problemsShown = false
+    private static let problemNumberFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
 
     /// The problems list takes the inspector's place under the editor while the count in the bar is on
     func showProblems(_ show: Bool) {
@@ -467,17 +474,25 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         if !show { inspector.show(selectedNode, loadNow: inspectorShowing) }
     }
 
-    /// A problem as a row: its glyph, its part's number and its words; a click selects the part
+    /// A problem as a row: its part's number, its glyph and its words, as on Windows and Linux; a click selects the
+    /// part
     private func problemRow(_ entry: (node: Int, problem: PartProblem)) -> NSView {
         let part = document?.nodes[entry.node].part ?? ""
-        let text = NSMutableAttributedString(string: (part.isEmpty ? "" : part + "   "), attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
-        ])
-        text.append(NSAttributedString(string: entry.problem.text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.labelColor]))
-        let button = NSButton(title: "", image: StructurePalette.problemImage([entry.problem]) ?? NSImage(), target: nil, action: nil)
+        // the numbers line up in a column as wide as the longest
+        let width = (document?.problems ?? []).map { ((document?.nodes[$0.node].part ?? "") as NSString).size(withAttributes: [.font: Self.problemNumberFont]).width }.max() ?? 0
+        let style = NSMutableParagraphStyle()
+        style.tabStops = [NSTextTab(textAlignment: .left, location: ceil(width) + 8), NSTextTab(textAlignment: .left, location: ceil(width) + 30)]
+        let text = NSMutableAttributedString(string: part + "\t", attributes: [.font: Self.problemNumberFont, .foregroundColor: NSColor.secondaryLabelColor,
+                                                                              .paragraphStyle: style])
+        let glyph = NSTextAttachment()
+        glyph.image = StructurePalette.problemImage([entry.problem])
+        glyph.bounds = NSRect(x: 0, y: -2, width: 14, height: 14)
+        text.append(NSAttributedString(attachment: glyph))
+        text.append(NSAttributedString(string: "\t" + entry.problem.text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                                                                                       .foregroundColor: NSColor.labelColor, .paragraphStyle: style]))
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        let button = NSButton(title: "", target: nil, action: nil)
         button.attributedTitle = text
-        button.imagePosition = .imageLeading
-        button.imageHugsTitle = true
         button.alignment = .left
         button.bezelStyle = .texturedRounded
         button.showsBorderOnlyWhileMouseInside = true

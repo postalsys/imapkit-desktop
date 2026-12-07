@@ -70,13 +70,13 @@ final class WireRuler: NSRulerView {
             return rect
         }
         let numberWidth = ruleThickness - 34
-        // the lines of each part of several lines: a 2 point bar on the gutter's edge, the selected part's in the accent
-        let spans = document.lines.filter { $0.value.first < $0.value.last && $0.value.last >= firstLine && $0.value.first <= lastLine }
-        for (index, lines) in spans.sorted(by: { ($0.key == owner.selected ? 1 : 0) < ($1.key == owner.selected ? 1 : 0) }) {
-            let top = lineRect(lines.first)
-            let bottom = lineRect(lines.last)
+        // every part that takes more than a line on screen (a wrapped part too): a 2 point bar on the gutter's edge,
+        // the selected part's in the accent over its lines
+        let visibleSpans = document.brackets.keys.compactMap { index in span(of: index).map { (index, $0) } }
+            .filter { $0.1.intersects(bounds) && ($0.1.height > 24 || $0.0 == owner.selected) }
+        for (index, rect) in visibleSpans.sorted(by: { ($0.0 == owner.selected ? 1 : 0) < ($1.0 == owner.selected ? 1 : 0) }) {
             (index == owner.selected ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
-            NSRect(x: ruleThickness - 2, y: top.minY + 2, width: 2, height: bottom.maxY - top.minY - 4).fill()
+            rect.fill()
         }
         for line in firstLine...max(firstLine, lastLine) where line < document.lineStarts.count {
             let rect = lineRect(line)
@@ -96,6 +96,19 @@ final class WireRuler: NSRulerView {
                 arrow.draw(in: NSRect(x: ruleThickness - 12 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height).integral)
             }
         }
+    }
+
+    /// The bar of a part in the gutter: from the top of its opening bracket's line to the bottom of its closing
+    /// bracket's line, as laid out (wrapped lines included)
+    func span(of index: Int) -> NSRect? {
+        guard let document = wire?.document, let brackets = document.brackets[index], let textView = clientView as? NSTextView,
+              let layout = textView.layoutManager else { return nil }
+        let origin = convert(NSPoint.zero, from: textView).y + textView.textContainerOrigin.y
+        let length = (document.text as NSString).length
+        guard brackets.close < length else { return nil }
+        let top = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: brackets.open), effectiveRange: nil)
+        let bottom = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: brackets.close), effectiveRange: nil)
+        return NSRect(x: ruleThickness - 2, y: top.minY + origin + 2, width: 2, height: bottom.maxY - top.minY - 4)
     }
 
     /// A click on a part's line in the gutter folds it (on its arrow) or selects it
@@ -120,7 +133,7 @@ final class StructureWire: NSObject {
     weak var owner: StructureView? { didSet { textView.owner = owner } }
     let scroll = NSScrollView()
     let textView: WireTextView
-    private let ruler: WireRuler
+    let ruler: WireRuler
     private(set) var document: WireDocument?
     static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     static let hintFont: NSFont = {

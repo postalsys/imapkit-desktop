@@ -808,6 +808,26 @@ final class UITest {
         press(19, "2", .command, to: structure.outline.table, in: window)
         await wait("Mod+2 shows Wire") { structure.mode == .wire && structure.wire.textView.string.contains("size: 96") }
         structure.select(logo)
+        await pause(0.3)
+        // the selected part's span is an accent bar in the gutter, over both of its wrapped lines
+        let ruler = structure.wire.ruler
+        if let span = ruler.span(of: logo), let rep = ruler.bitmapImageRepForCachingDisplay(in: ruler.bounds) {
+            ruler.cacheDisplay(in: ruler.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / ruler.bounds.width
+            let pixel = rep.colorAt(x: Int(span.midX * scale), y: Int(span.midY * scale))?.usingColorSpace(.sRGB)
+            var accent: NSColor?
+            ruler.effectiveAppearance.performAsCurrentDrawingAppearance { accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) }
+            var near = false
+            if let pixel, let accent {
+                let red = abs(accent.redComponent - pixel.redComponent)
+                let green = abs(accent.greenComponent - pixel.greenComponent)
+                let blue = abs(accent.blueComponent - pixel.blueComponent)
+                near = red + green + blue < 0.25
+            }
+            check(span.height > 20 && near, "the selected part's lines have the accent bar in the gutter")
+        } else {
+            check(false, "the selected part has a span in the gutter")
+        }
         await shot(window, "mac-light-structure-wire")
         structure.wire.textView.setSelectedRange(NSRange(location: 0, length: (structure.wire.textView.string as NSString).length))
         structure.wire.textView.copy(nil)
