@@ -420,7 +420,8 @@ final class UITest {
             let loads = view.reader.preview.finishedLoads
             view.table.selectRowIndexes([index], byExtendingSelection: false)
             await wait("the preview loads \(subject)") { view.reader.preview.finishedLoads > loads && view.reader.subjectLabel.stringValue == subject }
-            check(view.reader.preview.webView.alphaValue == 1, "the preview shows \(subject) once it loaded")
+            // the web view is faded in after its load finishes, so the check waits for it rather than reading it at once
+            await wait("the preview shows \(subject) once it loaded", timeout: 5) { view.reader.preview.webView.alphaValue == 1 }
         }
         await wait("the INBOX shows the welcome message") { row(welcome) != nil }
         check(view.folders.numberOfRows >= 7, "the folder list has the mailboxes and the Outbox")
