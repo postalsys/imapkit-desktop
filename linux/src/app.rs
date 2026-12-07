@@ -801,29 +801,20 @@ impl App {
     }
 
     fn open_notices(&self) {
-        // the .deb's in /usr/share/doc, the tarball's in share/doc beside the app's bin folder
-        let beside = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent()?.parent().map(Path::to_path_buf))
-            .map(|prefix| prefix.join("share/doc/imapkit-desktop/THIRD-PARTY-NOTICES.txt"));
-        let candidates = [
-            resources_dir().join("THIRD-PARTY-NOTICES.txt"),
-            beside.unwrap_or_default(),
-            PathBuf::from("/usr/share/doc/imapkit-desktop/THIRD-PARTY-NOTICES.txt"),
-        ];
-        match candidates.iter().find(|path| path.is_file()) {
-            Some(path) => {
-                gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
-                    Some(&self.main().window),
-                    gio::Cancellable::NONE,
-                    |_| {},
-                );
-            }
-            None => self.alert(
+        // the packages keep a copy beside the sidecar, as minimal systems leave /usr/share/doc out
+        let path = resources_dir().join("THIRD-PARTY-NOTICES.txt");
+        if !path.is_file() {
+            self.alert(
                 "Third-party notices",
                 Some("The notices are not part of this build. They come with the installed package."),
-            ),
+            );
+            return;
         }
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(
+            Some(&self.main().window),
+            gio::Cancellable::NONE,
+            |_| {},
+        );
     }
 
     fn about(&self) {
