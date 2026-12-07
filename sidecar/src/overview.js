@@ -106,7 +106,7 @@ function groupsOf(config, p, issuer) {
                 { label: 'Server', value: host },
                 { label: 'Port', value: String(smtp) },
                 { label: 'Security', value: 'STARTTLS' },
-                { label: 'Login', value: requireAuth ? 'A test account' : 'Any user name and password' }
+                { label: 'Login', value: requireAuth ? 'A test account' : 'Any user name and password', note: true }
             ]
         },
         user && {

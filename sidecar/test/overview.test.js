@@ -74,6 +74,12 @@ describe('overview', () => {
         assert.doesNotMatch(result.text, /OAuth|2143/);
     });
 
+    it('marks the SMTP login row as a note, not a value to copy', () => {
+        const result = overview(DEFAULT_CONFIG, { running: false });
+        const login = result.clientSettings.find(group => group.title.startsWith('Outgoing')).rows.find(row => row.label === 'Login');
+        assert.equal(login.note, true);
+    });
+
     it('follows the settings while the server is stopped, with nothing pending', () => {
         const result = overview({ ...DEFAULT_CONFIG, imapPort: 2143 }, { running: false }, { pending: true });
         assert.equal(values(result, 'Incoming mail (IMAP)').Port, '2143');
