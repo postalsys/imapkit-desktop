@@ -373,7 +373,8 @@ int SectionView::LayoutGroupHeading(Placer& placer, Group& group, int left, int 
     }
     int x = left + width + ui::RingSpace(fonts_.dpi);
     for (auto it = group.accessory.rbegin(); it != group.accessory.rend(); ++it) {
-        int w = *it == fill ? fillWidth : WidthOf(*it);
+        // a filling field without a heading takes the line from the cards' edge, where its frame starts
+        int w = *it == fill ? (group.heading ? fillWidth : x - (left - 1)) : WidthOf(*it);
         x -= w;
         PlaceControl(placer, *it, x, y + lineHeight / 2, w);
         x -= Px(kGap / 2);

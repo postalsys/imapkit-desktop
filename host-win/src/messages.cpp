@@ -121,10 +121,14 @@ std::wstring SourceDocument(const std::wstring& html, bool wrap) {
         at = stop + 1;
     }
     std::wstring style =
-        L"<style>.src{counter-reset:n;margin:0;font-family:\"Cascadia Mono\",Consolas,monospace;font-size:12px;white-space:" + std::wstring(wrap ? L"pre-wrap" : L"pre") +
+        L"<style>.src{counter-reset:n;margin:0;font-family:\"Cascadia Mono\",Consolas,monospace;font-size:12px;line-height:16px;white-space:" + std::wstring(wrap ? L"pre-wrap" : L"pre") +
         L";word-break:break-all}.l{display:block;position:relative;padding-left:5.5em;min-height:1.2em}"
         L".l::before{counter-increment:n;content:counter(n);position:absolute;left:0;width:4em;text-align:right;opacity:.45;user-select:none}"
-        L".l::after{content:\"\\21B5\";opacity:.3;padding-left:.3em;user-select:none}</style>";
+        // a dim mark in the gutter at the start of each wrapped continuation of a line (none on its first line), so
+        // the real line ends show
+        L".l::after{content:\"\";position:absolute;left:4.4em;top:16px;bottom:0;width:12px;opacity:.45;background-repeat:repeat-y;"
+        L"background-size:12px 16px;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='16'%3E"
+        L"%3Ctext x='1' y='12' font-size='11' font-family='Segoe UI Symbol' fill='%23888'%3E%E2%86%AA%3C/text%3E%3C/svg%3E\")}</style>";
     return html.substr(0, open) + style + L"<pre class=\"src\">" + lines + L"</pre>" + html.substr(end + 6);
 }
 
@@ -458,6 +462,13 @@ struct MessagesView::Impl {
         std::wstring text = Widen(g_place.account) + L"  \u00B7  " + name;
         if (GetWindowString(picker) != text) {
             SetWindowTextW(picker, text.c_str());
+            // its width follows its words (the account and the folder come after the first layout)
+            if (listPane.right > listPane.left) {
+                RECT box;
+                GetWindowRect(picker, &box);
+                MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&box), 2);
+                MoveWindow(picker, box.left, box.top, PickerWidth(listPane.right - listPane.left - Px(16)), box.bottom - box.top, TRUE);
+            }
             InvalidateRect(picker, nullptr, FALSE);
         }
         // the back button names where it goes
