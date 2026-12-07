@@ -15,6 +15,8 @@ const wchar_t* const kHot = L"ImapKitDesktopHot";
 const wchar_t* const kPointer = L"ImapKitDesktopPointer";
 // the icon of an icon button: the address of its name, which lives as long as the program (a literal)
 const wchar_t* const kIcon = L"ImapKitDesktopIcon";
+// a 12 pixel glyph before a button's words (Messages' back: ChevronLeft)
+const wchar_t* const kLead = L"ImapKitDesktopLead";
 
 // a field's placeholder, drawn by the field in the quiet text color (Windows' own cue is too faint in dark)
 struct Cue {
@@ -141,6 +143,7 @@ LRESULT CALLBACK TrackProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             RemovePropW(hwnd, kPointer);
             RemovePropW(hwnd, kKind);
             RemovePropW(hwnd, kIcon);
+            RemovePropW(hwnd, kLead);
             RemoveWindowSubclass(hwnd, TrackProc, 0);
             break;
     }
@@ -236,8 +239,8 @@ LRESULT CALLBACK ChoiceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 look::ControlState state = StateOf(hwnd, dropped, GetFocus() == hwnd);
                 bool dark = look::Dark();
                 int radius = look::Scale(4, dpi);
+                // the face fills the box, 32 pixels like a button's face and a field's frame (the edge is drawn inside it)
                 RECT face = client;
-                InflateRect(&face, -look::Scale(1, dpi), -look::Scale(1, dpi));
                 // WinUI's disabled control: no fill of its own, a faint edge, the disabled words
                 if (!state.disabled) {
                     canvas.Fill(face, look::Argb(255, look::Color(look::Role::Field)), radius);
@@ -346,8 +349,10 @@ bool MeasureChoice(MEASUREITEMSTRUCT& item, HWND parent) {
     if (item.CtlType != ODT_COMBOBOX) {
         return false;
     }
-    // the box: 26 and its edges, 32; a row of the list 32
-    item.itemHeight = static_cast<UINT>(Px(parent, item.itemID == static_cast<UINT>(-1) ? 26 : 32));
+    // the box 32 with its edges, which Windows draws at the window's own DPI (6 pixels at 96, also when the UI test
+    // forced another DPI for the app); a row of the list 32
+    int edges = look::Scale(6, GetDpiForWindow(parent));
+    item.itemHeight = static_cast<UINT>(item.itemID == static_cast<UINT>(-1) ? Px(parent, 32) - edges : Px(parent, 32));
     return true;
 }
 
@@ -412,6 +417,11 @@ HWND Field(HWND parent, int id, DWORD style) {
     return field;
 }
 
+void Placeholder(HWND field, const std::wstring& text, const std::wstring& name) {
+    SendMessageW(field, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(text.c_str()));
+    AccessibleName(field, name.empty() ? text : name);
+}
+
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {
     return Make(parent, L"STATIC", text, SS_NOPREFIX | style, id);
 }
@@ -439,6 +449,11 @@ HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id)
     return button;
 }
 
+void SetLeadingIcon(HWND button, const char* icon) {
+    SetPropW(button, kLead, const_cast<char*>(icon));
+    InvalidateRect(button, nullptr, FALSE);
+}
+
 void SetIcon(HWND button, const char* icon, const std::wstring& name) {
     SetPropW(button, kIcon, const_cast<char*>(icon));
     if (GetWindowString(button) != name) {
@@ -459,6 +474,10 @@ int ButtonWidth(HWND button) {
     HDC dc = GetDC(button);
     int words = look::TextWidth(dc, FontOf(button), GetWindowString(button));
     ReleaseDC(button, dc);
+    // a leading glyph: its 12 pixels and the gap after it
+    if (GetPropW(button, kLead)) {
+        words += Px(button, 18);
+    }
     return std::max(Px(button, 72), words + Px(button, 24)) + 2 * Px(button, kRingSpace);
 }
 
@@ -482,9 +501,22 @@ bool DrawButton(const DRAWITEMSTRUCT& item) {
     InflateRect(&face, -ring, -ring);
     look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
     auto* icon = static_cast<const char*>(GetPropW(item.hwndItem, kIcon));
+    auto* lead = static_cast<const char*>(GetPropW(item.hwndItem, kLead));
     UINT dpi = look::WindowDpi(item.hwndItem);
-    look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, icon ? std::wstring() : GetWindowString(item.hwndItem),
+    look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, icon || lead ? std::wstring() : GetWindowString(item.hwndItem),
                      FontOf(item.hwndItem), dpi, ring);
+    if (lead && !icon) {
+        // the glyph and the words together in the middle of the face
+        std::wstring words = GetWindowString(item.hwndItem);
+        const look::AlphaMask& mark = CachedIcon(lead, look::Scale(12, dpi));
+        int gap = look::Scale(6, dpi);
+        int wordsWidth = look::TextWidth(canvas.dc(), FontOf(item.hwndItem), words);
+        int x = (face.left + face.right - mark.size - gap - wordsWidth) / 2;
+        COLORREF ink = look::Color(state.disabled ? look::Role::Disabled : look::Role::Text);
+        canvas.Mask(mark, x, (face.top + face.bottom - mark.size) / 2, ink);
+        RECT text = {x + mark.size + gap, face.top, face.right, face.bottom};
+        canvas.Text(words, text, ink, FontOf(item.hwndItem), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
     if (icon) {
         const look::AlphaMask& mask = CachedIcon(icon, look::Scale(20, dpi));
         canvas.Mask(mask, (face.left + face.right - mask.size) / 2, (face.top + face.bottom - mask.size) / 2,

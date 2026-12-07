@@ -71,6 +71,12 @@ void DecorateWindow(HWND window, int left, int top);
 // the DPI the app lays out and draws a window at: the window's, or the one the UI test forced (--test-dpi), so the
 // test can see 150 percent without changing the desktop's scaling
 UINT WindowDpi(HWND window);
+// a window of the app's that scrolls: its scroll bars in the mode's theme, also while they are hidden (Windows drops
+// WS_VSCROLL then); when it is made and after every change of the look
+void ThemeScrollHost(HWND window);
+// the main window's frame around a client area of width by height 96 DPI pixels: the client at WindowDpi, the frame
+// (title bar, menu bar, borders) at the window's own DPI, as Windows draws it
+RECT FrameRect(HWND window, int width, int height, DWORD exStyle);
 void ForceDpi(UINT dpi);
 UINT ForcedDpi();
 

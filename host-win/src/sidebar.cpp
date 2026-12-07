@@ -6,6 +6,16 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cstring>
+
+// a section's row as screen readers read it: its title, and its count when it has one ("Connections, 2 open sessions")
+static std::wstring RowName(const gen::SectionInfo& info, int count) {
+    if (count <= 0) {
+        return info.title;
+    }
+    bool sessions = info.badge && strcmp(info.badge, "openSessions") == 0;
+    return std::wstring(info.title) + L", " + (sessions ? Plural(count, L"open session") : std::to_wstring(count) + L" unread");
+}
 
 namespace {
 
@@ -186,10 +196,7 @@ void Sidebar::Update(const AppState& state) {
     for (const gen::SectionInfo& info : gen::kSections) {
         if (info.badge && BadgeCount(state, info.badge) != BadgeCount(shown_, info.badge)) {
             InvalidateRow(RowOf(info.id));
-            int count = BadgeCount(state, info.badge);
-            bool sessions = std::string(info.badge) == "openSessions";
-            std::wstring what = sessions ? (count == 1 ? L" open session" : L" open sessions") : L" unread";
-            AccessibleRowName(list_, RowOf(info.id), count > 0 ? std::wstring(info.title) + L", " + std::to_wstring(count) + what : std::wstring(info.title));
+            AccessibleRowName(list_, RowOf(info.id), RowName(info, BadgeCount(state, info.badge)));
         }
     }
     shown_.openSessions = state.openSessions;

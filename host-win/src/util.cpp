@@ -2,6 +2,7 @@
 #include "app.h"
 
 #include <oleacc.h>
+#include <wrl/client.h>
 
 #include <richedit.h>
 
@@ -207,6 +208,14 @@ std::wstring SizeText(long long bytes) {
     return buffer;
 }
 
+int RichHalfPoints(HWND edit, int halfPoints) {
+    return MulDiv(halfPoints, static_cast<int>(look::WindowDpi(edit)), static_cast<int>(GetDpiForWindow(edit)));
+}
+
+int RichTwips(HWND edit, int pixels) {
+    return MulDiv(pixels, 1440, static_cast<int>(GetDpiForWindow(edit)));
+}
+
 std::wstring Plural(long long count, const wchar_t* word) {
     return std::to_wstring(count) + L" " + word + (count == 1 ? L"" : L"s");
 }
@@ -242,48 +251,56 @@ bool WriteTextFile(const std::wstring& file, const std::wstring& text) {
 
 namespace {
 
-// the shared annotation service, made on first use on the window thread
-IAccPropServices* Annotations() {
-    static IAccPropServices* services = nullptr;
-    if (!services) {
-        CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&services));
+// the annotation service of the UI thread, made once COM runs (StartAnnotations) and let go at shutdown; the
+// annotations are made on that thread only
+Microsoft::WRL::ComPtr<IAccPropServices> g_annotations;
+
+void Annotate(HWND control, DWORD child, const std::wstring& name) {
+    if (g_annotations) {
+        g_annotations->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), child, PROPID_ACC_NAME, name.c_str());
     }
-    return services;
+}
+
+void SetNumber(HWND control, MSAAPROPID property, LONG value) {
+    if (g_annotations) {
+        VARIANT number = {};
+        number.vt = VT_I4;
+        number.lVal = value;
+        g_annotations->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, property, number);
+    }
+}
+
+void SetRole(HWND control, LONG role) {
+    SetNumber(control, PROPID_ACC_ROLE, role);
 }
 
 }  // namespace
 
+void StartAnnotations() {
+    CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(g_annotations.ReleaseAndGetAddressOf()));
+}
+
+void StopAnnotations() {
+    g_annotations.Reset();
+}
+
 void AccessibleName(HWND control, const std::wstring& name) {
-    if (IAccPropServices* services = Annotations()) {
-        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name.c_str());
-    }
+    Annotate(control, CHILDID_SELF, name);
 }
 
 void AccessibleRowName(HWND list, int row, const std::wstring& name) {
-    if (IAccPropServices* services = Annotations()) {
-        services->SetHwndPropStr(list, static_cast<DWORD>(OBJID_CLIENT), static_cast<DWORD>(row + 1), PROPID_ACC_NAME, name.c_str());
-    }
+    Annotate(list, static_cast<DWORD>(row + 1), name);
 }
 
-void AccessibleTab(HWND control, bool selected) {
-    if (IAccPropServices* services = Annotations()) {
-        VARIANT role = {};
-        role.vt = VT_I4;
-        role.lVal = ROLE_SYSTEM_PAGETAB;
-        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_ROLE, role);
-        VARIANT state = {};
-        state.vt = VT_I4;
-        state.lVal = STATE_SYSTEM_FOCUSABLE | STATE_SYSTEM_SELECTABLE | (selected ? STATE_SYSTEM_SELECTED : 0);
-        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_STATE, state);
-    }
+void AccessibleTab(HWND control) {
+    SetRole(control, ROLE_SYSTEM_PAGETAB);
+}
+
+void AccessibleSelected(HWND control, bool selected) {
+    SetNumber(control, PROPID_ACC_STATE, STATE_SYSTEM_FOCUSABLE | STATE_SYSTEM_SELECTABLE | (selected ? STATE_SYSTEM_SELECTED : 0));
 }
 
 void AccessibleGroup(HWND control, const std::wstring& name) {
-    if (IAccPropServices* services = Annotations()) {
-        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name.c_str());
-        VARIANT role = {};
-        role.vt = VT_I4;
-        role.lVal = ROLE_SYSTEM_GROUPING;
-        services->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_ROLE, role);
-    }
+    Annotate(control, CHILDID_SELF, name);
+    SetRole(control, ROLE_SYSTEM_GROUPING);
 }

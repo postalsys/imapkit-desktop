@@ -251,7 +251,7 @@ struct StructureEditor::Impl {
         collapse = Button(gen::words::CollapseAll, IDC_STRUCT_COLLAPSE);
         copy = ui::IconButton(host, "copy", gen::words::CopyBodystructure, IDC_STRUCT_COPY);
         filter = ui::Field(host, IDC_STRUCT_FILTER);
-        SendMessageW(filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(kFilterPlaceholder));
+        ui::Placeholder(filter, kFilterPlaceholder);
         ui::Tip(filter, gen::words::StructureFilter);
         SetWindowTextW(filter, L"");
         problems = Button(gen::words::ProblemsNone, IDC_STRUCT_PROBLEMS, look::ButtonKind::Subtle);
@@ -281,12 +281,15 @@ struct StructureEditor::Impl {
         problemList = ui::Label(host, L"", IDC_STRUCT_PROBLEM_LIST, SS_LEFT | SS_NOPREFIX);
         problemRows = List(IDC_STRUCT_PROBLEM_ROWS, gen::words::StructureProblemsTitle);
         AccessibleGroup(host, gen::words::ViewStructure);
+        // the segmented controls' items are page tabs; which is selected is told as it changes (UpdateBar)
+        for (HWND tab : {outlineTab, wireTab, headersTab, raw, decoded}) {
+            AccessibleTab(tab);
+        }
         // the lists' names for screen readers (a list box takes none from its window's words)
         AccessibleName(outline, gen::words::StructureOutline);
         AccessibleName(wire, gen::words::StructureWire);
         AccessibleName(headers, gen::words::StructureHeaders);
         AccessibleName(problemRows, gen::words::StructureProblemsTitle);
-        AccessibleName(filter, kFilterPlaceholder);
         SendMessageW(hints, BM_SETCHECK, g_hints ? BST_CHECKED : BST_UNCHECKED, 0);
         ThemeChanged();
     }
@@ -1127,7 +1130,7 @@ struct StructureEditor::Impl {
     void UpdateBar() {
         auto segment = [&](HWND button, bool on) {
             SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(on ? fonts.semibold : fonts.text), FALSE);
-            AccessibleTab(button, on);
+            AccessibleSelected(button, on);
             InvalidateRect(button, nullptr, FALSE);
         };
         segment(outlineTab, g_mode == Mode::Outline);
@@ -1155,17 +1158,23 @@ struct StructureEditor::Impl {
         narrowest = width < Px(480);
         if (narrow != wasNarrow) {
             UpdateRowHeights();
+            // narrow: icons in the style of Copy BODYSTRUCTURE's (a toolbar's, no face of their own)
             ui::SetIcon(expand, narrow ? "expand_all" : nullptr, gen::words::ExpandAll);
             ui::SetIcon(collapse, narrow ? "collapse_all" : nullptr, gen::words::CollapseAll);
+            ui::SetButtonKind(expand, narrow ? look::ButtonKind::Subtle : look::ButtonKind::Standard);
+            ui::SetButtonKind(collapse, narrow ? look::ButtonKind::Subtle : look::ButtonKind::Standard);
         }
         int buttonHeight = ui::ButtonHeight(fonts.dpi), ring = ui::RingSpace(fonts.dpi);
         HDWP moves = BeginDeferWindowPos(40);
         auto place = [&](HWND window, int x, int y, int w, int h, bool shown) {
             moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         };
-        // the bar: the modes as a segmented control at the left, the actions at the right
+        // the bar: the modes as a segmented control at the left, the actions at the right. The tabs' faces, the filter's
+        // frame and the reading pane's switcher above start on one inset, 16 pixels from the pane's edge (the editor lies
+        // 1 pixel in from it)
+        int inset = Px(16) - 1;
         int y = Px(6);
-        int x = Px(4);
+        int x = inset - ring;
         for (HWND tab : {outlineTab, wireTab, headersTab}) {
             int w = ui::ButtonWidth(tab);
             place(tab, x, y, w, buttonHeight, true);
@@ -1193,9 +1202,9 @@ struct StructureEditor::Impl {
         // the second row: the filter and the count of problems, which opens the Problems list
         int fieldHeight = Px(20);
         int filterWidth = std::min(Px(220), std::max(Px(120), width / 2 - Px(24)));
-        place(filter, Px(14), y + Px(8), filterWidth, fieldHeight, tree);
+        place(filter, inset + Px(8), y + Px(8), filterWidth, fieldHeight, tree);
         int countWidth = CountWidth();
-        place(problems, Px(14) + filterWidth + Px(16), y + Px(8) + fieldHeight / 2 - buttonHeight / 2, countWidth, buttonHeight, tree);
+        place(problems, inset + Px(8) + filterWidth + Px(16), y + Px(8) + fieldHeight / 2 - buttonHeight / 2, countWidth, buttonHeight, tree);
         y += tree ? fieldHeight + Px(20) : 0;
         // what lies under the editor, under a line that sizes it: the inspector or the Problems list
         int bottom = client.bottom;
@@ -1203,8 +1212,11 @@ struct StructureEditor::Impl {
         bool inspector = lower && g_bottom == Bottom::Inspector;
         int lowerHeight = 0;
         if (lower) {
+            // at most 40 percent of the editor, and never so tall that fewer than four of Outline's rows show
             int wanted = g_inspectorHeight > 0 ? Px(g_inspectorHeight) : Px(240);
-            lowerHeight = std::clamp(wanted, Px(120), std::max(Px(120), (bottom - y) * 2 / 3));
+            int room = bottom - y;
+            int most = std::min(room * 40 / 100, room - Px(6) - 4 * Px(28) - Px(2));
+            lowerHeight = std::clamp(wanted, std::min(Px(120), std::max(0, most)), std::max(0, most));
         }
         editorBox = {0, y, width, bottom - lowerHeight - (lower ? Px(6) : 0)};
         splitBox = lower ? RECT{0, editorBox.bottom, width, editorBox.bottom + Px(6)} : RECT{};
@@ -1316,7 +1328,8 @@ struct StructureEditor::Impl {
         bool dark = look::Dark();
         bool focused = GetFocus() == outline;
         if (item.itemState & ODS_SELECTED) {
-            RECT pill = {box.left + Px(2), box.top + Px(1), box.right - Px(2), box.bottom - Px(1)};
+            // the selection band 4 pixels in from the list's edges
+            RECT pill = {box.left + Px(4), box.top + Px(1), box.right - Px(4), box.bottom - Px(1)};
             canvas.Fill(pill, look::fill::Selected(dark), Px(4));
             if (focused) {
                 RECT mark = {pill.left, pill.top + Px(6), pill.left + Px(3), pill.bottom - Px(6)};

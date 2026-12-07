@@ -346,6 +346,8 @@ struct MessagesView::Impl {
     std::wstring linkedFile;
     // what the pane shows: 0 the message, 1 its structure, 2 its source
     ReaderView view = ReaderView::Message;
+    // the item of the switcher screen readers were last told is selected
+    int announcedView = -1;
     // the structure and the source of the open message, once loaded (their uid, -1 before)
     long long structureUid = -1, sourceUid = -1;
     // the sidecar's Source document (line numbers, wrap marks), wrapped or not as asked
@@ -454,9 +456,11 @@ struct MessagesView::Impl {
             InvalidateRect(picker, nullptr, FALSE);
         }
         // the back button names where it goes
-        std::wstring backText = L"\u2039  " + name;
+        std::wstring backText = name;
         if (GetWindowString(back) != backText) {
             SetWindowTextW(back, backText.c_str());
+            // the glyph is drawn, screen readers hear where the button goes
+            AccessibleName(back, L"Back to " + name);
         }
     }
 
@@ -1474,7 +1478,13 @@ struct MessagesView::Impl {
             ShowWindow(views[i], open ? SW_SHOWNA : SW_HIDE);
             // the selected item's words semibold, the others plain
             SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == static_cast<int>(view) ? fonts.semibold : fonts.text), FALSE);
-            AccessibleTab(views[i], i == static_cast<int>(view));
+        }
+        // screen readers hear which one is selected when that changes
+        if (announcedView != static_cast<int>(view)) {
+            announcedView = static_cast<int>(view);
+            for (int i = 0; i < 3; i++) {
+                AccessibleSelected(views[i], i == announcedView);
+            }
         }
         bool structure = open && view == ReaderView::Structure && structureUid == shownUid;
         ShowWindow(editor.hwnd(), structure ? SW_SHOWNA : SW_HIDE);
@@ -1711,7 +1721,8 @@ struct MessagesView::Impl {
             // folded: the picker, then the counts with the order, then the search
             MoveWindow(picker, pane.left + Px(8), y + Px(6), PickerWidth(width - Px(16)), Px(32), TRUE);
             MoveWindow(title, pane.left + Px(16), y + Px(44) + (buttonHeight - Px(20)) / 2, width - sortWidth - Px(36), Px(20), TRUE);
-            MoveWindow(sort, pane.right - Px(8) - sortWidth + ring, y + Px(44), sortWidth, buttonHeight, TRUE);
+            // the order's face ends where the search's frame does (8 pixels around the field)
+            MoveWindow(sort, pane.right - Px(12) - sortWidth + ring, y + Px(44), sortWidth, buttonHeight, TRUE);
             MoveWindow(search, pane.left + Px(20), y + Px(88) + (buttonHeight - Px(20)) / 2, width - Px(40), Px(20), TRUE);
             top = y + Px(132);
         } else {
@@ -2387,7 +2398,8 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     // the picker draws its words (cut short) and its chevron, which always shows (DrawPicker)
     v.picker = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, 0, 0, 0, 0, parent,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_PICKER)), GetModuleHandleW(nullptr), nullptr);
-    v.back = ui::Button(parent, L"\u2039", IDC_MSG_BACK, look::ButtonKind::Subtle);
+    v.back = ui::Button(parent, L"", IDC_MSG_BACK, look::ButtonKind::Subtle);
+    ui::SetLeadingIcon(v.back, "chevron_left");
     v.position = ui::Label(parent, L"", IDC_MSG_POSITION, SS_LEFTNOWORDWRAP);
     v.stepBack = ui::IconButton(parent, "chevron_up", L"The message before (Up)", IDC_MSG_PREV);
     v.stepOn = ui::IconButton(parent, "chevron_down", L"The message after (Down)", IDC_MSG_NEXT);
@@ -2396,7 +2408,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     SendMessageW(v.wrap, BM_SETCHECK, g_place.wrapSource ? BST_CHECKED : BST_UNCHECKED, 0);
     v.title = ui::Label(parent, L"", IDC_MSG_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.search = ui::Field(parent, IDC_MSG_SEARCH);
-    SendMessageW(v.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
+    ui::Placeholder(v.search, gen::words::Search, L"Search messages");
     v.sort = ui::Button(parent, L"", IDC_MSG_SORT);
     v.list = CreateWindowExW(0, L"LISTBOX", L"Messages", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY |
                                  LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT,
@@ -2422,6 +2434,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     const wchar_t* views[3] = {gen::words::ViewMessage, gen::words::ViewStructure, gen::words::ViewSource};
     for (int i = 0; i < 3; i++) {
         v.views[i] = ui::Button(parent, views[i], IDC_MSG_VIEW + i, look::ButtonKind::Subtle);
+        AccessibleTab(v.views[i]);
     }
     v.editor.Create(parent, fonts);
     // a part selected in Structure: its attachment highlighted in Message

@@ -509,6 +509,13 @@ BOOL CALLBACK FollowMode(HWND window, LPARAM) {
 
 }  // namespace
 
+void ThemeScrollHost(HWND window) {
+    AllowDark(window);
+    SetWindowTheme(window, g_dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    // the scroll bars are drawn in the frame: drawn again with the theme
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
 void Start() {
     BufferedPaintInit();
     LoadDarkApi();
@@ -608,6 +615,13 @@ UINT ForcedDpi() {
 
 UINT WindowDpi(HWND window) {
     return g_forcedDpi ? g_forcedDpi : GetDpiForWindow(window);
+}
+
+RECT FrameRect(HWND window, int width, int height, DWORD exStyle) {
+    UINT dpi = WindowDpi(window);
+    RECT frame = {0, 0, Scale(width, dpi), Scale(height, dpi)};
+    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, exStyle, GetDpiForWindow(window));
+    return frame;
 }
 
 HFONT MakeFont(double points, int weight, UINT dpi, const wchar_t* face) {
