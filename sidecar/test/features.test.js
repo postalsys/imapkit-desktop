@@ -79,6 +79,8 @@ describe('sidecar features', () => {
             'a quirk of imapkit has no title'
         );
         assert.ok(hello.quirks.every(quirk => !/\bplugins\b/.test(quirk.description)));
+        const throttle = hello.quirks.find(quirk => quirk.name === 'm365-throttle');
+        assert.match(throttle.description, /^1 in 10 commands/);
     });
 
     it('lists Inbox first, then the special folders, then the rest by name', async () => {

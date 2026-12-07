@@ -50,8 +50,14 @@ const QUIRK_TITLES = {
 const QUIRKS = Object.keys(quirks).map(name => ({
     name,
     title: QUIRK_TITLES[name] || name,
-    description: quirks[name].description.replace(/\bplugins\b/g, 'extensions')
+    description: quirkDescription(quirks[name].description)
 }));
+
+// the description under the title: without the leading "Vendor:" the title already names, in the app's words
+function quirkDescription(text) {
+    const rest = text.replace(/^[^:]{1,40}: /, '');
+    return (rest.charAt(0).toUpperCase() + rest.slice(1)).replace(/\bplugins\b/g, 'extensions');
+}
 
 const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' }, 'no-autostart': { type: 'boolean' } } });
 const dataDir = args['data-dir'] || (process.env.APPDATA ? path.join(process.env.APPDATA, 'ImapKitDesktop') : path.join(os.homedir(), '.imapkit-desktop'));
