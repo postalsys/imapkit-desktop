@@ -1,7 +1,7 @@
 //! The settings sections: a page of the table's groups (generated/ui.rs, PAGES), each an AdwPreferencesGroup of rows
-//! (rows.rs), and the groups a section draws itself (`custom` in shell/settings.toml): the server's status, the email
-//! client settings, the extensions, the accounts, the quirks and script rules, the rejected recipients, the OAuth
-//! queue, clients and tokens, and the REST API's address.
+//! (rows.rs), and the groups a section draws itself (`custom` in shell/settings.toml): the email client settings, the
+//! extensions, the accounts, the quirks and script rules, the rejected recipients, the OAuth queue, clients and
+//! tokens, and the REST API's address and reference.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -13,13 +13,10 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::forms::{self, Values};
-use crate::generated::{Command, PAGES, RowGroup, SectionInfo, words};
+use crate::generated::{PAGES, RowGroup, SectionInfo, words};
 use crate::rows::SettingRow;
 use crate::state::ServerState;
 use crate::window::SectionView;
-
-const SCRIPT_REFERENCE: &str = "https://imapkit.com/docs/faults/scripted-faults";
-const REST_REFERENCE: &str = "https://imapkit.com/docs/rest-api/overview";
 
 /// A button in a group's heading or a row
 fn button(label: &str) -> gtk::Button {
@@ -63,6 +60,13 @@ fn note_row(text: &str) -> adw::ActionRow {
 fn open_link(widget: &impl IsA<gtk::Widget>, link: &str) {
     let window = widget.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(link).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
+}
+
+/// A row that opens a link in the browser, with the external link icon
+fn link_row(title: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(title).activatable(true).build();
+    row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
+    row
 }
 
 /// The rows of a group made from data: built again only when the data they show changed
@@ -324,7 +328,6 @@ impl SectionContent {
 
     fn build_custom(self: &Rc<Self>, custom: &str, group: &RowGroup, form: &adw::PreferencesGroup) {
         match custom {
-            "status" => self.status_group(form),
             "client_settings" => self.client_settings_group(form),
             "extensions" => self.extensions_group(form),
             "accounts" => self.accounts_group(form),
@@ -335,6 +338,7 @@ impl SectionContent {
             "oauth_clients" => self.oauth_clients_group(form),
             "oauth_tokens" => self.oauth_tokens_group(form),
             "rest_address" => self.rest_address_group(form),
+            "rest_reference" => self.rest_reference_group(form),
             _ => form.add(&note_row(&format!("{}: {}", group.title, words::COMING_SOON))),
         }
     }
@@ -348,74 +352,6 @@ impl SectionContent {
     }
 
     // Overview
-
-    /// The server's state and where it listens, a row a service, with Start or Stop
-    fn status_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
-        let toggle = button(words::START);
-        let head = adw::ActionRow::builder().css_classes(["status-head"]).build();
-        let dot = gtk::Box::builder()
-            .css_classes(["status-dot"])
-            .valign(gtk::Align::Center)
-            .halign(gtk::Align::Center)
-            .build();
-        head.add_prefix(&dot);
-        head.add_suffix(&toggle);
-        form.add(&head);
-        self.connect(&toggle, |_, app| {
-            let running = app.state.borrow().server == ServerState::Running;
-            app.run(if running {
-                Command::StopServer
-            } else {
-                Command::StartServer
-            });
-        });
-        let services = ListGroup::new(form);
-        self.on_refresh(move |content| {
-            let Some(app) = content.app() else { return };
-            let state = app.state.borrow();
-            let title = match state.server {
-                ServerState::Failed => format!("{}: {}", state.server.label(), state.detail),
-                other => other.label().to_string(),
-            };
-            head.set_title(&glib::markup_escape_text(&title));
-            for class in ["running", "stopped", "starting", "failed"] {
-                dot.remove_css_class(class);
-            }
-            dot.add_css_class(state.server.dot_class());
-            let running = state.server == ServerState::Running;
-            toggle.set_label(if running { words::STOP } else { words::START });
-            if running {
-                toggle.remove_css_class("suggested-action");
-            } else {
-                toggle.add_css_class("suggested-action");
-            }
-            toggle.set_sensitive(state.server != ServerState::Starting);
-            let list = app
-                .overview
-                .borrow()
-                .as_ref()
-                .and_then(|overview| overview.get("services").cloned())
-                .unwrap_or(Value::Null);
-            services.show(json!([list.clone(), running]), "", || {
-                list.as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|service| {
-                        let text = |key: &str| service.get(key).and_then(Value::as_str).unwrap_or("");
-                        let address = gtk::Label::builder()
-                            .label(text("address"))
-                            .selectable(true)
-                            .css_classes(["monospace"])
-                            .build();
-                        if !running {
-                            address.add_css_class("dim-label");
-                        }
-                        item_row(text("name"), text("detail"), &[address.upcast()]).upcast()
-                    })
-                    .collect()
-            });
-        });
-    }
 
     /// What to enter in an email client: a part each (incoming, outgoing, account, OAuth), a row a value with Copy
     fn client_settings_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
@@ -505,25 +441,16 @@ impl SectionContent {
             )
             .valign(gtk::Align::Center)
             .build();
-        // Restore defaults first in the presets' menu, the presets of the sidecar under it
-        let defaults = gtk::Button::builder()
-            .label(words::RESTORE_DEFAULTS)
-            .css_classes(["flat"])
-            .build();
-        if let Some(child) = defaults.child().and_downcast::<gtk::Label>() {
-            child.set_xalign(0.0);
-        }
-        presets_box.append(&defaults);
-        presets_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        // the table's group is only the search and the presets over the catalog's groups, without a title of its own
+        let defaults = button(words::RESTORE_DEFAULTS);
+        // the table's group is only the search, the presets and Restore defaults over the catalog's groups, without
+        // a title of its own
         form.set_title("");
         let tools = gtk::Box::builder().spacing(6).build();
         tools.append(&search);
         tools.append(&presets);
+        tools.append(&defaults);
         form.add(&tools);
-        let menu = presets.clone();
-        self.connect(&defaults, move |_, app| {
-            menu.popdown();
+        self.connect(&defaults, |_, app| {
             let plugins = app.state.borrow().defaults.get("plugins").cloned().unwrap_or(json!([]));
             app.edit("plugins", plugins);
         });
@@ -632,11 +559,15 @@ impl SectionContent {
                                 );
                             }
                             if index == 0 {
-                                detail += "  \u{b7}  receives mail that names no account";
+                                detail += &format!("  \u{b7}  {}", words::DEFAULT_ACCOUNT);
                             }
                             let edit = icon_button("document-edit-symbolic", words::EDIT, &name);
                             let remove = icon_button("user-trash-symbolic", words::REMOVE, &name);
-                            remove.set_sensitive(users.len() > 1);
+                            if users.len() < 2 {
+                                // why the last account can not go
+                                remove.set_sensitive(false);
+                                remove.set_tooltip_text(Some(words::LAST_ACCOUNT));
+                            }
                             let weak_edit = weak.clone();
                             edit.connect_clicked(move |_| {
                                 if let Some(content) = weak_edit.upgrade()
@@ -701,11 +632,22 @@ impl SectionContent {
         }
         let mut switches = Vec::new();
         for quirk in quirks {
-            let name = quirk.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-            let row = adw::SwitchRow::builder().title(glib::markup_escape_text(&name)).build();
-            if let Some(description) = quirk.get("description").and_then(Value::as_str) {
-                row.set_subtitle(&glib::markup_escape_text(description));
-            }
+            let text = |key: &str| quirk.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            let name = text("name");
+            let title = if text("title").is_empty() {
+                name.clone()
+            } else {
+                text("title")
+            };
+            // the preset's name for the quirks option and the CLI, then what it does
+            let row = adw::SwitchRow::builder()
+                .title(glib::markup_escape_text(&title))
+                .subtitle(format!(
+                    "<tt>{}</tt>  {}",
+                    glib::markup_escape_text(&name),
+                    glib::markup_escape_text(&text("description"))
+                ))
+                .build();
             form.add(&row);
             let weak = Rc::downgrade(self);
             let quirk_name = name.clone();
@@ -741,11 +683,11 @@ impl SectionContent {
     }
 
     fn script_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
-        let reference = icon_button("help-about-symbolic", "Rule reference", "");
+        let reference = button(words::RULE_REFERENCE);
         let clear = button("Clear");
         let load = button("Load\u{2026}");
         Self::header(form, &[reference.upcast_ref(), clear.upcast_ref(), load.upcast_ref()]);
-        reference.connect_clicked(|button| open_link(button, SCRIPT_REFERENCE));
+        reference.connect_clicked(|button| open_link(button, words::RULE_REFERENCE_URL));
         self.connect(&clear, |_, app| app.edit("script", json!([])));
         self.connect(&load, |_, app| load_script(app));
         let list = ListGroup::new(form);
@@ -753,27 +695,23 @@ impl SectionContent {
             let Some(app) = content.app() else { return };
             let rules = app.state.borrow().items("script");
             let target = content.app.clone();
-            list.show(
-                json!(rules.clone()),
-                "No script rules. Load a JSON file of rules that refuse or delay commands, cut responses short or drop connections.",
-                || {
-                    rules
-                        .iter()
-                        .enumerate()
-                        .map(|(index, rule)| {
-                            let (title, effects) = forms::script_rule(rule);
-                            let remove = icon_button("user-trash-symbolic", words::REMOVE, &title);
-                            let target = target.clone();
-                            remove.connect_clicked(move |_| {
-                                if let Some(app) = target.upgrade() {
-                                    remove_item(&app, "script", index);
-                                }
-                            });
-                            item_row(&title, &effects, &[remove.upcast()]).upcast()
-                        })
-                        .collect()
-                },
-            );
+            list.show(json!(rules.clone()), words::SCRIPT_EMPTY, || {
+                rules
+                    .iter()
+                    .enumerate()
+                    .map(|(index, rule)| {
+                        let (title, effects) = forms::script_rule(rule);
+                        let remove = icon_button("user-trash-symbolic", words::REMOVE, &title);
+                        let target = target.clone();
+                        remove.connect_clicked(move |_| {
+                            if let Some(app) = target.upgrade() {
+                                remove_item(&app, "script", index);
+                            }
+                        });
+                        item_row(&title, &effects, &[remove.upcast()]).upcast()
+                    })
+                    .collect()
+            });
         });
     }
 
@@ -892,8 +830,8 @@ impl SectionContent {
                     .collect();
                 outcomes.set_model(Some(&gtk::StringList::new(&labels)));
             }
-            outcomes.set_sensitive(running);
-            queue.set_sensitive(running);
+            // the whole row, so its title is dimmed with its controls
+            head.set_sensitive(running);
             let queued = content.oauth_value("queued");
             let weak = content.me.clone();
             list.show(
@@ -901,9 +839,7 @@ impl SectionContent {
                 "Nothing queued, sign-ins go as set above.",
                 || {
                     if !running {
-                        return vec![
-                            note_row("Start the server with the OAuth provider on to queue outcomes.").upcast(),
-                        ];
+                        return vec![note_row(words::OAUTH_QUEUE_OFF).upcast()];
                     }
                     queued
                         .as_array()
@@ -1106,8 +1042,6 @@ impl SectionContent {
                 "Enable the REST API and restart the server to get its address.",
                 || {
                     let Some(address) = address else { return Vec::new() };
-                    let reference = button("API reference");
-                    reference.connect_clicked(|button| open_link(button, REST_REFERENCE));
                     let copy = icon_button("edit-copy-symbolic", words::COPY, &address);
                     let value = address.clone();
                     copy.connect_clicked(move |button| {
@@ -1120,12 +1054,47 @@ impl SectionContent {
                         item_row(
                             &address,
                             "Requests from other computers need the token.",
-                            &[reference.upcast(), copy.upcast()],
+                            &[copy.upcast()],
                         )
                         .upcast(),
                     ]
                 },
             );
+        });
+    }
+}
+
+impl SectionContent {
+    /// The API reference on imapkit.com, and the OpenAPI document of the REST API while it listens
+    fn rest_reference_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
+        let reference = link_row(words::API_REFERENCE);
+        reference.set_subtitle(words::API_REFERENCE_URL);
+        reference.connect_activated(|row| open_link(row, words::API_REFERENCE_URL));
+        form.add(&reference);
+        let openapi = link_row(words::OPENAPI_DOCUMENT);
+        form.add(&openapi);
+        let document: Rc<RefCell<Option<String>>> = Rc::default();
+        let link = document.clone();
+        openapi.connect_activated(move |row| {
+            if let Some(link) = link.borrow().as_deref() {
+                open_link(row, link);
+            }
+        });
+        self.on_refresh(move |content| {
+            let Some(app) = content.app() else { return };
+            let state = app.state.borrow();
+            let url = state
+                .status
+                .get("restUrl")
+                .and_then(Value::as_str)
+                .filter(|_| state.server == ServerState::Running)
+                .map(|base| format!("{base}openapi.json"));
+            openapi.set_subtitle(&glib::markup_escape_text(
+                url.as_deref()
+                    .unwrap_or("Turn on the REST API and start the server to open it."),
+            ));
+            openapi.set_sensitive(url.is_some());
+            document.replace(url);
         });
     }
 }

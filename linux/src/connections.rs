@@ -3,6 +3,7 @@
 //! ([`ConnectionsStore`]) while another section shows, so nothing is lost.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -166,6 +167,15 @@ impl ConnectionsStore {
         open.chain(closed).cloned().collect()
     }
 
+    /// The sessions' titles by their IDs, as the list names them ("IMAP 3" for imap-3)
+    pub fn titles(&self) -> HashMap<String, String> {
+        self.sessions
+            .borrow()
+            .iter()
+            .map(|session| (session.id.clone(), session.title()))
+            .collect()
+    }
+
     /// The lines of a session (all for None) that have `filter` in them, any case
     pub fn shown_lines(&self, session: Option<&str>, filter: &str) -> Vec<LogLine> {
         let needle = filter.to_lowercase();
@@ -251,15 +261,16 @@ const COLUMNS: &[(&str, ColumnText)] = &[
 
 pub struct ConnectionsView {
     app: Weak<App>,
-    root: gtk::Box,
+    root: adw::BreakpointBin,
     pub counters: gtk::Label,
     model: gio::ListStore,
     pub selection: gtk::SingleSelection,
     pub log: gtk::TextView,
     filter: gtk::SearchEntry,
     selected_only: gtk::ToggleButton,
-    disconnect: gtk::Button,
-    inject: gtk::Button,
+    /// Disconnect and Send raw data in the header bar: with their words, and as icons on a narrow window
+    disconnect: [gtk::Button; 2],
+    inject: [gtk::Button; 2],
     shown_generation: Cell<u64>,
     /// set while the list is filled again, so the selection's signal does not show the log for each step
     reloading: Cell<bool>,
@@ -296,13 +307,30 @@ impl ConnectionsView {
             .build();
         counters.update_property(&[gtk::accessible::Property::Label("IMAP counters")]);
         let clear_closed = icon("edit-clear-all-symbolic", "Clear closed sessions");
-        let inject = icon("mail-send-symbolic", "Send raw data\u{2026}");
-        let disconnect = icon("network-offline-symbolic", "Disconnect");
         let session_bar = gtk::Box::builder().spacing(4).build();
         session_bar.append(&counters);
         session_bar.append(&clear_closed);
-        session_bar.append(&inject);
-        session_bar.append(&disconnect);
+        // what is done to the selected session, in the header bar
+        let header_button = |label: &str, icon_name: &str, tooltip: &str| {
+            let labeled = gtk::Button::builder().label(label).tooltip_text(tooltip).build();
+            let icon = gtk::Button::builder()
+                .icon_name(icon_name)
+                .tooltip_text(label)
+                .visible(false)
+                .build();
+            icon.update_property(&[gtk::accessible::Property::Label(label.trim_end_matches('\u{2026}'))]);
+            [labeled, icon]
+        };
+        let inject = header_button(
+            "Send raw data\u{2026}",
+            "mail-send-symbolic",
+            "Send a line to the client of the selected session",
+        );
+        let disconnect = header_button(
+            "Disconnect",
+            "network-offline-symbolic",
+            "Close the connection of the selected session",
+        );
 
         let model = gio::ListStore::new::<glib::BoxedAnyObject>();
         let selection = gtk::SingleSelection::builder()
@@ -404,17 +432,18 @@ impl ConnectionsView {
         log_bar.append(&copy);
         log_bar.append(&more);
 
+        // the classes first: setting them replaces the monospace class that the monospace property adds
         let log = gtk::TextView::builder()
+            .css_classes(["protocol-log"])
             .editable(false)
             .cursor_visible(false)
-            .monospace(true)
             .wrap_mode(gtk::WrapMode::WordChar)
             .top_margin(8)
             .bottom_margin(8)
             .left_margin(10)
             .right_margin(10)
-            .css_classes(["protocol-log"])
             .build();
+        log.set_monospace(true);
         log.update_property(&[gtk::accessible::Property::Label("Protocol log")]);
         let log_scroll = gtk::ScrolledWindow::builder()
             .child(&log)
@@ -442,12 +471,24 @@ impl ConnectionsView {
             .wide_handle(false)
             .vexpand(true)
             .build();
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.set_margin_top(12);
-        root.set_margin_bottom(12);
-        root.set_margin_start(12);
-        root.set_margin_end(12);
-        root.append(&paned);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
+        content.append(&paned);
+        let root = adw::BreakpointBin::builder()
+            .child(&content)
+            .width_request(300)
+            .height_request(300)
+            .build();
+        // a narrow section leaves the header bar room for its title: the header buttons become icons
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
+        for [labeled, icon] in [&inject, &disconnect] {
+            narrow.add_setter(labeled, "visible", Some(&false.to_value()));
+            narrow.add_setter(icon, "visible", Some(&true.to_value()));
+        }
+        root.add_breakpoint(narrow);
 
         let view = Rc::new(ConnectionsView {
             app: Rc::downgrade(app),
@@ -515,8 +556,12 @@ impl ConnectionsView {
                 app.connections.clear_log(session.as_deref());
             }
         });
-        on(&self.disconnect, |view| view.disconnect_selected());
-        on(&self.inject, |view| view.inject_raw());
+        for button in &self.disconnect {
+            on(button, |view| view.disconnect_selected());
+        }
+        for button in &self.inject {
+            on(button, |view| view.inject_raw());
+        }
         let weak = Rc::downgrade(self);
         self.selection.connect_selected_notify(move |_| {
             if let Some(view) = weak.upgrade()
@@ -577,9 +622,13 @@ impl ConnectionsView {
     fn update_buttons(&self) {
         let selected = self.selected();
         let open = selected.as_ref().is_some_and(|session| !session.closed);
-        self.disconnect.set_sensitive(open);
-        self.inject
-            .set_sensitive(open && selected.is_some_and(|session| session.kind == "imap"));
+        let raw = open && selected.is_some_and(|session| session.kind == "imap");
+        for button in &self.disconnect {
+            button.set_sensitive(open);
+        }
+        for button in &self.inject {
+            button.set_sensitive(raw);
+        }
     }
 
     fn refresh_stats(self: &Rc<Self>) {
@@ -633,6 +682,40 @@ impl ConnectionsView {
         } else {
             gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.6)
         }));
+        let all = !self.selected_only.is_active();
+        let start = lines.len().saturating_sub(5000);
+        let titles = app.connections.titles();
+        let session_title = |line: &LogLine| {
+            titles
+                .get(&line.session)
+                .cloned()
+                .unwrap_or_else(|| line.session.clone())
+        };
+        // the session column as wide as its longest title, so every line's text starts in the same place
+        let width = if all {
+            lines[start..]
+                .iter()
+                .map(|line| session_title(line).chars().count())
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let prefix = |line: &LogLine| {
+            let session = if all {
+                format!(" {:<width$}", session_title(line))
+            } else {
+                String::new()
+            };
+            format!("{}{session} {} ", local_time(&line.time, true), line.who())
+        };
+        // the hanging indent: a wrapped line goes on under the text, not under the time
+        if let Some(first) = lines.get(start) {
+            let indent = self.log.create_pango_layout(Some(&prefix(first))).pixel_size().0;
+            let hanging = tag("hanging");
+            // Pango's hanging indent: a negative indent keeps the first line at the margin and indents the rest
+            hanging.set_indent(-indent);
+        }
         let scroll = self.log.parent().and_downcast::<gtk::ScrolledWindow>();
         let at_end = scroll.as_ref().is_none_or(|scroll| {
             let adjustment = scroll.vadjustment();
@@ -644,23 +727,15 @@ impl ConnectionsView {
             buffer.insert_with_tags_by_name(&mut end, "No traffic yet.", &["meta"]);
             return;
         }
-        let all = !self.selected_only.is_active();
-        let start = lines.len().saturating_sub(5000);
         for line in &lines[start..] {
             let mut end = buffer.end_iter();
-            let session = if all {
-                format!(" {:<8}", line.session)
-            } else {
-                String::new()
-            };
-            let prefix = format!("{}{session} {} ", local_time(&line.time, true), line.who());
-            buffer.insert_with_tags_by_name(&mut end, &prefix, &["meta"]);
+            buffer.insert_with_tags_by_name(&mut end, &prefix(line), &["hanging", "meta"]);
             let mut end = buffer.end_iter();
             let text = format!("{}\n", line.text);
             match line.direction.as_str() {
-                "in" => buffer.insert_with_tags_by_name(&mut end, &text, &["in"]),
-                "ui" => buffer.insert_with_tags_by_name(&mut end, &text, &["ui"]),
-                _ => buffer.insert(&mut end, &text),
+                "in" => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging", "in"]),
+                "ui" => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging", "ui"]),
+                _ => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging"]),
             }
         }
         if at_end {
@@ -746,6 +821,14 @@ impl SectionView for ConnectionsView {
     }
 
     fn refresh(&self) {}
+
+    fn header_buttons(&self) -> Vec<gtk::Widget> {
+        self.inject
+            .iter()
+            .chain(&self.disconnect)
+            .map(|button| button.clone().upcast())
+            .collect()
+    }
 }
 
 impl Drop for ConnectionsView {
@@ -791,6 +874,7 @@ mod tests {
         }
         let ids: Vec<String> = store.ordered().into_iter().map(|session| session.id).collect();
         assert_eq!(ids, ["imap-3", "imap-2", "imap-1"]);
+        assert_eq!(store.titles().get("imap-2").map(String::as_str), Some("IMAP 1"));
         store.clear_closed();
         assert_eq!(store.sessions.borrow().len(), 2);
 

@@ -12,6 +12,7 @@ use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::generated::words;
 use crate::window::SectionView;
 
 /// A line of the session: its kind (sent, data, info or error) and text
@@ -177,6 +178,8 @@ pub struct ClientView {
     presets: RefCell<Vec<Value>>,
     /// how many lines of the store the session shows
     shown: Cell<usize>,
+    /// set while the session shows the line that says how to start instead
+    placeholder: Cell<bool>,
 }
 
 impl ClientView {
@@ -278,6 +281,7 @@ impl ClientView {
             send,
             presets: RefCell::default(),
             shown: Cell::new(0),
+            placeholder: Cell::new(false),
         });
         view.wire(app, &save, &clear);
         view.refresh();
@@ -469,14 +473,20 @@ impl ClientView {
 
     fn show_lines(&self, lines: &[ClientLine]) {
         let buffer = self.session.buffer();
-        if lines.len() < self.shown.get() {
+        if lines.len() < self.shown.get() || (self.placeholder.get() && !lines.is_empty()) {
             buffer.set_text("");
             self.shown.set(0);
+            self.placeholder.set(false);
+        }
+        self.ensure_tags();
+        // an empty session says how to start one, in the quieter color
+        if lines.is_empty() && !self.placeholder.replace(true) {
+            let mut end = buffer.end_iter();
+            buffer.insert_with_tags_by_name(&mut end, words::CLIENT_EMPTY, &["info"]);
         }
         if lines.len() == self.shown.get() {
             return;
         }
-        self.ensure_tags();
         let scroll = self.session.parent().and_downcast::<gtk::ScrolledWindow>();
         let at_end = scroll.as_ref().is_none_or(|scroll| {
             let adjustment = scroll.vadjustment();
@@ -524,7 +534,7 @@ impl ClientView {
         tag("data");
         let width = self.session.create_pango_layout(Some("C: ")).pixel_size().0;
         let hanging = tag("hanging");
-        hanging.set_left_margin(10 + width);
+        // Pango's hanging indent: a negative indent keeps the first line at the margin and indents the rest
         hanging.set_indent(-width);
     }
 }

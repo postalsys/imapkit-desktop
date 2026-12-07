@@ -166,6 +166,19 @@ impl DocumentView {
         });
     }
 
+    /// Insets every document 8 px more on the left and right: with the 8 px margin of a body, its text starts 16 px
+    /// in, under the reading pane's header
+    pub fn inset(&self) {
+        let sheet = webkit::UserStyleSheet::new(
+            "html { padding-left: 8px !important; padding-right: 8px !important; }",
+            webkit::UserContentInjectedFrames::TopFrame,
+            webkit::UserStyleLevel::User,
+            &[],
+            &[],
+        );
+        self.manager.add_style_sheet(&sheet);
+    }
+
     /// An empty page in the window's background
     pub fn clear(&self) {
         self.view.set_background_color(&background());

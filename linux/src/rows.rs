@@ -21,7 +21,7 @@ enum Control {
     Toggle(adw::SwitchRow),
     Port(adw::SpinRow),
     OptionalPort(adw::SpinRow, gtk::Switch),
-    /// a number that may be empty for no limit
+    /// a number that may be empty, for no limit or the default
     NullableNumber(gtk::Entry),
     Number(adw::SpinRow),
     /// text in the row itself
@@ -94,7 +94,8 @@ impl SettingRow {
             RowKind::Number if row.nullable => {
                 let action = action_row(row);
                 let entry = gtk::Entry::builder()
-                    .placeholder_text(words::NO_LIMIT)
+                    // what an empty field means: the default's value, else no limit
+                    .placeholder_text(row.empty.unwrap_or(words::NO_LIMIT))
                     .input_purpose(gtk::InputPurpose::Digits)
                     .width_chars(10)
                     .max_width_chars(12)
