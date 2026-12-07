@@ -495,6 +495,14 @@ impl Test {
     async fn messages_layout(&self, name: &str) {
         use crate::messages::Tier;
         let main = self.app.main().clone();
+        // the panes at their first widths, whatever an earlier pass left
+        {
+            let mut state = self.app.messages.borrow_mut();
+            state.folders_width = None;
+            state.list_width = None;
+            state.list_width_picker = None;
+            state.list_height = None;
+        }
         main.select(Section::Messages);
         let tier = |want: Tier| self.messages_view().is_some_and(|view| view.tier() == want);
         for (width, height, tier_wanted, picture) in [
@@ -507,6 +515,12 @@ impl Test {
             })
             .await;
             self.wait_message().await;
+            if tier_wanted == Tier::Wide {
+                self.check(
+                    self.messages_view().is_some_and(|view| view.list_width() == 320),
+                    "three panes open the list at 320",
+                );
+            }
             self.shot(&picture).await;
         }
         self.check(

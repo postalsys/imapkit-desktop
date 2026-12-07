@@ -210,8 +210,9 @@ pub struct MessagesView {
     /// focus mode, and the reading pane shown in a narrow section
     pub focused: Cell<bool>,
     pub narrow_reader: Cell<bool>,
-    /// set while the panes are put in place, so their dividers are not remembered
+    /// set while the panes are put in place, so their dividers are not remembered, and while the user drags one
     arranging: Cell<bool>,
+    dragging: Cell<bool>,
     accounts: gtk::DropDown,
     account_names: RefCell<Vec<String>>,
     folder_list: gtk::ListBox,
@@ -718,6 +719,7 @@ impl MessagesView {
             focused: Cell::new(false),
             narrow_reader: Cell::new(false),
             arranging: Cell::new(false),
+            dragging: Cell::new(false),
             accounts,
             account_names: RefCell::default(),
             folder_list,
@@ -1175,10 +1177,28 @@ impl MessagesView {
                 view.focus(true);
             }
         });
-        // the dividers the user moves are remembered
+        // the dividers the user drags are remembered; GTK moving them as the window sizes is not
+        for paned in [&self.folders_paned, &self.reading_paned] {
+            let drag = gtk::GestureDrag::new();
+            drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = Rc::downgrade(self);
+            drag.connect_drag_begin(move |_, _, _| {
+                if let Some(view) = weak.upgrade() {
+                    view.dragging.set(true);
+                }
+            });
+            let weak = Rc::downgrade(self);
+            drag.connect_drag_end(move |_, _, _| {
+                if let Some(view) = weak.upgrade() {
+                    view.dragging.set(false);
+                }
+            });
+            paned.add_controller(drag);
+        }
         let weak = Rc::downgrade(self);
         self.folders_paned.connect_position_notify(move |paned| {
             if let Some(view) = weak.upgrade()
+                && view.dragging.get()
                 && !view.arranging.get()
                 && paned.start_child().is_some()
                 && let Some(app) = view.app()
@@ -1190,7 +1210,7 @@ impl MessagesView {
         self.reading_paned.connect_position_notify(move |paned| {
             let Some(view) = weak.upgrade() else { return };
             let Some(app) = view.app() else { return };
-            if view.arranging.get() || paned.end_child().is_none() {
+            if !view.dragging.get() || view.arranging.get() || paned.end_child().is_none() {
                 return;
             }
             let mut state = app.messages.borrow_mut();
@@ -1205,7 +1225,8 @@ impl MessagesView {
                 view.cover_list(paned.position());
             }
         });
-        // Escape and Ctrl+[ go back (Ctrl+Shift+Return, Focus on message, is the app's), the arrows step through the list in focus mode
+        // Escape and Ctrl+[ go back (Ctrl+Shift+Return, Focus on message, is the app's), the arrows step through the
+        // list in focus mode
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Managed);
         let key = |trigger: &str, act: fn(&Rc<MessagesView>) -> bool| {
@@ -1227,6 +1248,11 @@ impl MessagesView {
         keys.add_shortcut(key("Up", |view| view.focused.get() && view.step(-1)));
         keys.add_shortcut(key("Down", |view| view.focused.get() && view.step(1)));
         self.root.add_controller(keys);
+    }
+
+    /// Where the divider between the list and the reading pane is (the UI test)
+    pub fn list_width(&self) -> i32 {
+        self.reading_paned.position()
     }
 
     /// The tier of the section's width
