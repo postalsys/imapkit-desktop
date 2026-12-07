@@ -6,6 +6,16 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cstring>
+
+// a section's row as screen readers read it: its title, and its count when it has one ("Connections, 2 open sessions")
+static std::wstring RowName(const gen::SectionInfo& info, int count) {
+    if (count <= 0) {
+        return info.title;
+    }
+    bool sessions = info.badge && strcmp(info.badge, "openSessions") == 0;
+    return std::wstring(info.title) + L", " + (sessions ? Plural(count, L"open session") : std::to_wstring(count) + L" unread");
+}
 
 namespace {
 
@@ -84,6 +94,7 @@ void Sidebar::Create(HWND parent) {
     ui::Tip(button_, L"Start the server");
     list_ = child(L"LISTBOX", L"Sections", WS_TABSTOP | LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, IDC_SECTIONS);
     SetWindowSubclass(list_, ListProc, 0, reinterpret_cast<DWORD_PTR>(this));
+    AccessibleName(list_, L"Sections");
     SetWindowSubclass(button_, ButtonProc, 0, reinterpret_cast<DWORD_PTR>(this));
 
     // each group's title, then its sections; the table lists the sections group by group
@@ -181,10 +192,11 @@ void Sidebar::Update(const AppState& state) {
             InvalidateRect(button_, nullptr, FALSE);
         }
     }
-    // a count drawn again only in its row
+    // a count drawn again only in its row, and in its name for screen readers ("Connections, 2 open sessions")
     for (const gen::SectionInfo& info : gen::kSections) {
         if (info.badge && BadgeCount(state, info.badge) != BadgeCount(shown_, info.badge)) {
             InvalidateRow(RowOf(info.id));
+            AccessibleRowName(list_, RowOf(info.id), RowName(info, BadgeCount(state, info.badge)));
         }
     }
     shown_.openSessions = state.openSessions;

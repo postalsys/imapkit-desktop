@@ -116,6 +116,8 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
     let scroll = NSScrollView()
     private(set) var rows: [OutlineRow] = []
     private(set) var metrics = OutlineMetrics()
+    /// the width the rows' heights were measured at
+    private var heightsWidth: CGFloat = 0
     /// the message the metrics were measured for (StructureView.generation)
     private var measured = -1
     private var syncing = false
@@ -154,13 +156,24 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
     @objc private func resized() {
         guard let document = owner?.document else { return }
         let width = scroll.contentView.bounds.width
-        guard abs(width - metrics.width) > 0.5 else { return }
+        guard abs(width - heightsWidth) > 0.5 else { return }
+        heightsWidth = width
         metrics = OutlineMetrics(document, width: width)
         table.tableColumns.first?.width = width
         // the wrapped details change the rows' heights with the width
-        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+        noteHeights()
         for row in 0..<rows.count {
             (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? StructureRowCell)?.metrics = metrics
+        }
+    }
+
+    /// The rows take their new heights at once: NSTableView animates a height change by default, and while it runs
+    /// the rows are between their old and new sizes, a row too short for its details (as a slower Mac shows)
+    private func noteHeights() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         }
     }
 
@@ -181,6 +194,9 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         }
         table.tableColumns.first?.width = metrics.width
         table.reloadData()
+        // the heights follow the wrapped details at this width
+        heightsWidth = metrics.width
+        noteHeights()
         emptyLabel.isHidden = !rows.isEmpty
         syncSelection()
     }

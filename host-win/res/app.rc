@@ -36,6 +36,8 @@ collapse RCDATA "collapse.svg"
 // Windows only: the Structure editor's problem mark, fold arrow and the inspector's Close
 warning RCDATA "warning.svg"
 chevron_right RCDATA "chevron_right.svg"
+// Windows only: the glyph before the words of Messages' back button
+chevron_left RCDATA "chevron_left.svg"
 dismiss RCDATA "dismiss.svg"
 // Windows only: Expand all and Collapse all on a narrow Structure editor
 expand_all RCDATA "expand_all.svg"

@@ -164,13 +164,14 @@ struct ClientView::Impl {
     std::string SessionRtf(const std::deque<Entry>& entries, long long after, bool whole) const {
         COLORREF quiet = look::Color(look::Role::GrayText), accent = look::Color(look::Role::Accent), text = look::Color(look::Role::Text),
                  error = look::Color(look::Role::ErrorText);
-        // the width of a character of the monospace font, in twips
+        // the width of a character of the monospace font, in twips, and its size, both as the rich edit counts them
         HDC dc = GetDC(session);
-        int character = look::TextWidth(dc, fonts.mono, L"0000000000") * 144 / static_cast<int>(fonts.dpi);
+        int character = RichTwips(session, look::TextWidth(dc, fonts.mono, L"0000000000")) / 10;
         ReleaseDC(session, dc);
+        std::string size = std::to_string(RichHalfPoints(session, 18));
         int marker = character * 3;
         std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(accent) + RtfColor(text) +
-                          RtfColor(error) + "}\\f0\\fs18\\li" + std::to_string(marker) + "\\fi-" + std::to_string(marker) + " ";
+                          RtfColor(error) + "}\\f0\\fs" + size + "\\li" + std::to_string(marker) + "\\fi-" + std::to_string(marker) + " ";
         // the entries with a paragraph mark between them: the document's own last mark ends the last one, and entries
         // added at the end start with a mark of their own
         bool first = whole;
@@ -336,9 +337,9 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     v.fonts = fonts;
     v.preset = ui::Choice(parent, IDC_CLIENT_PRESET);
     v.host = ui::Field(parent, IDC_CLIENT_HOST);
-    SendMessageW(v.host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Host"));
+    ui::Placeholder(v.host, L"Host");
     v.port = ui::Field(parent, IDC_CLIENT_PORT, ES_NUMBER);
-    SendMessageW(v.port, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Port"));
+    ui::Placeholder(v.port, L"Port");
     // SSL/TLS: a check box with its words, not a switch (it says how to connect, it does not turn something on)
     v.tls = ui::CheckBox(parent, gen::words::ClientTls, IDC_CLIENT_TLS);
     v.connect = ui::Button(parent, L"Connect", IDC_CLIENT_CONNECT, look::ButtonKind::Accent);
@@ -352,7 +353,7 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     SendMessageW(v.session, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     SendMessageW(v.session, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(v.Px(8), v.Px(8)));
     v.command = ui::Field(parent, IDC_CLIENT_COMMAND);
-    SendMessageW(v.command, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Type an IMAP or SMTP command"));
+    ui::Placeholder(v.command, L"Type an IMAP or SMTP command");
     SetWindowSubclass(v.command, Impl::CommandProc, 0, reinterpret_cast<DWORD_PTR>(&v));
     v.send = ui::Button(parent, L"Send", IDC_CLIENT_SEND, look::ButtonKind::Accent);
     SetFonts(fonts);

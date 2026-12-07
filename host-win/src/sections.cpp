@@ -31,15 +31,6 @@ std::wstring LocalTime(const std::string& iso) {
     return std::wstring(date) + L" " + time;
 }
 
-// a control's name as screen readers read it (Dynamic Annotation), for a control without a label before it
-void NameForScreenReaders(HWND control, const wchar_t* name) {
-    IAccPropServices* services = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&services)))) {
-        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name);
-        services->Release();
-    }
-}
-
 void Open(const wchar_t* url) {
     ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -126,6 +117,8 @@ void SetText(HWND field, const std::wstring& text) {
 // a card line up
 constexpr int kNumberWidth = 140;
 constexpr int kUnitWidth = 100;
+// a text field's and a drop-down's width, one for every row
+constexpr int kFieldWidth = 240;
 
 void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
     auto setting = std::make_shared<SettingRow>();
@@ -192,7 +185,7 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                                        ES_RIGHT);
             if (row.nullable) {
                 // the default the server uses when it is empty, else No limit
-                SendMessageW(setting->field, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(row.empty ? row.empty : gen::words::NoLimit));
+                ui::Placeholder(setting->field, row.empty ? row.empty : gen::words::NoLimit, title);
             }
             view.SetWidth(setting->field, kNumberWidth);
             setting->unit = ui::Label(window, row.unit ? row.unit : L"", 0, SS_LEFTNOWORDWRAP);
@@ -204,7 +197,7 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
         case gen::RowKind::Text:
             setting->field = ui::Field(window, view.Handle(handler([setting, key, fieldText] { EditSetting(key, Narrow(fieldText())); })),
                                        row.secret ? ES_PASSWORD : 0);
-            view.SetWidth(setting->field, 240);
+            view.SetWidth(setting->field, kFieldWidth);
             controls = {setting->field};
             break;
         case gen::RowKind::Choice:
@@ -218,7 +211,7 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                 SendMessageW(setting->choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.choices[i].label));
             }
             SendMessageW(setting->choice, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(title.c_str()));
-            view.SetWidth(setting->choice, 260);
+            view.SetWidth(setting->choice, kFieldWidth);
             controls = {setting->choice};
             break;
     }
@@ -388,7 +381,7 @@ private:
         }
         *picker = choice;
         SetWindowTextW(choice, L"Account");
-        view_.SetWidth(choice, 220);
+        view_.SetWidth(choice, kFieldWidth);
         return choice;
     }
 
@@ -407,11 +400,10 @@ private:
             }
         }));
         searchField_ = search;
-        SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
+        // its name for screen readers says what it searches: the heading that named it is gone
+        ui::Placeholder(search, gen::words::Search, L"Search extensions");
         // the search takes the width Presets and Restore defaults leave, the heading's words go (the title says it)
         view_.SetWidth(search, SectionView::kFill);
-        // its name for screen readers: the heading that named it is gone
-        NameForScreenReaders(search, L"Search extensions");
         view_.DropHeading(group);
         group.accessory.push_back(search);
         // Presets: a drop-down whose choice sets the extensions, then shows its placeholder again
@@ -422,6 +414,7 @@ private:
         }));
         SendMessageW(presets_, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Presets"));
         SetWindowTextW(presets_, L"Presets");
+        AccessibleName(presets_, L"Presets");
         view_.SetWidth(presets_, 180);
         group.accessory.push_back(presets_);
         group.accessory.push_back(Button(gen::words::RestoreDefaults, [] { EditSetting("plugins", TheState().defaults.value("plugins", json::array())); }));
@@ -819,7 +812,7 @@ private:
                 SendMessageW(choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(JsonText(outcome, "label").c_str()));
             }
             SendMessageW(choice, CB_SETCURSEL, 0, 0);
-            view_.SetWidth(choice, 300);
+            view_.SetWidth(choice, kFieldWidth);
             HWND queue = Button(L"Queue", [this, choice, outcomes] {
                 auto index = SendMessageW(choice, CB_GETCURSEL, 0, 0);
                 if (index >= 0 && static_cast<size_t>(index) < outcomes.size()) {

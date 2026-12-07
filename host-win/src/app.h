@@ -47,8 +47,29 @@ void JsonSet(json& root, const std::string& path, const json& value);
 // a JSON value as words: a string as it is, anything else as JSON
 std::wstring JsonWords(const json& value);
 void CopyToClipboard(HWND owner, const std::wstring& text);
+
+// ---- screen readers (util.cpp): what UI Automation and MSAA read of a control, through Dynamic Annotation ----
+
+// the annotation service of the UI thread: made after COM starts, let go before it stops (wWinMain)
+void StartAnnotations();
+void StopAnnotations();
+
+// a control's name, for one without a label before it (a field with only a placeholder, a list, a drop-down)
+void AccessibleName(HWND control, const std::wstring& name);
+// a list box row's name (its count after its words)
+void AccessibleRowName(HWND list, int row, const std::wstring& name);
+// an item of a segmented control: a page tab (once, when it is made), and whether it is the selected one (when that
+// changes)
+void AccessibleTab(HWND control);
+void AccessibleSelected(HWND control, bool selected);
+// a region with a name (a pane of its own a user tabs to), read as a group
+void AccessibleGroup(HWND control, const std::wstring& name);
 // "1 session", "2 sessions"
 std::wstring Plural(long long count, const wchar_t* word);
+// a rich edit draws points and twips at its window's own DPI: a font size (half points) and pixels of the app's DPI
+// (look::WindowDpi, which the UI test may force) in its units
+int RichHalfPoints(HWND edit, int halfPoints);
+int RichTwips(HWND edit, int pixels);
 // `text` with each {name} of `values` filled in
 std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values);
 // text in an RTF document, and a color of its color table
@@ -258,11 +279,16 @@ bool DrawChoiceItem(const DRAWITEMSTRUCT& item);
 int CheckBoxWidth(HWND box);
 // a text field without a frame, its window draws the frame around it (FieldFrame)
 HWND Field(HWND parent, int id, DWORD style = 0);
+// a field's placeholder and its name for screen readers together: the placeholder's words, or `name` when the field
+// has a name of its own (its row's title)
+void Placeholder(HWND field, const std::wstring& text, const std::wstring& name = L"");
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style = SS_LEFT);
 HWND Choice(HWND parent, int id);
 bool IsButton(HWND control);
 // a toolbar's button: its icon (of shell/icons) only, `name` is its tooltip and what screen readers read
 HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id);
+// a 12 pixel glyph of shell/icons (or the app's) before a button's words
+void SetLeadingIcon(HWND button, const char* icon);
 // changes the icon and the name of an icon button (a toggle that says what a click does)
 void SetIcon(HWND button, const char* icon, const std::wstring& name);
 // the button becomes the primary action (accent) or a standard one

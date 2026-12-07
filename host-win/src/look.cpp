@@ -348,7 +348,8 @@ LRESULT CALLBACK ControlProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
 
-// the font of the menu bar at the window's DPI
+// the font of the menu bar at the window's DPI: Windows lays the bar's items out at the window's own DPI, also when the
+// UI test forced another for the app's content
 HFONT MenuFont(HWND hwnd) {
     static HFONT font = nullptr;
     static UINT fontDpi = 0;
@@ -508,6 +509,13 @@ BOOL CALLBACK FollowMode(HWND window, LPARAM) {
 
 }  // namespace
 
+void ThemeScrollHost(HWND window) {
+    AllowDark(window);
+    SetWindowTheme(window, g_dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    // the scroll bars are drawn in the frame: drawn again with the theme
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
 void Start() {
     BufferedPaintInit();
     LoadDarkApi();
@@ -591,6 +599,29 @@ void DecorateWindow(HWND window, int left, int top) {
     if (GetMenu(window)) {
         DrawMenuBar(window);
     }
+}
+
+namespace {
+UINT g_forcedDpi = 0;
+}  // namespace
+
+void ForceDpi(UINT dpi) {
+    g_forcedDpi = dpi;
+}
+
+UINT ForcedDpi() {
+    return g_forcedDpi;
+}
+
+UINT WindowDpi(HWND window) {
+    return g_forcedDpi ? g_forcedDpi : GetDpiForWindow(window);
+}
+
+RECT FrameRect(HWND window, int width, int height, DWORD exStyle) {
+    UINT dpi = WindowDpi(window);
+    RECT frame = {0, 0, Scale(width, dpi), Scale(height, dpi)};
+    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, exStyle, GetDpiForWindow(window));
+    return frame;
 }
 
 HFONT MakeFont(double points, int weight, UINT dpi, const wchar_t* face) {

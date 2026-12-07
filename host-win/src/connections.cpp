@@ -281,10 +281,11 @@ struct ConnectionsView::Impl {
         // the prefix has the same width on every line: the clock, the session's name in 8, C: or S:
         std::wstring sample = L"00:00:00.000 " + std::wstring(all ? 9 : 0, L' ') + L"C: ";
         HDC dc = GetDC(log);
-        int indent = look::TextWidth(dc, fonts.mono, sample) * 1440 / static_cast<int>(fonts.dpi);
+        int indent = RichTwips(log, look::TextWidth(dc, fonts.mono, sample));
         ReleaseDC(log, dc);
+        std::string size = std::to_string(RichHalfPoints(log, 18));
         std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(client) + RtfColor(server) +
-                          "}\\f0\\fs18\\li" + std::to_string(indent) + "\\fi-" + std::to_string(indent) + " ";
+                          "}\\f0\\fs" + size + "\\li" + std::to_string(indent) + "\\fi-" + std::to_string(indent) + " ";
         // the lines with a paragraph mark between them: the document's own last mark ends the last one, and lines added
         // at the end start with a mark of their own
         bool first = whole;
@@ -345,6 +346,65 @@ struct ConnectionsView::Impl {
         EnableWindow(GetDlgItem(parent, kInject), open && session->kind == L"imap");
     }
 
+    // a row drawn as the message list's: the card, a tint under the mouse, the selection a subtle fill with 4 pixel
+    // corners and an accent pill at its left, the cells' words (closed sessions grayed); the list draws nothing of it
+    void DrawRow(NMLVCUSTOMDRAW* draw, bool closed) {
+        int index = static_cast<int>(draw->nmcd.dwItemSpec);
+        RECT box;
+        if (!ListView_GetItemRect(list, index, &box, LVIR_BOUNDS)) {
+            return;
+        }
+        RECT client;
+        GetClientRect(list, &client);
+        box.left = client.left;
+        box.right = client.right;
+        bool selected = ListView_GetItemState(list, index, LVIS_SELECTED) != 0;
+        bool hot = (draw->nmcd.uItemState & CDIS_HOT) != 0;
+        bool dark = look::Dark();
+        look::Canvas canvas(draw->nmcd.hdc, box, false, look::Color(look::Role::Card));
+        RECT pill = {box.left + Px(4), box.top + Px(1), box.right - Px(4), box.bottom - Px(1)};
+        if (selected) {
+            canvas.Fill(pill, look::fill::Selected(dark), Px(4));
+            RECT mark = {pill.left, pill.top + Px(5), pill.left + Px(3), pill.bottom - Px(5)};
+            canvas.Fill(mark, look::Argb(255, look::Color(look::Role::Accent)), Px(2));
+        } else if (hot) {
+            canvas.Fill(pill, look::fill::Hot(dark), Px(4));
+        }
+        COLORREF ink = look::Color(closed ? look::Role::GrayText : look::Role::Text);
+        int columns = Header_GetItemCount(ListView_GetHeader(list));
+        for (int column = 0; column < columns; column++) {
+            if (ListView_GetColumnWidth(list, column) <= 0) {
+                continue;
+            }
+            RECT cell;
+            if (!ListView_GetSubItemRect(list, index, column, LVIR_LABEL, &cell)) {
+                continue;
+            }
+            wchar_t words[256] = L"";
+            ListView_GetItemText(list, index, column, words, static_cast<int>(std::size(words)));
+            RECT text = {cell.left + Px(6), box.top, cell.right - Px(4), box.bottom};
+            canvas.Text(words, text, ink, fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+    }
+
+    // the columns at their widths; under 640 pixels Mailbox, TLS and Address go, so the list never scrolls sideways;
+    // Started takes the width the others leave (the list's client area, without the scroll bar when it shows), so no
+    // empty header lies after it
+    void SizeColumns() {
+        RECT client;
+        GetClientRect(list, &client);
+        bool narrow = client.right < Px(640);
+        const int widths[] = {80, 140, 100, 110, 44, 120};
+        int used = 0;
+        for (int i = 0; i < 6; i++) {
+            bool hidden = narrow && (i == 3 || i == 4 || i == 5);
+            int w = hidden ? 0 : Px(widths[i]);
+            ListView_SetColumnWidth(list, i, w);
+            used += w;
+        }
+        ListView_SetColumnWidth(list, 6, std::max(Px(80), static_cast<int>(client.right) - used));
+    }
+
     void FillList() {
         filling = true;
         std::string selected = Selected();
@@ -370,6 +430,8 @@ struct ConnectionsView::Impl {
             index++;
         }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        // the rows may have brought or taken the scroll bar
+        SizeColumns();
         InvalidateRect(list, nullptr, TRUE);
         filling = false;
         UpdateButtons();
@@ -428,6 +490,7 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
                              parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SESSIONS)), instance, nullptr);
     ListView_SetExtendedListViewStyle(v.list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(v.list, ListProc, 0, 0);
+    AccessibleName(v.list, L"Sessions");
     struct {
         const wchar_t* title;
         int width;
@@ -442,8 +505,9 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
     SendMessageW(v.scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Selected session"));
     SendMessageW(v.scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"All sessions"));
     SendMessageW(v.scope, CB_SETCURSEL, 1, 0);
+    AccessibleName(v.scope, L"Sessions to show in the log");
     v.filter = ui::Field(parent, kFilter);
-    SendMessageW(v.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Filter"));
+    ui::Placeholder(v.filter, L"Filter the log");
     v.logButtons = {ui::Button(parent, gen::words::Copy, kCopy), ui::Button(parent, L"Copy data only", kCopyData), ui::Button(parent, L"Save\u2026", kSave),
                     ui::Button(parent, L"Clear", kClear)};
     v.log = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,
@@ -558,21 +622,7 @@ void ConnectionsView::Layout(const RECT& area) {
     v.logCard = {area.left, y, area.right, area.bottom};
     place(v.log, area.left + v.Px(4), y + v.Px(6), width - v.Px(8), area.bottom - y - v.Px(12));
     EndDeferWindowPos(moves);
-    // the columns at their widths; under 600 pixels Mailbox, TLS and Address go, so the list never scrolls sideways;
-    // the last column takes the width the others leave
-    RECT client;
-    GetClientRect(v.list, &client);
-    bool narrow = client.right < v.Px(640);
-    const int widths[] = {80, 140, 100, 110, 44, 120};
-    int used = 0;
-    for (int i = 0; i < 6; i++) {
-        bool hidden = narrow && (i == 3 || i == 4 || i == 5);
-        int w = hidden ? 0 : v.Px(widths[i]);
-        ListView_SetColumnWidth(v.list, i, w);
-        used += w;
-    }
-    // (room kept for the vertical scroll bar, which comes with the rows)
-    ListView_SetColumnWidth(v.list, 6, std::max(v.Px(80), static_cast<int>(client.right) - used - GetSystemMetrics(SM_CXVSCROLL)));
+    v.SizeColumns();
 }
 
 void ConnectionsView::Refresh() {
@@ -680,7 +730,7 @@ bool ConnectionsView::Notify(NMHDR* header, LRESULT& result) {
         return true;
     }
     if (header->hwndFrom == v.list && header->code == NM_CUSTOMDRAW) {
-        // closed sessions grayed
+        // the rows drawn here (DrawRow)
         auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(header);
         if (look::ListCustomDraw(v.list, draw, result)) {
             return true;
@@ -691,8 +741,8 @@ bool ConnectionsView::Notify(NMHDR* header, LRESULT& result) {
             for (const Session& session : g_store.sessions) {
                 closed = closed || (row < v.rows.size() && session.id == v.rows[row] && session.closed);
             }
-            draw->clrText = look::Color(closed ? look::Role::GrayText : look::Role::Text);
-            result = CDRF_DODEFAULT;
+            v.DrawRow(draw, closed);
+            result = CDRF_SKIPDEFAULT;
             return true;
         }
     }

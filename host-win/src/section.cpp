@@ -48,10 +48,8 @@ void SectionView::Create(HWND parent) {
     }
     hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSectionClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_VSCROLL, 0, 0, 0, 0,
                             parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION)), instance, this);
-    // the scroll bar as Windows 11's own apps have it (look themes it dark)
-    if (!look::Dark()) {
-        SetWindowTheme(hwnd_, L"Explorer", nullptr);
-    }
+    // the scroll bar as Windows 11's own apps have it, light or dark (again on a change of the look, OnLookChange)
+    look::ThemeScrollHost(hwnd_);
     title_ = ui::Label(hwnd_, L"", IDC_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     subtitle_ = ui::Label(hwnd_, L"", IDC_SUBTITLE);
     SetInk(subtitle_, look::Role::GrayText);
@@ -162,6 +160,8 @@ void SectionView::Show(gen::Section section) {
     for (const gen::SectionInfo& info : gen::kSections) {
         if (info.id == section) {
             SetWindowTextW(title_, info.title);
+            // screen readers read the section's window as a group with its title
+            AccessibleGroup(hwnd_, info.title);
             SetWindowTextW(subtitle_, info.subtitle);
         }
     }
@@ -453,11 +453,14 @@ int SectionView::LayoutRow(Placer& placer, Row& row, int left, int width, int y)
     placer.Place(row.title, textLeft, textTop, textWidth, titleH);
     placer.Place(row.code, textLeft, textTop + titleH, textWidth, codeH);
     placer.Place(row.description, textLeft, textTop + titleH + codeH, textWidth, descriptionH);
-    int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
+    // the controls' visible edges at one right edge: a button's face lies its focus ring's room inside its window, a
+    // field's frame and a drop-down's box at its window's edge
+    int ring = ui::RingSpace(fonts_.dpi);
+    int edge = left + width - Px(kRowPadding);
     for (size_t index = row.controls.size(); index-- > 0;) {
-        right -= widths[index];
-        PlaceControl(placer, row.controls[index], right, y + height / 2, widths[index]);
-        right -= Px(kGap);
+        int x = edge + (ui::IsButton(row.controls[index]) ? ring : 0) - widths[index];
+        PlaceControl(placer, row.controls[index], x, y + height / 2, widths[index]);
+        edge = x - Px(kGap);
     }
     return y + height;
 }
@@ -471,7 +474,8 @@ void SectionView::LayoutChildren() {
     int left = Px(kLeft);
     // the scroll bar's width is always kept free, so the column ends at the same place whether the section scrolls
     // or not (the client area shrinks by it while the bar is shown)
-    int scrollBar = GetSystemMetricsForDpi(SM_CXVSCROLL, fonts_.dpi);
+    // (Windows draws the scroll bar at the window's own DPI, also when the UI test forced another for the app)
+    int scrollBar = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(hwnd_));
     bool barShown = (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_VSCROLL) != 0;
     int room = client.right + (barShown ? scrollBar : 0) - scrollBar;
     int width = std::max(Px(240), std::min<int>(Px(kTextWidth), room - left - Px(kRight)));

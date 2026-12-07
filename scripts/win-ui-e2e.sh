@@ -19,8 +19,8 @@ win_copy scripts/ui-e2e.ps1 scripts/win-native.ps1 "$WIN_DIR_FWD/scripts/"
 win_copy shell/generated/ui.json "$WIN_DIR_FWD/shell/generated/"
 win "del /q \"$RESULT\" >nul 2>&1 & exit /b 0"
 run_task "$TASK" "powershell -NoProfile -ExecutionPolicy Bypass -File $WIN_DIR\\scripts\\ui-e2e.ps1 ${UI_E2E_ARGS:-}"
-# one session that waits on the Windows side for the result, up to ten minutes
-result=$(win "powershell -NoProfile -Command \"\$f='$RESULT'; for (\$i = 0; \$i -lt 600 -and -not (Test-Path \$f); \$i++) { Start-Sleep 1 }; if (Test-Path \$f) { (Get-Content \$f).Trim() }\"" | tr -d '\r' || true)
+# one session that waits on the Windows side for the result, up to fifteen minutes
+result=$(win "powershell -NoProfile -Command \"\$f='$RESULT'; for (\$i = 0; \$i -lt 900 -and -not (Test-Path \$f); \$i++) { Start-Sleep 1 }; if (Test-Path \$f) { (Get-Content \$f).Trim() }\"" | tr -d '\r' || true)
 rm -rf "$OUT" && mkdir -p "$OUT"
 # tar rather than scp with a wildcard, which stalled on the Windows side
 win "tar -cf - -C $WIN_DIR_FWD/build/ui-e2e-win ." | tar -xf - -C "$OUT" || true

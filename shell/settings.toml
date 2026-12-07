@@ -139,7 +139,7 @@ nullable = true
 min = 0
 max = 2147483647
 unit = "bytes"
-empty = "67108864"
+empty = "Default, 64 MB"
 title = "Largest literal"
 description = "Empty uses the default, 64 MB."
 

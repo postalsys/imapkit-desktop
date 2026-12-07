@@ -253,6 +253,13 @@ pub struct MessagesView {
     attachments: gtk::Box,
     flag_button: gtk::Button,
     read_button: gtk::Button,
+    /// the reading pane's More menu, with Flag and Mark as read in it when the pane is narrow
+    more: gtk::MenuButton,
+    narrow_bar: Cell<bool>,
+    /// several messages selected: the bar keeps what applies to them all
+    multi: Cell<bool>,
+    /// Focus shows in this layout (arrange)
+    expand_allowed: Cell<bool>,
     pub web: DocumentView,
     /// the message shown, as the sidecar sent it
     pub shown: RefCell<Option<Value>>,
@@ -598,6 +605,14 @@ impl MessagesView {
             .build();
         modes.add_named(&message_view, Some("document"));
         modes.add_named(&structure.root, Some("structure"));
+        // several messages selected: how many, under the bar with what applies to them all
+        let many = adw::StatusPage::builder()
+            .icon_name("ic-mail-symbolic")
+            .css_classes(["compact"])
+            .build();
+        modes.add_named(&many, Some("many"));
+        // the pane starts after the separator on its left, which an opaque preview would paint over (arrange)
+        modes.set_margin_start(1);
         let message_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         message_pane.append(&pane_bar);
         message_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -610,11 +625,6 @@ impl MessagesView {
         let reading = gtk::Stack::new();
         reading.add_named(&none, Some("none"));
         reading.add_named(&message_pane, Some("message"));
-        let many = adw::StatusPage::builder()
-            .icon_name("ic-mail-symbolic")
-            .css_classes(["compact"])
-            .build();
-        reading.add_named(&many, Some("many"));
         reading.set_visible_child_name("none");
 
         // the reading pane keeps its bar whole when it is narrow: Flag and Mark as unread stay in the list's menu and
@@ -626,16 +636,22 @@ impl MessagesView {
             .hexpand(true)
             .vexpand(true)
             .build();
-        // a reading pane under 560: Wrap lines shows its icon only; under 440 the switcher's views become icons
-        // too and the way back its arrow only. Read, Flag and Delete always stay (the later breakpoint wins, so the
-        // tighter one sets everything)
+        // a reading pane under 560: Wrap lines shows its icon only; under 440 Flag and Mark as read move into the More
+        // menu (narrow_bar) and the way back shows its arrow only; under 360 the switcher's views become icons with
+        // their tooltips. Delete always stays (the later breakpoint wins, so each repeats the setters before it)
         let wrap_label = wrap_lines.child().and_downcast::<adw::ButtonContent>();
         let snug = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
         let tight = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 440px").expect("a condition"));
-        for breakpoint in [&snug, &tight] {
+        let tiny = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 360px").expect("a condition"));
+        for breakpoint in [&snug, &tight, &tiny] {
             if let Some(content) = &wrap_label {
                 breakpoint.add_setter(content, "label", Some(&"".to_value()));
             }
+        }
+        for breakpoint in [&tight, &tiny] {
+            breakpoint.add_setter(&back_label, "visible", Some(&false.to_value()));
+            breakpoint.add_setter(&flag_button, "visible", Some(&false.to_value()));
+            breakpoint.add_setter(&read_button, "visible", Some(&false.to_value()));
         }
         for (name, icon) in [
             ("message", "ic-mail-symbolic"),
@@ -643,13 +659,13 @@ impl MessagesView {
             ("source", "ic-code-symbolic"),
         ] {
             if let Some(toggle) = mode.toggle_by_name(name) {
-                tight.add_setter(&toggle, "icon-name", Some(&icon.to_value()));
-                tight.add_setter(&toggle, "label", Some(&None::<String>.to_value()));
+                tiny.add_setter(&toggle, "icon-name", Some(&icon.to_value()));
+                tiny.add_setter(&toggle, "label", Some(&None::<String>.to_value()));
             }
         }
-        tight.add_setter(&back_label, "visible", Some(&false.to_value()));
         reader.add_breakpoint(snug);
-        reader.add_breakpoint(tight);
+        reader.add_breakpoint(tight.clone());
+        reader.add_breakpoint(tiny.clone());
 
         // the panes, filled by arrange(): the folders beside the rest, the list beside (or over) the reading pane, or
         // one of them alone; the folders fold into the picker's flyout
@@ -754,6 +770,10 @@ impl MessagesView {
             attachments,
             flag_button,
             read_button,
+            more: more.clone(),
+            narrow_bar: Cell::new(false),
+            multi: Cell::new(false),
+            expand_allowed: Cell::new(true),
             web,
             shown: RefCell::default(),
             reloading: Cell::new(false),
@@ -765,7 +785,8 @@ impl MessagesView {
             }),
         });
         view.add_actions();
-        more.set_menu_model(Some(&view.more_menu()));
+        view.wire_narrow_bar(&[&tight, &tiny]);
+        view.refresh_more_menu();
         view.wire(app, &new_folder, &new_mail, &import, &delete);
         view.wire_layout();
         view.arrange();
@@ -1081,14 +1102,97 @@ impl MessagesView {
         self.update_sort();
     }
 
-    /// The reading pane's More menu: Move to, Save as .eml, Structure, Source
+    /// The reading pane's More menu: Flag and Mark as read when the pane is narrow, Move to, and for one message
+    /// Save as .eml, Structure and Source
     fn more_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
-        menu.append_submenu(Some("Move to"), &self.move_menu());
-        menu.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
-        menu.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
-        menu.append(Some(words::SHOW_SOURCE), Some("msg.source"));
+        if self.narrow_bar.get() {
+            let all = self.selected_all();
+            let seen = !all.is_empty() && all.iter().all(Summary::seen);
+            let flagged = !all.is_empty() && all.iter().all(Summary::flagged);
+            let marks = gio::Menu::new();
+            marks.append(Some(if flagged { "Unflag" } else { "Flag" }), Some("msg.toggle-flag"));
+            marks.append(
+                Some(if seen { "Mark as unread" } else { "Mark as read" }),
+                Some("msg.toggle-read"),
+            );
+            menu.append_section(None, &marks);
+        }
+        let others = gio::Menu::new();
+        others.append_submenu(Some("Move to"), &self.move_menu());
+        if !self.multi.get() {
+            others.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+            others.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+            others.append(Some(words::SHOW_SOURCE), Some("msg.source"));
+        }
+        menu.append_section(None, &others);
         menu
+    }
+
+    /// The bar for several messages: Flag, Mark as read, More and the rest of it shown, the switcher and Focus not
+    #[cfg(feature = "e2e")]
+    pub fn multi_bar_shown(&self) -> bool {
+        self.flag_button.is_mapped()
+            && self.read_button.is_mapped()
+            && self.more.is_mapped()
+            && !self.mode.is_mapped()
+            && !self.expand.is_mapped()
+    }
+
+    /// A narrow bar: the switcher keeps its words, Flag is in the More menu instead of the bar
+    #[cfg(feature = "e2e")]
+    pub fn narrow_bar_keeps_words(&self) -> bool {
+        let words = self
+            .mode
+            .toggle_by_name("message")
+            .is_some_and(|toggle| toggle.label().is_some_and(|label| !label.is_empty()));
+        let menu = self.more_menu();
+        let flag_in_menu = (0..menu.n_items()).any(|index| {
+            menu.item_link(index, "section").is_some_and(|section| {
+                (0..section.n_items()).any(|at| {
+                    section
+                        .item_attribute_value(at, "action", None)
+                        .and_then(|action| action.str().map(str::to_string))
+                        .as_deref()
+                        == Some("msg.toggle-flag")
+                })
+            })
+        });
+        words && flag_in_menu && !self.flag_button.is_mapped()
+    }
+
+    fn refresh_more_menu(&self) {
+        self.more.set_menu_model(Some(&self.more_menu()));
+    }
+
+    /// A narrow reading pane puts Flag and Mark as read into the More menu
+    fn wire_narrow_bar(self: &Rc<Self>, breakpoints: &[&adw::Breakpoint]) {
+        for breakpoint in breakpoints {
+            let weak = Rc::downgrade(self);
+            breakpoint.connect_apply(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.narrow_bar.set(true);
+                    view.refresh_more_menu();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            breakpoint.connect_unapply(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.narrow_bar.set(false);
+                    view.refresh_more_menu();
+                }
+            });
+        }
+    }
+
+    /// The bar for one message or several: several leave out the switcher and Focus
+    fn show_bar(&self) {
+        let multi = self.multi.get();
+        self.mode.set_visible(!multi);
+        self.expand.set_visible(!multi && self.expand_allowed.get());
+        if multi {
+            self.wrap_lines.set_visible(false);
+        }
     }
 
     /// The folders a message can move to
@@ -1208,10 +1312,16 @@ impl MessagesView {
         }
         if count > 1 {
             self.shown.replace(None);
+            self.multi.set(true);
             self.many.set_title(&format!("{count} messages selected"));
-            self.reading.set_visible_child_name("many");
+            self.reading.set_visible_child_name("message");
+            self.modes.set_visible_child_name("many");
+            self.show_bar();
             self.update_buttons();
             return None;
+        }
+        if self.multi.replace(false) {
+            self.show_bar();
         }
         self.open(uid);
         uid
@@ -1393,6 +1503,10 @@ impl MessagesView {
         // the list and the reading pane: side by side, one over the other, or one of them alone
         let reader_alone = focused || (tier == Tier::Narrow && self.narrow_reader.get());
         let single = reader_alone || tier == Tier::Narrow || preferences.reading_pane == ReadingPane::Off;
+        // the separator on the reading pane's left: a divider's 1 px beside the list or the folders, else the 2 px
+        // edge of the window's sidebar
+        let beside_divider = !single && (preferences.reading_pane != ReadingPane::Bottom || folders_beside);
+        self.modes.set_margin_start(if beside_divider { 1 } else { 2 });
         detach(self.list_pane.upcast_ref());
         detach(self.reader.upcast_ref());
         if single {
@@ -1447,7 +1561,8 @@ impl MessagesView {
         ] {
             widget.set_visible(focused);
         }
-        self.expand.set_visible(tier != Tier::Narrow || focused);
+        self.expand_allowed.set(tier != Tier::Narrow || focused);
+        self.expand.set_visible(self.expand_allowed.get() && !self.multi.get());
         self.expand.set_icon_name(if focused {
             "view-restore-symbolic"
         } else {
@@ -2114,9 +2229,9 @@ impl MessagesView {
 
     fn update_buttons(&self) {
         self.update_position();
-        let selected = self.selected();
-        let flagged = selected.as_ref().is_some_and(Summary::flagged);
-        let seen = selected.as_ref().is_none_or(Summary::seen);
+        let all = self.selected_all();
+        let flagged = !all.is_empty() && all.iter().all(Summary::flagged);
+        let seen = all.is_empty() || all.iter().all(Summary::seen);
         self.flag_button.set_icon_name(if flagged {
             "starred-symbolic"
         } else {
@@ -2131,6 +2246,7 @@ impl MessagesView {
         });
         self.read_button
             .set_tooltip_text(Some(if seen { "Mark as unread" } else { "Mark as read" }));
+        self.refresh_more_menu();
     }
 
     fn show_pictures(&self) {

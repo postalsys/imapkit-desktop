@@ -1,6 +1,9 @@
 // String and window helpers
 #include "app.h"
 
+#include <oleacc.h>
+#include <wrl/client.h>
+
 #include <richedit.h>
 
 #include <shlwapi.h>
@@ -124,7 +127,7 @@ void StreamInto(HWND edit, const std::string& rtf, bool append) {
     // at the end (or with nothing to scroll) before: at the end after
     SCROLLINFO info = {sizeof(info), SIF_ALL};
     bool scrolls = GetScrollInfo(edit, SB_VERT, &info) && info.nPage > 0 && info.nMax >= static_cast<int>(info.nPage);
-    bool atEnd = !scrolls || info.nPos + static_cast<int>(info.nPage) >= info.nMax - look::Scale(20, GetDpiForWindow(edit));
+    bool atEnd = !scrolls || info.nPos + static_cast<int>(info.nPage) >= info.nMax - look::Scale(20, look::WindowDpi(edit));
     POINT place = {};
     SendMessageW(edit, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&place));
     SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
@@ -205,6 +208,14 @@ std::wstring SizeText(long long bytes) {
     return buffer;
 }
 
+int RichHalfPoints(HWND edit, int halfPoints) {
+    return MulDiv(halfPoints, static_cast<int>(look::WindowDpi(edit)), static_cast<int>(GetDpiForWindow(edit)));
+}
+
+int RichTwips(HWND edit, int pixels) {
+    return MulDiv(pixels, 1440, static_cast<int>(GetDpiForWindow(edit)));
+}
+
 std::wstring Plural(long long count, const wchar_t* word) {
     return std::to_wstring(count) + L" " + word + (count == 1 ? L"" : L"s");
 }
@@ -236,4 +247,60 @@ bool WriteTextFile(const std::wstring& file, const std::wstring& text) {
     bool ok = WriteFile(handle, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr) && written == utf8.size();
     CloseHandle(handle);
     return ok;
+}
+
+namespace {
+
+// the annotation service of the UI thread, made once COM runs (StartAnnotations) and let go at shutdown; the
+// annotations are made on that thread only
+Microsoft::WRL::ComPtr<IAccPropServices> g_annotations;
+
+void Annotate(HWND control, DWORD child, const std::wstring& name) {
+    if (g_annotations) {
+        g_annotations->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), child, PROPID_ACC_NAME, name.c_str());
+    }
+}
+
+void SetNumber(HWND control, MSAAPROPID property, LONG value) {
+    if (g_annotations) {
+        VARIANT number = {};
+        number.vt = VT_I4;
+        number.lVal = value;
+        g_annotations->SetHwndProp(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, property, number);
+    }
+}
+
+void SetRole(HWND control, LONG role) {
+    SetNumber(control, PROPID_ACC_ROLE, role);
+}
+
+}  // namespace
+
+void StartAnnotations() {
+    CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(g_annotations.ReleaseAndGetAddressOf()));
+}
+
+void StopAnnotations() {
+    g_annotations.Reset();
+}
+
+void AccessibleName(HWND control, const std::wstring& name) {
+    Annotate(control, CHILDID_SELF, name);
+}
+
+void AccessibleRowName(HWND list, int row, const std::wstring& name) {
+    Annotate(list, static_cast<DWORD>(row + 1), name);
+}
+
+void AccessibleTab(HWND control) {
+    SetRole(control, ROLE_SYSTEM_PAGETAB);
+}
+
+void AccessibleSelected(HWND control, bool selected) {
+    SetNumber(control, PROPID_ACC_STATE, STATE_SYSTEM_FOCUSABLE | STATE_SYSTEM_SELECTABLE | (selected ? STATE_SYSTEM_SELECTED : 0));
+}
+
+void AccessibleGroup(HWND control, const std::wstring& name) {
+    Annotate(control, CHILDID_SELF, name);
+    SetRole(control, ROLE_SYSTEM_GROUPING);
 }

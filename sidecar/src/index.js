@@ -57,8 +57,10 @@ const QUIRKS = Object.keys(quirks).map(name => ({
 
 // the description under the title: without the leading "Vendor:" the title already names, in the app's words
 function quirkDescription(text) {
-    const rest = text.replace(/^[^:]{1,40}: /, '');
-    return (rest.charAt(0).toUpperCase() + rest.slice(1)).replace(/\bplugins\b/g, 'extensions');
+    const rest = text.replace(/^[^:]{1,40}: /, '').trim();
+    // a sentence, like the other descriptions of the forms
+    const sentence = /[.!?]$/.test(rest) ? rest : rest + '.';
+    return (sentence.charAt(0).toUpperCase() + sentence.slice(1)).replace(/\bplugins\b/g, 'extensions');
 }
 
 const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' }, 'no-autostart': { type: 'boolean' } } });
