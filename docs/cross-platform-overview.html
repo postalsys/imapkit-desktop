@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImapKit Desktop cross-platform plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: a plan a developer reviews and decides on
+   IDEA an engineering datasheet for one product built three ways
+   PICTURE three app windows (Windows 11, macOS, GNOME) with the same new sidebar, one dark
+   COLOUR cobalt title strip, white, black, pale cobalt zones; night #0a0d18
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT strip with title and verdict, the three windows across, then decisions grid, phases, loop, tables */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d14,#e8ebf5);--mute:light-dark(#4a5068,#9aa3bd);--cob:#1240e0;--zone:light-dark(#eef2ff,#121a33);--line:light-dark(#d5dcf3,#26304f);--ok:light-dark(#0b7a3e,#4fd08a);--warn:light-dark(#a04800,#ffaa5c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;letter-spacing:-.02em;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,50px);margin:0 0 14px}
+h2{font-size:28px;margin:0 0 6px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 10px}
+a{color:var(--cob)}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.strip{background:var(--cob);color:#fff;padding-bottom:0}
+.strip p{max-width:760px;font-size:17px;color:#dfe6ff}
+.meta{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;color:#c9d4ff;margin:14px 0 26px}
+.meta b{color:#fff;font-weight:600}
+.nav{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);border-bottom:1px solid var(--line);background:var(--bg)}
+.nav a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:8px 12px;border-radius:6px}
+.nav a:hover{background:var(--zone)}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+html{scroll-padding-top:64px}
+/* the three windows */
+.wins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:end}
+.win{border-radius:10px 10px 0 0;overflow:hidden;box-shadow:0 -1px 0 rgba(255,255,255,.25),0 10px 30px rgba(0,0,20,.35);font:12px/1.3 Inter,sans-serif}
+.win .tb{height:30px;display:flex;align-items:center;padding:0 10px;gap:6px;font-size:12px}
+.win .bd{display:grid;grid-template-columns:38% 1fr;height:250px}
+.side{padding:8px 6px;display:flex;flex-direction:column;gap:2px}
+.side .st{display:flex;align-items:center;gap:6px;padding:6px 8px 10px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:#22c55e;flex:none}
+.side span{padding:5px 8px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main{padding:12px;display:flex;flex-direction:column;gap:8px}
+.main i{display:block;height:9px;border-radius:3px}
+.card{border-radius:6px;padding:9px;display:flex;flex-direction:column;gap:6px}
+.lbl{font-size:12px;color:#c9d4ff;padding:8px 2px 0;text-align:center}
+/* Windows 11 light, Mica-ish */
+.w11{background:#f3f3f3;color:#1a1a1a}.w11 .tb{background:#e9eef8}
+.w11 .side{background:#eef2f9}.w11 .side .on{background:#dde6f7;box-shadow:inset 3px 0 0 #005fb8}
+.w11 .main i{background:#d9d9d9}.w11 .card{background:#fff;border:1px solid #e5e5e5}
+.w11 .btn{align-self:flex-start;background:#005fb8;color:#fff;border-radius:4px;padding:4px 10px;font-size:11px}
+.w11 .ctl{margin-left:auto;letter-spacing:10px;color:#555}
+/* macOS dark with vibrancy */
+.mac{background:#1e1e20;color:#e8e8ea}.mac .tb{background:#2a2a2d}
+.mac .tl{width:11px;height:11px;border-radius:50%}
+.mac .side{background:linear-gradient(#3a3550,#2c2f3c)}.mac .side .on{background:#0a84ff;color:#fff}
+.mac .main i{background:#3a3a3e}.mac .card{background:#2a2a2d;border:1px solid #38383c}
+.mac .btn{align-self:flex-start;background:#0a84ff;color:#fff;border-radius:6px;padding:4px 10px;font-size:11px}
+/* GNOME libadwaita light */
+.gn{background:#fafafa;color:#2e3436}.gn .tb{background:#ebebeb;justify-content:center;font-weight:600;position:relative}
+.gn .tb::after{content:"";position:absolute;right:10px;width:12px;height:12px;border-radius:50%;background:#d6d6d6}
+.gn .side{background:#ebebeb}.gn .side .on{background:#d4d4d4;font-weight:600}
+.gn .main i{background:#dedede}.gn .card{background:#fff;border-radius:10px;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.gn .btn{align-self:flex-start;background:#3584e4;color:#fff;border-radius:6px;padding:4px 10px;font-size:11px}
+@media(max-width:860px){.wins{grid-template-columns:minmax(0,1fr)}.win:not(.mac){display:none}.wins .lbl:not(.lm){display:none}}
+/* decisions */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px;margin-top:18px}
+.dec{background:var(--zone);border:1px solid var(--line);border-radius:8px;padding:16px}
+.dec h3{display:flex;gap:10px;align-items:baseline}
+.dec h3 b{font-size:14px;color:var(--cob);font-family:Inter,sans-serif}
+:root[data-theme=dark] .dec h3 b{color:#8ea8ff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .dec h3 b{color:#8ea8ff}}
+.dec p{font-size:15px;color:var(--mute);margin:0}
+/* phases */
+.phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:20px;border-top:4px solid var(--cob)}
+.ph{padding:16px 16px 4px 0;border-right:1px solid var(--line)}
+.ph+.ph{padding-left:16px}.ph:last-child{border-right:0}
+.ph h3{margin-top:4px}.ph small{font-size:13px;color:var(--cob);font-weight:600}
+:root[data-theme=dark] .ph small{color:#8ea8ff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .ph small{color:#8ea8ff}}
+.ph ul,.loop ul{margin:6px 0 0;padding-left:18px;font-size:15px}.ph li,.loop li{margin-bottom:5px}
+@media(max-width:900px){.phases{grid-template-columns:repeat(2,minmax(0,1fr))}.ph:nth-child(2){border-right:0}.ph:nth-child(3){padding-left:0}}
+@media(max-width:560px){.phases{grid-template-columns:minmax(0,1fr)}.ph{border-right:0;padding-left:0!important;border-bottom:1px solid var(--line)}}
+/* views */
+.views{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:16px;counter-reset:v}
+.v{border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:15px;counter-increment:v}
+.v::before{content:counter(v);font:600 13px "Space Grotesk",sans-serif;color:var(--cob);margin-right:8px}
+.v small{display:block;color:var(--mute);font-size:13px}
+/* loop */
+.loopw{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:start;margin-top:14px}
+.fig{position:relative;min-height:330px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{paint-order:stroke;stroke:var(--bg);stroke-width:4px;fill:var(--ink);font:500 14px Inter,sans-serif}
+@media(max-width:760px){.loopw{grid-template-columns:minmax(0,1fr)}}
+/* tables */
+.scroll{overflow-x:auto;margin-top:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;background:var(--zone)}
+td:first-child{font-weight:500}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
+.two ul{padding-left:18px;margin:8px 0 0}.two li{margin-bottom:6px}
+.note{font-size:14px;color:var(--mute)}
+.zone{background:var(--zone)}
+</style>
+</head>
+<body>
+<header class="band strip">
+<div class="in">
+<h1>ImapKit Desktop on Windows, the Mac and Linux</h1>
+<p>Three native shells on the Node.js sidecar the app already has, a sidebar in place of the tabs, an Appearance setting with dark mode, and a principal UX review of every change from screenshots of all three platforms. Built together on a <code>next</code> branch and released as 1.0.0.</p>
+<div class="meta"><span><b>Plan date</b> 2026-12-07</span><span><b>From</b> ImapKit Desktop 0.5.0</span><span><b>Model</b> Inbox Classic (PostalExpress)</span><span><b>Decisions</b> 16, confirmed today</span></div>
+<div class="wins" aria-label="The same app on three platforms">
+<div>
+<div class="win w11"><div class="tb">ImapKit Desktop<span class="ctl">&#8722; &#9634; &#10005;</span></div>
+<div class="bd"><div class="side"><div class="st"><span class="dot"></span>Running</div><span class="on">Server</span><span>Accounts</span><span>Extensions</span><span>Faults</span><span>OAuth</span><span>Connections</span><span>Messages</span><span>Client</span></div>
+<div class="main"><div class="card"><b>IMAP 127.0.0.1:1143</b><i style="width:80%"></i><i style="width:55%"></i><span class="btn">Stop</span></div><div class="card"><i style="width:70%"></i><i style="width:90%"></i><i style="width:40%"></i></div></div></div></div>
+<div class="lbl">Windows 11 look, Mica, light</div>
+</div>
+<div>
+<div class="win mac"><div class="tb"><span class="tl" style="background:#ff5f57"></span><span class="tl" style="background:#febc2e"></span><span class="tl" style="background:#28c840"></span></div>
+<div class="bd"><div class="side"><div class="st"><span class="dot"></span>Running</div><span>Server</span><span>Accounts</span><span>Extensions</span><span>Faults</span><span>OAuth</span><span class="on">Connections</span><span>Messages</span><span>Client</span></div>
+<div class="main"><div class="card"><b>3 sessions</b><i style="width:85%"></i><i style="width:65%"></i><i style="width:75%"></i></div><div class="card"><i style="width:95%"></i><i style="width:60%"></i><span class="btn">Disconnect</span></div></div></div></div>
+<div class="lbl lm">AppKit, vibrancy, dark</div>
+</div>
+<div>
+<div class="win gn"><div class="tb">ImapKit Desktop</div>
+<div class="bd"><div class="side"><div class="st"><span class="dot"></span>Running</div><span>Server</span><span>Accounts</span><span>Extensions</span><span>Faults</span><span>OAuth</span><span>Connections</span><span class="on">Messages</span><span>Client</span></div>
+<div class="main"><div class="card"><b>Inbox</b><i style="width:90%"></i><i style="width:70%"></i><i style="width:80%"></i></div><div class="card"><i style="width:60%"></i><i style="width:85%"></i><span class="btn">New Mail</span></div></div></div></div>
+<div class="lbl">GTK 4 and libadwaita, light</div>
+</div>
+</div>
+</div>
+</header>
+<nav class="nav" aria-label="Sections"><a href="#decisions">Decisions</a><a href="#phases">Phases</a><a href="#views">Views</a><a href="#loop">Every pull request</a><a href="#shared">Shared and not</a><a href="#risks">Risks</a><a href="#open">Ready</a></nav>
+
+<section class="band" id="decisions"><div class="in">
+<h2>Sixteen decisions</h2>
+<p class="note">Confirmed in five rounds of questions today. Each one changes what gets built.</p>
+<div class="grid" id="decs"></div>
+</div></section>
+
+<section class="band zone" id="phases"><div class="in">
+<h2>Four phases, all three platforms at once</h2>
+<p class="note">Every step is a pull request into <code>next</code>; master keeps getting 0.5.x fixes until 1.0.0.</p>
+<div class="phases">
+<div class="ph"><small>Phase 0</small><h3>The shared base</h3><ul><li>The sidecar computes every string the views show</li><li><code>shell/commands.toml</code>, <code>settings.toml</code>, generator, CI check, <code>check-shells.sh</code></li><li>WebKit content rules and preview dark styles from the sidecar</li><li>Appearance and Show messages as sent in the settings</li><li>Pinned Node.js per platform</li><li>The design: sections, wireframes, tokens</li><li>The <code>ux-reviewer</code> agent and <code>review-shots.sh</code></li></ul></div>
+<div class="ph"><small>Phase 1</small><h3>Three empty shells</h3><ul><li>Window, sidebar, status, Start and Stop, Appearance, background behavior, About, Check for Updates</li><li>Windows: Common Controls 6, Inbox Classic's <code>look</code>, dark uxtheme layer, Mica, per-monitor DPI v2, Fluent icons</li><li>Mac: Swift package, bundle with Node inside, vibrancy</li><li>Linux: gtk4-rs and libadwaita, built and tested in Docker</li><li>UI tests and CI on all three</li></ul></div>
+<div class="ph"><small>Phase 2</small><h3>Twelve views</h3><ul><li>One pull request per view, all three shells, the UI test steps and screenshots</li><li>Server first, since it sets the patterns, Messages and Client late</li><li>A whole-view UX review once a view exists everywhere</li></ul></div>
+<div class="ph"><small>Phase 3</small><h3>Polish and 1.0</h3><ul><li>Accessibility: keyboard, screen readers, high contrast</li><li>Whole-app UX review</li><li>DMG (notarized), <code>.deb</code> and tarball, NSIS; <code>--version</code> boot tests</li><li><code>release.sh</code> for three, one signed <code>hashes.txt</code></li><li>imapkit.com Desktop page per platform</li><li>Merge into master, release 1.0.0</li></ul></div>
+</div>
+</div></section>
+
+<section class="band" id="views"><div class="in">
+<h2>A grouped sidebar replaces four tabs and six sub-tabs</h2>
+<p class="note">The order the views are built in. In the sidebar they sit in three groups: Server (Overview to REST API), Activity (Connections, Messages) and Tools (Client).</p>
+<div class="views" id="vs"></div>
+</div></section>
+
+<section class="band zone" id="loop"><div class="in">
+<h2>Every pull request runs the same loop</h2>
+<div class="loopw">
+<div class="fig"><svg id="lp" role="img" aria-label="The loop: build on three platforms, screenshots, UX review, fix until nothing is left, then simplify, security review, format, CI, merge"></svg></div>
+<div class="loop">
+<ul>
+<li><b>Build</b> the change on all three shells (or the sidecar), with sidecar tests, shell unit tests where there is logic, the UI test steps and the feature map.</li>
+<li><b>UX review</b> from the screenshots: light and dark, Windows at 150%, a narrow window, keyboard focus. Fix, shoot again, review again until the reviewer finds nothing.</li>
+<li><b>/simplify</b> with the maintainability check.</li>
+<li><b>/security-review</b> of the branch. Its report does not end the step: the findings get fixed and the work goes on.</li>
+<li><b>Format</b>: Prettier, clang-format, swift-format, rustfmt, clippy with <code>-D warnings</code>.</li>
+<li><b>CI</b> green on Windows, macOS and Linux, merge into <code>next</code>. Anything else found on the way gets fixed too.</li>
+</ul>
+<p class="note">The reviewer is a project agent, <code>.claude/agents/ux-reviewer.md</code>: a principal UX, UI and visual design expert who knows Fluent, Apple's HIG and the GNOME HIG, and reads screenshots rather than code. It also reviews each whole view once it exists everywhere, and the whole app before 1.0.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="shared"><div class="in">
+<h2>What is shared and what is not</h2>
+<div class="scroll"><table>
+<thead><tr><th>Part</th><th>Windows</th><th>Mac</th><th>Linux</th></tr></thead>
+<tbody id="tb"></tbody>
+</table></div>
+</div></section>
+
+<section class="band zone" id="risks"><div class="in two">
+<div><h2>Risks</h2><ul>
+<li><b>Three shells triple the UI work.</b> The tables, the shell check and the feature map keep them in step, and the sidecar keeps the logic.</li>
+<li><b>The Mac's firewall</b> asks about the signed <code>node</code> when the server listens on every interface; the Server view says so.</li>
+<li><b>The tarball needs the system's</b> GTK 4, libadwaita and WebKitGTK 6; <code>install.sh</code> checks for them and names the packages.</li>
+<li><b>Undocumented uxtheme calls</b> for dark mode on Windows sit behind a build check, with a fallback to light.</li>
+<li><b>Windows screenshots</b> need an unlocked desktop session on the build machine; the Mac and Linux tests do not.</li>
+</ul></div>
+<div><h2>Not in this plan</h2><ul>
+<li>Translations and a help system</li>
+<li>Sparkle or other in-app updates</li>
+<li>apt, dnf or Arch packages, Flatpak, AppImage</li>
+<li>Intel Macs and Windows on ARM</li>
+<li>A command palette</li>
+</ul>
+<h2 style="margin-top:22px">Security</h2>
+<p>The sidecar stays the only code that parses what clients send. The shells show its values and hand its preview documents, with their CSP, to web views that run no script and load nothing remote unless pictures are allowed. The sidecar starts by absolute path, the Mac app has the hardened runtime with only <code>allow-jit</code>, and the Linux packages install no setuid file and no service.</p>
+</div>
+</div></section>
+
+<section class="band" id="open"><div class="in">
+<h2>Ready to start</h2>
+<p>Every decision is made. Sizing: the Windows shell today is 5,300 lines, so expect about that per shell plus the tests; the plan gives an order of work, not dates. The first step is Phase 0 on a new <code>next</code> branch, starting with this plan as <code>docs/cross-platform-plan.md</code>.</p>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const decs=[
+['Three native shells','Win32 with Common Controls 6 in the Windows 11 look (Inbox Classic\'s look layer), Swift and AppKit, Rust with GTK 4 and libadwaita, all on the existing sidecar protocol.'],
+['Appearance','System, Light or Dark, live and saved. Previews follow the app; Show messages as sent shows their own colors.'],
+['Platforms','Windows x64 NSIS (Azure signed), Mac Apple silicon on macOS 26+ as a notarized DMG, Linux x86_64 and arm64: one .deb built on Debian 13 for Debian 13 and Ubuntu 26.04+, a tarball for the rest.'],
+['Together','The design is made once per view; each view\'s pull request changes all three shells.'],
+['Grouped sidebar','Server: Overview, Accounts, Extensions, Limits & ID, Faults, SMTP, OAuth, REST API. Activity: Connections, Messages. Tools: Client. The UX review may restructure any view.'],
+['Shared tables','Commands, settings and control ids in TOML, generated into each shell; check-shells.sh keeps the three in step.'],
+['UI tests on all three','UI Automation on Windows, in-process on the Mac and Linux (Xvfb), the same screenshots in light and dark, a feature map, run in CI.'],
+['Closing the window','Windows: notification area, as today. Mac: the app stays in the Dock until Quit. Linux: closing quits.'],
+['Bundled Node.js','Pinned and checksum-verified on every platform, signed inside the Mac bundle; the user\'s own Node.js is never used.'],
+['Check for Updates','On all three, opening the download for the platform and architecture. No Sparkle.'],
+['A next branch','One pull request per step into next, 0.5.x fixes on master, 1.0.0 when all three pass.'],
+['Extras','Per-monitor DPI v2, an accessibility pass, the imapkit.com page per platform, Mica and vibrancy.'],
+['Messages, more than today','Every 0.5 feature in a modern three-pane view, plus flags edited in the list, search and a structure view (BODYSTRUCTURE tree, headers), in the same pull request.'],
+['Windows 10 1809+ and 11','Mica and rounded corners on 11, a plain backdrop on 10, dark mode on both.'],
+['Linux in Rust','gtk4-rs and libadwaita, borrowing patterns from Inbox Classic\'s linux/.'],
+['Path-filtered CI','Pull requests run the platforms they touch, shared changes run all three; pushes to next and master run everything.']];
+document.getElementById('decs').innerHTML=decs.map((d,i)=>`<div class="dec"><h3><b>${i+1}</b>${esc(d[0])}</h3><p>${esc(d[1])}</p></div>`).join('');
+const views=[['Overview','status, listening, client settings'],['Accounts','add, edit, connection limit'],['Extensions','capabilities, search, defaults'],['Limits & ID','sizes, quota, ID answer'],['Faults','quirk presets, script rules'],['SMTP','login, size, rejected recipients'],['OAuth','outcomes, clients, tokens'],['REST API','port, token'],['Connections','sessions, log, counters'],['Messages','three-pane, search, flags, structure view'],['Client','plaintext, TLS, STARTTLS'],['Menus','File, View, Help per platform']];
+document.getElementById('vs').innerHTML=views.map(v=>`<div class="v">${esc(v[0])}<small>${esc(v[1])}</small></div>`).join('');
+const rows=[['Engine: IMAP, SMTP, mailboxes, OAuth, client','the sidecar','same','same'],['Strings the views show','the sidecar','same','same'],['Commands, settings, ids','generated C++ header','generated Swift','generated Rust'],['Message previews','WebView2, request filter','WKWebView, content rules','WebKitGTK 6, content rules'],['Windows and controls','Win32, Common Controls 6, look','AppKit, split view','GTK 4, libadwaita split view'],['Appearance','look, uxtheme layer','NSApp.appearance','AdwStyleManager'],['Icons','Fluent SVGs as strips','template images','symbolic icons'],['Node.js','node.exe next to the exe','in the bundle, signed','/usr/lib/imapkit-desktop'],['UI test','PowerShell, UI Automation','in-process','in-process, Xvfb'],['Package','NSIS, Azure signing','DMG, notarized','.deb and .tar.gz'],['Data folder','%APPDATA%\\ImapKitDesktop','~/Library/Application Support/ImapKit Desktop','$XDG_DATA_HOME/imapkit-desktop']];
+document.getElementById('tb').innerHTML=rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+const s=document.getElementById('lp');
+const draw=()=>{const W=s.clientWidth,H=s.clientHeight;const narrow=W<420;const cx=W/2,cy=H*0.42,r=Math.min(W*0.3,H*0.3);
+const st=[['Build on 3',-90],['Screenshots',-18],['UX review',54],['Fix',126],['Shoot again',198]];
+let h=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1240e0" stroke-width="3" stroke-dasharray="6 6"/>`;
+st.forEach(([t,a])=>{const x=cx+r*Math.cos(a*Math.PI/180),y=cy+r*Math.sin(a*Math.PI/180);h+=`<circle cx="${x}" cy="${y}" r="9" fill="#1240e0"/><text x="${x+(x>=cx?16:-16)}" y="${y+5}" text-anchor="${x>=cx?'start':'end'}">${t}</text>`});
+h+=`<text x="${cx}" y="${cy-4}" text-anchor="middle" style="font-weight:600">until nothing</text><text x="${cx}" y="${cy+16}" text-anchor="middle" style="font-weight:600">is left</text>`;
+const y2=H-34,steps=narrow?['simplify','security','CI, merge']:['/simplify','/security-review','format','CI, merge'];const gap=(W-40)/steps.length;
+h+=`<line x1="20" y1="${y2}" x2="${W-20}" y2="${y2}" stroke="#1240e0" stroke-width="3"/>`;
+steps.forEach((t,i)=>{const x=20+gap*i+gap/2;h+=`<rect x="${x-5}" y="${y2-5}" width="10" height="10" fill="#1240e0"/><text x="${x}" y="${y2+24}" text-anchor="middle">${t}</text>`});
+h+=`<line x1="${cx}" y1="${cy+r+12}" x2="${cx}" y2="${y2-12}" stroke="#1240e0" stroke-width="2" marker-end="url(#ar)"/><defs><marker id="ar" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1240e0"/></marker></defs>`;
+s.innerHTML=h};
+const ro=new ResizeObserver(draw);ro.observe(s);
+}
+</script>
+</body>
+</html>
