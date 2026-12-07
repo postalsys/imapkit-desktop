@@ -15,6 +15,32 @@ concurrency:
     cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+    changes:
+        name: What the change touches
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        outputs:
+            windows: ${{ steps.areas.outputs.windows }}
+            mac: ${{ steps.areas.outputs.mac }}
+            linux: ${{ steps.areas.outputs.linux }}
+        steps:
+            # a pull request is checked out merged into its base, which is the merge's first parent
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+            - id: areas
+              env:
+                  EVENT: ${{ github.event_name }}
+                  FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+              run: |
+                  if [ "$EVENT" = pull_request ]; then
+                      git diff --name-only HEAD^1 HEAD | scripts/ci-changes.sh >>"$GITHUB_OUTPUT"
+                  else
+                      scripts/ci-changes.sh --all >>"$GITHUB_OUTPUT"
+                  fi
+                  cat "$GITHUB_OUTPUT"
+
     sidecar:
         name: Sidecar tests (Node ${{ matrix.node }}, ${{ matrix.os }})
         strategy:
@@ -39,6 +65,8 @@ jobs:
 
     windows:
         name: Build and package for Windows
+        needs: changes
+        if: needs.changes.outputs.windows == 'true'
         runs-on: windows-latest
         timeout-minutes: 30
         steps:
@@ -69,3 +97,30 @@ jobs:
                       dist/ImapKitDesktop-win-x64.zip
                       dist/ImapKitDesktop-Setup.exe
                   if-no-files-found: error
+
+    mac:
+        name: Mac app
+        needs: changes
+        if: needs.changes.outputs.mac == 'true'
+        runs-on: macos-26
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: sidecar/package-lock.json
+            - run: brew install librsvg
+            - name: Unit tests
+              run: swift test --package-path mac --scratch-path build/swift
+            - name: UI end-to-end test
+              run: scripts/mac-ui-e2e.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-mac
+                  path: build/ui-e2e-mac
+                  if-no-files-found: ignore
