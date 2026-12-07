@@ -457,6 +457,17 @@ final class UITest {
             check(false, "the list has a flag button")
         }
 
+        // several selected messages keep the actions that apply to them all, and the pane says how many
+        view.table.selectRowIndexes(IndexSet(integersIn: 0..<view.rows.count), byExtendingSelection: false)
+        await wait("the reading pane says how many messages are selected") {
+            view.reader.emptyLabel.stringValue == "\(view.rows.count) messages selected" && !view.reader.emptyLabel.isHidden
+        }
+        let multi = ["read", "flag", "move", "delete"].compactMap { view.actionButtons[$0] }
+        check(multi.count == 4 && multi.allSatisfy { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor },
+              "read, flag, move and delete stay available for several messages")
+        check(view.reader.modeSwitcher.isHiddenOrHasHiddenAncestor, "the switcher is for one open message")
+        await shot(window, "mac-light-messages-multi")
+
         // the sidecar sorts the list: by subject from Z (the newest message is not the last name), then back to the
         // newest first
         view.sort(by: .subject, ascending: false)
@@ -603,6 +614,8 @@ final class UITest {
         // wide: three panes
         window.setContentSize(NSSize(width: 1440, height: 900))
         await wait("a wide window shows three panes") { view.layout.tier == .wide && view.layout.foldersInPane && view.picker.isHidden }
+        let foldersWidth = view.folders.enclosingScrollView?.superview?.frame.width ?? 0
+        check(abs(foldersWidth - MessagesLayoutMetrics.foldersWidth) < 12, "the folders are \(Int(MessagesLayoutMetrics.foldersWidth)) points wide the first time (\(Int(foldersWidth)))")
         await shot(window, "mac-light-messages-wide")
         // narrow: the sidebar folds away, the folders are in the picker
         window.setContentSize(NSSize(width: 760, height: 600))

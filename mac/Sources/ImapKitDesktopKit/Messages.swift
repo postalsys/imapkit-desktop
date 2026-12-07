@@ -81,7 +81,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private var keyMonitor: Any?
 
     // the actions
-    private var actionButtons: [String: NSButton] = [:]
+    private(set) var actionButtons: [String: NSButton] = [:]
 
     // refreshes asked for by store events, run together a moment later
     private var pendingMailboxes = false
@@ -335,14 +335,15 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     /// New message and Import, at the trailing end of the window's toolbar while Messages shows
     let composeItem = MessagesView.toolbarItem("compose", "New message", icon: "compose")
-    let importItem = MessagesView.toolbarItem("import", "Import .eml files", icon: "arrow_import")
+    let importItem = MessagesView.toolbarItem("import", "Import .eml files", symbol: "square.and.arrow.down")
     var toolbarItems: [NSToolbarItem] { [composeItem, importItem] }
 
-    private static func toolbarItem(_ id: String, _ label: String, icon: String) -> NSToolbarItem {
+    /// A toolbar item with an icon of shell/icons, or an SF Symbol where the Mac has its own (Import)
+    private static func toolbarItem(_ id: String, _ label: String, icon: String? = nil, symbol: String? = nil) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("messages.\(id)"))
         item.label = label
         item.toolTip = label
-        item.image = Icons.image(icon)
+        item.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: label) } ?? icon.map(Icons.image)
         item.isBordered = true
         return item
     }

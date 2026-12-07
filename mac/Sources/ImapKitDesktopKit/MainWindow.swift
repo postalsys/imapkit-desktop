@@ -469,9 +469,14 @@ final class SectionContainerController: NSViewController {
     /// where the forms start: moved to the title's x when the sidebar is hidden (alignWithTitle)
     private var stackLeading: NSLayoutConstraint!
     private var restartBar: RestartBar?
-    /// the restart bar spans the forms' column on a settings section, the area on Connections, Messages and Client
+    /// the title's description and the forms of a settings section
+    private let contentStack = NSStackView()
+    /// the restart bar: on a settings section under the title's description, above the forms and as wide (the title
+    /// is the window's, in the toolbar, so the bar does not come between the two); over the area on Connections,
+    /// Messages and Client
     private var barOverForms: [NSLayoutConstraint] = []
     private var barOverArea: [NSLayoutConstraint] = []
+    private var barFloats = false
     private var content: SectionContent?
     private var fullView: FullSectionView?
     var fullSection: FullSectionView? { fullView }
@@ -483,7 +488,8 @@ final class SectionContainerController: NSViewController {
         body.orientation = .vertical
         body.alignment = .leading
 
-        let stack = NSStackView(views: [subtitle, body])
+        let stack = contentStack
+        stack.setViews([subtitle, body], in: .top)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 20
@@ -540,20 +546,14 @@ final class SectionContainerController: NSViewController {
         if self.app == nil {
             self.app = app
             let bar = RestartBar(app: app)
-            bar.isHidden = true
+            bar.isHidden = !(app.state.changed)
             bar.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(bar)
-            bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8).isActive = true
-            barOverForms = [bar.leadingAnchor.constraint(equalTo: body.leadingAnchor), bar.trailingAnchor.constraint(equalTo: body.trailingAnchor)]
-            barOverArea = [bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-                           bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20)]
             restartBar = bar
             app.state.observe { [weak self] in self?.refresh() }
         }
         section = info.id
         let fills = [.connections, .messages, .client].contains(info.id)
-        NSLayoutConstraint.deactivate(fills ? barOverForms : barOverArea)
-        NSLayoutConstraint.activate(fills ? barOverArea : barOverForms)
+        placeRestartBar(floating: fills)
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil
@@ -588,6 +588,26 @@ final class SectionContainerController: NSViewController {
         updateInsets()
         scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The restart bar over the area of a section that fills it, or under the description of a settings section
+    private func placeRestartBar(floating: Bool) {
+        guard let bar = restartBar else { return }
+        NSLayoutConstraint.deactivate(barOverForms + barOverArea)
+        if bar.superview === contentStack { contentStack.removeArrangedSubview(bar) }
+        bar.removeFromSuperview()
+        barFloats = floating
+        if floating {
+            view.addSubview(bar)
+            barOverArea = [bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+                           bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+                           bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20)]
+            NSLayoutConstraint.activate(barOverArea)
+        } else {
+            contentStack.insertArrangedSubview(bar, at: 1)
+            barOverForms = [bar.leadingAnchor.constraint(equalTo: body.leadingAnchor), bar.trailingAnchor.constraint(equalTo: body.trailingAnchor)]
+            NSLayoutConstraint.activate(barOverForms)
+        }
     }
 
     /// The first control of the section that takes the keyboard, for F6
@@ -636,12 +656,12 @@ final class SectionContainerController: NSViewController {
         return nil
     }
 
-    /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it; the
-    /// restart bar floats over the top of the content, which moves down while it shows
+    /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it; a
+    /// floating restart bar (Connections, Messages, Client) moves the content down while it shows
     private func updateInsets() {
         let toolbar = view.safeAreaInsets.top
         var top = max(0, toolbar - 14)
-        if let bar = restartBar, !bar.isHidden { top = toolbar + bar.fittingSize.height + 20 }
+        if let bar = restartBar, barFloats, !bar.isHidden { top = toolbar + bar.fittingSize.height + 20 }
         guard scroll.contentInsets.top != top else { return }
         scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
         scroll.scrollerInsets = NSEdgeInsets(top: toolbar, left: 0, bottom: 0, right: 0)
