@@ -198,6 +198,34 @@ inline constexpr const wchar_t* UpdateLatest = L"ImapKit Desktop {current} is th
 inline constexpr const wchar_t* UpdateFailed = L"Could not check for updates: {error}";
 inline constexpr const wchar_t* Download = L"Download";
 inline constexpr const wchar_t* Later = L"Later";
+inline constexpr const wchar_t* UserNameSpaces = L"A user name has no spaces, like alice@example.com.";
+inline constexpr const wchar_t* UserNameMissing = L"Enter a user name, like alice@example.com.";
+inline constexpr const wchar_t* PasswordMissing = L"The account needs a password.";
+inline constexpr const wchar_t* AddressMissing = L"Enter an address, * matches anything.";
+inline constexpr const wchar_t* ReplyCode = L"The reply code is a 4xx or 5xx code.";
+inline constexpr const wchar_t* ClientIdMissing = L"Enter the client ID of your app.";
+inline constexpr const wchar_t* ClientExists = L"There is already a client {id}.";
+inline constexpr const wchar_t* TokensEmpty = L"No tokens yet. They show up here when a client signs in.";
+inline constexpr const wchar_t* RestAddressOff = L"Enable the REST API and restart the server to get its address.";
+inline constexpr const wchar_t* NoSubject = L"(no subject)";
+inline constexpr const wchar_t* MessagesEmpty = L"No messages. Drop .eml files here to import them.";
+inline constexpr const wchar_t* OutboxEmpty = L"No mail sent yet. Mail that clients send after logging in shows here.";
+inline constexpr const wchar_t* EmptyOutboxTitle = L"Empty the Outbox?";
+inline constexpr const wchar_t* EmptyOutboxText = L"Every message mail clients sent is deleted.";
+inline constexpr const wchar_t* EmptyOutboxAction = L"Empty Outbox";
+inline constexpr const wchar_t* DeleteFolderTitle = L"Delete the folder \u201c{name}\u201d?";
+inline constexpr const wchar_t* DeleteFolderText = L"Every message in it is deleted too. Clients that have it open are told it went away.";
+inline constexpr const wchar_t* DeleteAction = L"Delete";
+inline constexpr const wchar_t* CopyBodystructure = L"Copy BODYSTRUCTURE";
+inline constexpr const wchar_t* SaveEml = L"Save as .eml";
+inline constexpr const wchar_t* NoMessageSelected = L"No message selected";
+inline constexpr const wchar_t* ShowStructure = L"Show structure";
+inline constexpr const wchar_t* ShowSource = L"Show source";
+inline constexpr const wchar_t* ViewMessage = L"Message";
+inline constexpr const wchar_t* ViewStructure = L"Structure";
+inline constexpr const wchar_t* ViewSource = L"Source";
+inline constexpr const wchar_t* SortBy = L"Sort by {key}";
+inline constexpr const wchar_t* ComposeNote = L"The message is added to the folder as it is, nothing is sent.";
 }  // namespace words
 
 }  // namespace gen
