@@ -1,0 +1,40 @@
+/* The server's state at the top of the sidebar, lined up with the rows of the sections under it */
+.server-status {
+    margin: 6px 12px 6px 18px;
+    min-height: 46px;
+}
+
+.status-dot {
+    min-width: 10px;
+    min-height: 10px;
+    border-radius: 999px;
+    background-color: alpha(currentColor, 0.3);
+}
+
+.status-dot.running {
+    background-color: var(--success-color);
+}
+
+.status-dot.starting {
+    background-color: var(--warning-color);
+}
+
+.status-dot.failed {
+    background-color: var(--error-color);
+}
+
+/* The title of a group of sections over its first row */
+.sidebar-heading {
+    font-size: 0.85em;
+    font-weight: bold;
+    margin: 18px 12px 6px 15px;
+}
+
+.sidebar-heading.first {
+    margin-top: 6px;
+}
+
+/* The section's page: the line under its title, then the note that it is being built */
+.section-placeholder {
+    margin-top: 24px;
+}
