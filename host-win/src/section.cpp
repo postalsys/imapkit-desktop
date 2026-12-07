@@ -511,10 +511,12 @@ void SectionView::LayoutChildren() {
         for (Row& row : group->rows) {
             if (row.kind == RowKind::Category) {
                 // the card so far ends, the category's heading above the next one
+                // 20 pixels above the heading: after a card, and after the group's line (8 of them are there already)
                 if (group->cards.back().bottom > group->cards.back().top) {
                     y += Px(20);
                 } else {
                     group->cards.pop_back();
+                    y += Px(12);
                 }
                 // the heading, its line under it (dim) and its controls at the right (the Overview's account picker)
                 int controlsWidth = 0;

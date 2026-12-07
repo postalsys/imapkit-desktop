@@ -458,6 +458,11 @@ function MessagesSteps {
     # focus mode: the reading pane takes the whole width, back and the steps in its bar
     ClickWindow (& $item 479)
     Check ([bool](WaitFor { -not (& $visible 462) -and (& $visible 467) -and (& $visible 487) } 5)) "Focus on message gives the reading pane the width ($(TextOf (& $item 487)))"
+    $position = TextOf (& $item 487)
+    if ($position -match '^(\d+) of (\d+)$') {
+        $at = [int]$Matches[1]; $of = [int]$Matches[2]
+        Check (([Native.Win]::IsWindowEnabled((& $item 468)) -eq ($at -gt 1)) -and ([Native.Win]::IsWindowEnabled((& $item 469)) -eq ($at -lt $of))) "focus mode's steps stop at the ends ($position)"
+    }
     MouseAway
     [void](Shot 'win-light-messages-focus')
     ClickWindow (& $item 467)
@@ -475,7 +480,7 @@ function MessagesSteps {
     WindowSize ([Math]::Min(1040, $room.Width - 20)) ([Math]::Min(700, $room.Height - 20))
     Check ([bool](WaitFor { (& $visible 466) -and -not (& $visible 461) } 5)) "a default window folds the folders into the picker ($(TextOf (& $item 466)))"
     MouseAway
-    [void](Shot 'win-light-messages')
+    [void](Shot 'win-light-messages-folded')
     ClickWindow (& $item 466)
     Check ([bool](WaitFor { & $visible 461 } 5)) 'the picker opens the folders'
     # the flyout keeps the keyboard: the picture without bringing the window forward
@@ -527,6 +532,16 @@ function Settle {
 function PreviewLoads { [int][Native.Win]::GetProp((Section), 'ImapKitDesktopPreviewLoads') }
 # waits until the preview loaded another document than the $before-th
 function WaitPreview([int]$before) { [void](WaitFor { (PreviewLoads) -gt $before } 10) }
+# the preview of a section just shown: loaded, and loading nothing more for half a second (the message after the
+# empty page it starts with)
+function WaitPreviewSettled {
+    [void](WaitFor { (PreviewLoads) -gt 0 } 10)
+    for ($i = 0; $i -lt 10; $i++) {
+        $before = PreviewLoads
+        Start-Sleep -Milliseconds 500
+        if ((PreviewLoads) -eq $before) { break }
+    }
+}
 # the popup menus open (their windows), and whether one is
 function MenuCount { @([Native.Win]::Children([IntPtr]::Zero, '#32768') | Where-Object { [Native.Win]::IsWindowVisible($_) }).Count }
 function MenuShown { (MenuCount) -gt 0 }
@@ -628,11 +643,13 @@ foreach ($appearance in 'light', 'dark') {
             # a click the remote desktop drops now and then (the pointer still moving): clicked once more
             if (-not (WaitFor { (SectionTitle) -eq $section.Title } 2)) { [void](ClickRow $section.Title) }
             Check ([bool](WaitFor { (SectionTitle) -eq $section.Title } 5)) "a click on $($section.Title) shows it ($(SectionTitle))"
+            if ($section.Id -eq 'messages') { WaitPreviewSettled }
             MouseAway
             $bitmap = Shot "win-$appearance-$($section.Id)"
             if ($section.Id -eq 'overview') {
                 # the section's layer is light in the light pass, dark in the dark one
-                $pixel = $bitmap.GetPixel($bitmap.Width - 120, $bitmap.Height - 120)
+                # (in the margin right of the cards, where no control lies)
+                $pixel = $bitmap.GetPixel($bitmap.Width - 50, $bitmap.Height - 120)
                 $dark = ($pixel.R + $pixel.G + $pixel.B) / 3 -lt 128
                 Check ($dark -eq ($appearance -eq 'dark')) "the window is $appearance (the layer is $($pixel.R),$($pixel.G),$($pixel.B))"
             }
@@ -692,6 +709,8 @@ foreach ($appearance in 'light', 'dark') {
         $words = @($items | ForEach-Object { $_.Raw })
         Check (($words[0..3] -join '|') -eq "&Overview`tCtrl+1|&Connections`tCtrl+2|M&essages`tCtrl+3|C&lient`tCtrl+4") "View has the sections with their keys ($($words[0..3] -join ', '))"
         Check (($words -contains '&Appearance') -and ($words -contains 'Show &messages as sent')) "View has the access keys A and M ($($words -join ', '))"
+        $plain = @($items | ForEach-Object { $_.Raw.Replace('&', '') })
+        Check (($plain -contains "Focus on message`tCtrl+Shift+Enter") -and ($plain -contains "Show structure`tCtrl+Shift+U") -and ($plain -contains "Show source`tCtrl+Alt+U")) "View has Focus on message, Show structure and Show source with their keys"
         [Native.Win]::Press(0x41, 0)
         # the submenu: a second popup menu window
         [void](WaitFor { (MenuCount) -ge 2 } 5)

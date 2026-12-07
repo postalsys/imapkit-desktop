@@ -3,6 +3,8 @@
 // Cancel in the footer. OK checks the values and keeps the form open with the reason when they do not do
 #include "app.h"
 
+#include <uxtheme.h>
+
 #include <algorithm>
 
 namespace {
@@ -253,6 +255,10 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         int id = kFirstField + static_cast<int>(i);
         if (field.choices.empty()) {
             control = make(ui::Field(dialog, id, field.multiline ? ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL : 0), editor.font);
+            if (field.multiline) {
+                // Windows 11's thin scroll bar that widens under the mouse, as WinUI's overlay scroll bar
+                SetWindowTheme(control, look::Dark() ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+            }
             SetWindowTextW(control, JsonWords(values.value(field.key, json(""))).c_str());
         } else {
             control = make(ui::Choice(dialog, id), editor.font);

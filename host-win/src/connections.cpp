@@ -341,6 +341,7 @@ struct ConnectionsView::Impl {
         const Session* session = SelectedSession();
         bool open = session && !session->closed;
         EnableWindow(GetDlgItem(parent, kDisconnect), open);
+        EnableWindow(GetDlgItem(parent, kClearClosed), std::any_of(g_store.sessions.begin(), g_store.sessions.end(), [](const Session& s) { return s.closed; }));
         EnableWindow(GetDlgItem(parent, kInject), open && session->kind == L"imap");
     }
 
