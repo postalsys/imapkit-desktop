@@ -79,6 +79,7 @@ describe('test accounts', () => {
         assert.strictEqual(stats.logins, 1);
         // the GUI reads the server totals only
         assert.strictEqual(stats.accounts, undefined);
+        assert.match(stats.line, /^IMAP: \d+ sessions?  \u00b7  1 login  \u00b7  \d+ commands \(\d+ NO, \d+ BAD\)  \u00b7  .*in \d.*, out \d/);
         const accounts = await sidecar.call('accounts');
         assert.ok(accounts.find(account => account.user === 'alice').messages >= 2);
     });

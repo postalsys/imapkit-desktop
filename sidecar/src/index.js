@@ -25,6 +25,7 @@ import { summarize, parseMessage, sourceDocument, readAttachment, readAttachment
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
+import { statsLine } from './stats.js';
 import { mailboxStructure, sourceStructure } from './structure.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
@@ -304,7 +305,10 @@ const methods = {
 
     // with `config`, the overview of settings the shell has not applied yet
     overview: params =>
-        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), { pending: !!params.config, applied: server.config }),
+        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), {
+            pending: !!params.config,
+            applied: server.config
+        }),
 
     start: async params => {
         const config = params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config;
@@ -353,8 +357,14 @@ const methods = {
     // the test accounts, each with mailboxes of its own
     accounts: () => server.accounts(),
 
-    // the load counters of imapkit: sessions, commands, bytes and latency, also per account
-    stats: () => (server.imap ? server.imap.control.stats({ accounts: false }) : null),
+    // the load counters of imapkit: sessions, commands, bytes and latency, with the line the shells show
+    stats: () => {
+        if (!server.imap) {
+            return null;
+        }
+        const stats = server.imap.control.stats({ accounts: false });
+        return Object.assign(stats, { line: statsLine(stats) });
+    },
 
     createMailbox: params => server.control.createMailbox(params.path || childPath(params.parent, params.name), { subscribed: true }),
 
