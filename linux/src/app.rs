@@ -514,6 +514,8 @@ impl App {
         });
         application.add_action(&action);
         application.set_accels_for_action(SHORTCUTS_ACTION, &[SHORTCUTS_ACCEL]);
+        // Focus on message has no key in the table; the menu shows the one Messages takes
+        application.set_accels_for_action(&detailed_action(info(Command::FocusMessage)), &[FOCUS_ACCEL]);
     }
 
     /// Opens the Keyboard shortcuts window
@@ -884,6 +886,9 @@ pub const APPEARANCE_PREFERENCE: &str = "appearance";
 pub const SHORTCUTS_LABEL: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ACTION: &str = "app.shortcuts";
 pub const SHORTCUTS_ACCEL: &str = "<Control>question";
+
+/// The key of Focus on message (docs/design.md, Messages)
+pub const FOCUS_ACCEL: &str = "<Control><Shift>Return";
 
 /// An entry of the primary menu: a command, or a submenu of the radio values of a preference (Reading pane)
 enum MenuEntry {

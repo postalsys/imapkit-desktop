@@ -389,8 +389,16 @@ impl Test {
             log().contains(" IMAP 1 ") && !log().contains("imap-1"),
             "the log names the session as the list does",
         );
+        let in_header = |name: &str| {
+            descendants::<gtk::Button>(main.window.upcast_ref())
+                .iter()
+                .any(|button| {
+                    button.is_mapped()
+                        && (button.label().as_deref() == Some(name) || button.tooltip_text().as_deref() == Some(name))
+                })
+        };
         self.check(
-            self.shows("Disconnect") && self.shows("Send raw data\u{2026}"),
+            in_header("Disconnect") && in_header("Send raw data\u{2026}"),
             "Disconnect and Send raw data are in the header bar",
         );
         if let Some(selection) = descendants::<gtk::ColumnView>(main.window.upcast_ref())

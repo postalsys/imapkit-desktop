@@ -210,7 +210,11 @@ impl MainWindow {
         // the section: a header bar with the sidebar's toggle and its title, the restart bar, then its page
         let toolbar = adw::ToolbarView::new();
         let title = adw::WindowTitle::new(SECTIONS[0].title, "");
-        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        // the title stays in the middle whatever buttons a section puts at the end (Connections)
+        let header = adw::HeaderBar::builder()
+            .title_widget(&title)
+            .centering_policy(adw::CenteringPolicy::Strict)
+            .build();
         let show_sidebar = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
             .tooltip_text("Show sidebar")
@@ -240,6 +244,12 @@ impl MainWindow {
             adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 920sp").expect("a condition"));
         breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
         breakpoint.add_setter(&show_sidebar, "visible", Some(&true.to_value()));
+        // a narrow header bar keeps its title in the middle only where there is room
+        breakpoint.add_setter(
+            &header,
+            "centering-policy",
+            Some(&adw::CenteringPolicy::Loose.to_value()),
+        );
         // collapsing hides the sidebar; a wide window shows it again
         let shown = split.clone();
         breakpoint.connect_unapply(move |_| shown.set_show_sidebar(true));

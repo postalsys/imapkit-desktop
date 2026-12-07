@@ -485,15 +485,20 @@ impl ConnectionsView {
             .build();
         // the narrow look is the default, so the section never asks for more than a narrow window has: the header
         // buttons as icons, the log's scope in short words, and the sessions keep to Session, User, State and Started.
-        // A wide section shows the words
+        // A wide section shows the words; the header buttons only from 900, where the title still has room to stay in
+        // the middle of the header bar
         let wide = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 561px").expect("a condition"));
-        for [labeled, icon] in [&inject, &disconnect] {
-            wide.add_setter(labeled, "visible", Some(&true.to_value()));
-            wide.add_setter(icon, "visible", Some(&false.to_value()));
-        }
         wide.add_setter(&selected_only, "label", Some(&"Selected session".to_value()));
         wide.add_setter(&all, "label", Some(&"All sessions".to_value()));
+        let widest = adw::Breakpoint::new(adw::BreakpointCondition::parse("min-width: 900px").expect("a condition"));
+        widest.add_setter(&selected_only, "label", Some(&"Selected session".to_value()));
+        widest.add_setter(&all, "label", Some(&"All sessions".to_value()));
+        for [labeled, icon] in [&inject, &disconnect] {
+            widest.add_setter(labeled, "visible", Some(&true.to_value()));
+            widest.add_setter(icon, "visible", Some(&false.to_value()));
+        }
         root.add_breakpoint(wide);
+        root.add_breakpoint(widest);
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
         for column in columns.iter().filter(|column| {
             column

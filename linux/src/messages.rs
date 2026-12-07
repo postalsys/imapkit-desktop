@@ -324,7 +324,8 @@ impl MessagesView {
             .visible(false)
             .build();
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search sender, subject or recipients")
+            .placeholder_text(words::SEARCH)
+            .tooltip_text("Search sender, subject or recipients")
             .width_chars(8)
             .hexpand(true)
             .build();
@@ -1204,7 +1205,7 @@ impl MessagesView {
                 view.cover_list(paned.position());
             }
         });
-        // Escape and Ctrl+[ go back, Ctrl+Shift+Return focuses, the arrows step through the list in focus mode
+        // Escape and Ctrl+[ go back (Ctrl+Shift+Return, Focus on message, is the app's), the arrows step through the list in focus mode
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Managed);
         let key = |trigger: &str, act: fn(&Rc<MessagesView>) -> bool| {
@@ -1223,7 +1224,6 @@ impl MessagesView {
         };
         keys.add_shortcut(key("Escape", |view| view.go_back()));
         keys.add_shortcut(key("<Control>bracketleft", |view| view.go_back()));
-        keys.add_shortcut(key("<Control><Shift>Return", |view| view.focus(true)));
         keys.add_shortcut(key("Up", |view| view.focused.get() && view.step(-1)));
         keys.add_shortcut(key("Down", |view| view.focused.get() && view.step(1)));
         self.root.add_controller(keys);

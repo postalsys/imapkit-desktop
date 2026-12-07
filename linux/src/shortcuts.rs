@@ -48,7 +48,7 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
 
 /// The keys of Messages: focus mode, back to the list, Structure and Source (messages.rs)
 pub const MESSAGES_KEYS: &[(&str, &str)] = &[
-    ("Focus on message", "<Control><Shift>Return"),
+    ("Focus on message", crate::app::FOCUS_ACCEL),
     ("Back", "Escape <Control>bracketleft"),
     ("Show structure", "<Control><Shift>u"),
     ("Show source", "<Control>u"),

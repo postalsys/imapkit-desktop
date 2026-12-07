@@ -97,6 +97,27 @@ fn settings() -> webkit::Settings {
     settings
 }
 
+/// A document without fonts of its own shows in the desktop's interface font at its size (Adwaita Sans on GNOME),
+/// as the rest of the window does, not in the web view's default sans-serif
+fn follow_ui_font(view: &webkit::WebView) {
+    let (Some(gtk_settings), Some(settings)) = (gtk::Settings::default(), WebViewExt::settings(view)) else {
+        return;
+    };
+    let Some(name) = gtk_settings.gtk_font_name() else {
+        return;
+    };
+    let font = gtk::pango::FontDescription::from_string(&name);
+    if let Some(family) = font.family() {
+        settings.set_default_font_family(&family);
+        settings.set_sans_serif_font_family(&family);
+    }
+    if font.size() > 0 {
+        // points to CSS pixels
+        let points = f64::from(font.size()) / f64::from(gtk::pango::SCALE);
+        settings.set_default_font_size((points * 96.0 / 72.0).round() as u32);
+    }
+}
+
 /// What a web view paints before its document: the window's background, so nothing flashes white in dark
 pub fn background() -> gdk::RGBA {
     let dark = adw::StyleManager::default().is_dark();
@@ -147,6 +168,7 @@ impl DocumentView {
     /// Shows a document of the sidecar; `pictures` lets in its images from the internet
     pub fn show(&self, html: &str, pictures: bool) {
         self.view.set_background_color(&background());
+        follow_ui_font(&self.view);
         self.loaded.set(false);
         self.shown.set(self.shown.get() + 1);
         let view = self.view.clone();
