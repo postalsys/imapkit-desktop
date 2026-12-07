@@ -177,6 +177,8 @@ struct AppState {
     json quirks = json::array();
     // where the server listens and what to enter in an email client (the overview method)
     json overview;
+    // counts the overviews that came, so a view can tell a new one without comparing it
+    unsigned overviewVersion = 0;
     // where the REST API listens (status.restUrl), empty while it does not
     std::wstring restUrl;
     // the account whose user name and password the Overview shows (its picker), empty for the first one; kept while
@@ -320,8 +322,6 @@ enum ControlId {
     IDC_MSG_FLAG = 474,      // Flag or unflag
     IDC_MSG_MOVE = 475,      // Move to
     IDC_MSG_SAVE = 476,      // Save as .eml
-    IDC_MSG_SOURCE = 477,    // Show source
-    IDC_MSG_STRUCTURE = 478,  // Show structure
     IDC_MSG_PICKER = 466,    // the folders folded: "testuser · Inbox" over the list
     IDC_MSG_BACK = 467,      // the reading pane's bar: back to the list (one pane, focus mode)
     IDC_MSG_PREV = 468,      // focus mode: the message before, and after
