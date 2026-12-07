@@ -105,6 +105,23 @@ final class UITest {
         check(app.state.config["imapPort"] as? Int == changed, "the new port is saved")
     }
 
+    /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
+    func extensions(_ window: NSWindow) async {
+        app.mainWindow.select(.extensions)
+        await wait("Extensions lists the catalog") { text(in: window.contentView!).contains { $0.hasPrefix("QRESYNC") } }
+        guard let searchres = views(NSSwitch.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "SEARCHRES" }) else {
+            check(false, "SEARCHRES has a switch")
+            return
+        }
+        searchres.state = .on
+        if let action = searchres.action { NSApp.sendAction(action, to: searchres.target, from: searchres) }
+        await wait("SEARCHRES loads ESEARCH") { text(in: window.contentView!).contains { $0.contains("Loaded by SEARCHRES.") } }
+        check(app.state.changed, "a changed extension shows the restart bar")
+        await shot(window, "mac-light-extensions-changed")
+        app.discardChanges()
+        await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Loaded by SEARCHRES.") } }
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -117,6 +134,7 @@ final class UITest {
         check(text(in: app.mainWindow.sidebar.status).contains(Words.stateRunning), "the sidebar says Running")
 
         await overview(window)
+        await extensions(window)
 
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])

@@ -22,6 +22,7 @@ import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
+import { extensionsView } from './extensions.js';
 import { overview } from './overview.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
@@ -239,6 +240,9 @@ const methods = {
     }),
 
     getConfig: () => server.config,
+
+    // the Extensions section: the catalog with the selection's state, of `plugins` or the saved settings
+    extensions: params => extensionsView(params.plugins || server.config.plugins || [], pluginHelp),
 
     // with `config`, the overview of settings the shell has not applied yet
     overview: params =>

@@ -4,7 +4,7 @@ import AppKit
 
 /// The content of one section, rebuilt when it is shown; refreshed on every change of the app's state
 @MainActor
-final class SectionContent {
+final class SectionContent: NSObject {
     let view = NSStackView()
     private var rows: [SettingRow] = []
     private var refreshers: [() -> Void] = []
@@ -12,6 +12,7 @@ final class SectionContent {
 
     init(section: Section, app: AppController) {
         self.app = app
+        super.init()
         view.orientation = .vertical
         view.alignment = .leading
         view.spacing = 26
@@ -50,13 +51,15 @@ final class SectionContent {
 
     private func accessory(_ group: RowGroup) -> NSView? {
         switch group.custom {
+        case "extensions":
+            return extensionsAccessory()
         case "client_settings":
             let button = NSButton(title: Words.copyAll, target: nil, action: nil)
             button.bezelStyle = .push
             button.controlSize = .small
             button.onClick { [weak app] in
                 guard let text = app?.overview?["text"] as? String else { return }
-                copy(text)
+                copyToClipboard(text)
                 button.flash(Words.copied, restore: Words.copyAll)
             }
             return button
@@ -69,6 +72,7 @@ final class SectionContent {
         switch custom {
         case "status": statusGroup(form)
         case "client_settings": clientSettingsGroup(form)
+        case "extensions": extensionsGroup(form)
         default: form.add(RowView(title: Words.comingSoon, description: nil, control: nil))
         }
     }
@@ -112,6 +116,137 @@ final class SectionContent {
         }
     }
 
+    // MARK: Extensions
+
+    private var extensionsFilter = ""
+    private var extensionsData: [String: Any]?
+
+    /// The plugins of the draft
+    private var plugins: [String] { app.state.value("plugins") as? [String] ?? [] }
+
+    /// A search field and the presets, over the extensions
+    private func extensionsAccessory() -> NSView {
+        let search = NSSearchField()
+        search.placeholderString = Words.search
+        search.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        search.sendsSearchStringImmediately = true
+        let presets = NSPopUpButton(frame: .zero, pullsDown: true)
+        presets.addItem(withTitle: "Presets")
+        presets.target = self
+        presets.action = #selector(applyPreset(_:))
+        presets.setAccessibilityLabel("Presets")
+        let defaults = NSButton(title: Words.restoreDefaults, target: nil, action: nil)
+        defaults.bezelStyle = .push
+        defaults.onClick { [weak self] in self?.applyPlugins(nil) }
+        search.target = self
+        search.action = #selector(filterExtensions(_:))
+        extensionsPresets = presets
+        let stack = NSStackView(views: [search, presets, defaults])
+        stack.spacing = 8
+        return stack
+    }
+
+    private weak var extensionsPresets: NSPopUpButton?
+
+    @objc private func filterExtensions(_ sender: NSSearchField) {
+        extensionsFilter = sender.stringValue.lowercased()
+        refreshers.forEach { $0() }
+    }
+
+    @objc private func applyPreset(_ sender: NSPopUpButton) {
+        guard let preset = sender.selectedItem?.representedObject as? [String] else { return }
+        applyPlugins(preset)
+    }
+
+    /// Sets the draft's plugins, nil for the defaults
+    private func applyPlugins(_ names: [String]?) {
+        app.edit("plugins", names ?? (app.state.defaults["plugins"] as? [String] ?? []))
+    }
+
+    /// The extensions in their groups, a switch each, with what loads them and what they conflict with
+    private func extensionsGroup(_ form: FormGroupView) {
+        var built: [NSView] = []
+        var requested: [String]?
+        refreshers.append { [weak self, weak form] in
+            guard let self, let form else { return }
+            let selection = self.plugins
+            if requested != selection {
+                requested = selection
+                self.app.sidecar.send("extensions", ["plugins": selection]) { [weak self] reply in
+                    guard let self, case .success(let value) = reply else { return }
+                    self.extensionsData = value as? [String: Any]
+                    self.refreshers.forEach { $0() }
+                }
+            }
+            guard let data = self.extensionsData else { return }
+            if let presets = self.extensionsPresets, presets.numberOfItems == 1 {
+                for preset in data["presets"] as? [[String: Any]] ?? [] {
+                    presets.addItem(withTitle: preset["label"] as? String ?? "")
+                    presets.lastItem?.toolTip = preset["description"] as? String
+                    presets.lastItem?.representedObject = preset["extensions"]
+                }
+            }
+            built.forEach { $0.removeFromSuperview() }
+            built = []
+            let filter = self.extensionsFilter
+            for group in data["groups"] as? [[String: Any]] ?? [] {
+                let extensions = (group["extensions"] as? [[String: Any]] ?? []).filter { extensionInfo in
+                    filter.isEmpty || ["label", "name", "summary", "help"].contains { (extensionInfo[$0] as? String ?? "").lowercased().contains(filter) }
+                }
+                guard !extensions.isEmpty else { continue }
+                let heading = RowView(title: group["title"] as? String ?? "", description: nil, control: nil)
+                heading.titleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+                heading.titleLabel.textColor = .secondaryLabelColor
+                form.add(heading)
+                built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
+                for extensionInfo in extensions {
+                    form.add(self.extensionRow(extensionInfo))
+                    built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
+                }
+            }
+            if built.isEmpty {
+                form.add(RowView(title: "No extension matches \u{201C}\(filter)\u{201D}.", description: nil, control: nil))
+                built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
+            }
+        }
+    }
+
+    private func extensionRow(_ info: [String: Any]) -> NSView {
+        let name = info["name"] as? String ?? ""
+        let label = info["label"] as? String ?? name
+        let selected = info["selected"] as? Bool ?? false
+        var lines = [info["summary"] as? String ?? ""]
+        if let loadedBy = info["loadedBy"] as? String { lines.append("Loaded by \(loadedBy).") }
+        if let other = info["conflictsWith"] as? String { lines.append("Can not run together with \(other), the server refuses to start.") }
+        let toggle = NSSwitch()
+        toggle.state = selected || info["loadedBy"] is String ? .on : .off
+        // an extension another one loads is on while that one is
+        toggle.isEnabled = !(info["loadedBy"] is String)
+        toggle.setAccessibilityLabel(label)
+        let help = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About \(label)") ?? NSImage(), target: nil, action: nil)
+        help.isBordered = false
+        help.toolTip = info["help"] as? String
+        if let link = info["url"] as? String, let url = URL(string: link) {
+            help.onClick { NSWorkspace.shared.open(url) }
+        }
+        toggle.target = self
+        toggle.action = #selector(toggleExtension(_:))
+        toggle.identifier = NSUserInterfaceItemIdentifier(name)
+        let controls = NSStackView(views: [help, toggle])
+        controls.spacing = 10
+        let title = info["rfc"] as? String != nil ? "\(label)  \u{00B7}  RFC \(info["rfc"] as! String)" : label
+        let row = RowView(title: title, description: lines.joined(separator: " "), control: controls)
+        if info["conflictsWith"] is String { row.descriptionLabel?.textColor = .systemRed }
+        return row
+    }
+
+    @objc private func toggleExtension(_ sender: NSSwitch) {
+        guard let name = sender.identifier?.rawValue else { return }
+        var names = plugins.filter { $0 != name }
+        if sender.state == .on { names.append(name) }
+        app.edit("plugins", names)
+    }
+
     /// What to enter in an email client, a row a value with its own Copy button
     private func clientSettingsGroup(_ form: FormGroupView) {
         var built: [NSView] = []
@@ -136,7 +271,7 @@ final class SectionContent {
                     copyButton.controlSize = .small
                     copyButton.setAccessibilityLabel("\(Words.copy) \(row["label"] ?? "")")
                     copyButton.onClick {
-                        copy(value)
+                        copyToClipboard(value)
                         copyButton.flash(Words.copied, restore: Words.copy)
                     }
                     let control = NSStackView(views: [text, copyButton])
@@ -151,7 +286,7 @@ final class SectionContent {
 
 /// Puts text on the clipboard
 @MainActor
-func copy(_ text: String) {
+func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
 }
