@@ -237,7 +237,7 @@ final class SectionContent: NSObject {
     private func accountsGroup(_ form: FormGroupView) {
         var asked = false
         listGroup(form, empty: "No test accounts. Add one, clients need it to log in.",
-                  signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:]] }) { [weak self] in
+                  signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:], self?.savedUsers.sorted() ?? []] }) { [weak self] in
             guard let self else { return [] }
             if !asked {
                 asked = true
@@ -272,9 +272,16 @@ final class SectionContent: NSObject {
                 remove.setAccessibilityLabel("\(Words.remove) \(name)")
                 // the first account gets the mail that names none, said last on its line
                 if index == 0 { detail += "  \u{00B7}  \(Words.defaultAccount)" }
+                // an account only the unsaved settings have comes with the restart
+                if !self.savedUsers.contains(name) { detail += "  \u{00B7}  after the restart" }
                 return self.itemRow(name, detail, buttons: [edit, remove])
             }
         }
+    }
+
+    /// The user names of the saved settings, the ones the server runs with
+    private var savedUsers: Set<String> {
+        Set((app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String })
     }
 
     private func editAccount(_ index: Int?) {

@@ -187,6 +187,10 @@ final class UITest {
         ok?.performClick(nil)
         await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
         await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
+        check(text(in: window.contentView!).contains { $0.hasPrefix("Password secret") && $0.hasSuffix("after the restart") },
+              "the new account comes with the restart")
+        check(!text(in: window.contentView!).contains { $0.hasPrefix("Password testpass") && $0.hasSuffix("after the restart") },
+              "a saved account says nothing of the restart")
         await shot(window, "mac-light-accounts-changed")
         // with two accounts the Overview's Account group picks whose user name and password show
         app.mainWindow.select(.overview)
