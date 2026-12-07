@@ -721,7 +721,9 @@ void OnLookChange() {
 
 void OnCreate(HWND hwnd) {
     g_main = hwnd;
-    g_dpi = GetDpiForWindow(hwnd);
+    g_dpi = look::WindowDpi(hwnd);
+    // the DPI the test runs at, for the test to check
+    SetPropW(hwnd, L"ImapKitDesktopDpi", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(g_dpi)));
     MakeFonts();
     g_sidebar.onSelect = [](gen::Section section) { g_section.Show(section); };
     // the rail's menu button: the pane opens over the narrow window's content width, and folds again
@@ -786,13 +788,16 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             Paint(hwnd);
             return 0;
         case WM_DPICHANGED:
-            OnDpiChanged(hwnd, HIWORD(wParam), *reinterpret_cast<RECT*>(lParam));
+            // a DPI the test forced stays, whatever screen the window is on
+            if (!look::ForcedDpi()) {
+                OnDpiChanged(hwnd, HIWORD(wParam), *reinterpret_cast<RECT*>(lParam));
+            }
             return 0;
         case WM_GETMINMAXINFO: {
             // 720 by 500 at the least (the sidebar's rows scroll in a lower window)
-            UINT dpi = GetDpiForWindow(hwnd);
+            UINT dpi = look::WindowDpi(hwnd);
             RECT least = {0, 0, look::Scale(720, dpi), look::Scale(500, dpi)};
-            AdjustWindowRectExForDpi(&least, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
+            AdjustWindowRectExForDpi(&least, WS_OVERLAPPEDWINDOW, TRUE, 0, GetDpiForWindow(hwnd));
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
             info->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
             return 0;
@@ -998,6 +1003,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         for (int i = 1; i < argc; i++) {
             if (wcscmp(argv[i], L"--version") == 0) {
                 version = true;
+            } else if (wcscmp(argv[i], L"--test-dpi") == 0 && i + 1 < argc) {
+                // the UI test only: lay out and draw at this DPI (144 is 150 percent) on any desktop
+                int forced = _wtoi(argv[i + 1]);
+                if (forced >= 96 && forced <= 384) {
+                    look::ForceDpi(static_cast<UINT>(forced));
+                }
             } else if (wcscmp(argv[i], L"--data-dir") == 0 && i + 1 < argc) {
                 TheSidecar().dataDir = argv[i + 1];
             }
@@ -1040,14 +1051,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // made hidden at the system's place, sized for the DPI of its screen, shown once the sidecar said hello
     HWND hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kMainClass, gen::words::AppName, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, BuildMenu(), instance, nullptr);
-    UINT dpi = GetDpiForWindow(hwnd);
+    UINT dpi = look::WindowDpi(hwnd);
     // 1280 by 800 where that is at most 85 percent of the screen's work area, else 1040 by 700
     MONITORINFO screen = {sizeof(screen)};
     GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &screen);
     int roomWidth = (screen.rcWork.right - screen.rcWork.left) * 85 / 100, roomHeight = (screen.rcWork.bottom - screen.rcWork.top) * 85 / 100;
     bool large = look::Scale(1280, dpi) <= roomWidth && look::Scale(800, dpi) <= roomHeight;
     RECT frame = {0, 0, look::Scale(large ? 1280 : 1040, dpi), look::Scale(large ? 800 : 700, dpi)};
-    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, WS_EX_CONTROLPARENT, dpi);
+    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, WS_EX_CONTROLPARENT, GetDpiForWindow(hwnd));
     SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     HACCEL keys = BuildKeys();

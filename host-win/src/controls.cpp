@@ -92,7 +92,7 @@ void SetTip(HWND button, const std::wstring& text) {
 }
 
 int Px(HWND window, int pixels) {
-    return look::Scale(pixels, GetDpiForWindow(window));
+    return look::Scale(pixels, look::WindowDpi(window));
 }
 
 HFONT FontOf(HWND window) {
@@ -177,7 +177,7 @@ LRESULT CALLBACK CheckProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             GetClientRect(hwnd, &client);
             {
                 look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
-                UINT dpi = GetDpiForWindow(hwnd);
+                UINT dpi = look::WindowDpi(hwnd);
                 bool on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
                 look::ControlState state = StateOf(hwnd, pressed, GetFocus() == hwnd);
@@ -231,7 +231,7 @@ LRESULT CALLBACK ChoiceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             GetClientRect(hwnd, &client);
             {
                 look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
-                UINT dpi = GetDpiForWindow(hwnd);
+                UINT dpi = look::WindowDpi(hwnd);
                 bool dropped = SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) != 0;
                 look::ControlState state = StateOf(hwnd, dropped, GetFocus() == hwnd);
                 bool dark = look::Dark();
@@ -306,7 +306,7 @@ LRESULT CALLBACK SwitchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
                 bool on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
-                look::DrawSwitch(canvas, client, on, StateOf(hwnd, pressed, GetFocus() == hwnd), FontOf(hwnd), GetDpiForWindow(hwnd));
+                look::DrawSwitch(canvas, client, on, StateOf(hwnd, pressed, GetFocus() == hwnd), FontOf(hwnd), look::WindowDpi(hwnd));
             }
             EndPaint(hwnd, &paint);
             return 0;
@@ -359,7 +359,7 @@ bool DrawChoiceItem(const DRAWITEMSTRUCT& item) {
         // the box is ChoiceProc's
         return true;
     }
-    UINT dpi = GetDpiForWindow(item.hwndItem);
+    UINT dpi = look::WindowDpi(item.hwndItem);
     look::Canvas canvas(item.hDC, item.rcItem, false, look::Color(look::Role::Card));
     RECT row = item.rcItem;
     if (item.itemState & ODS_SELECTED) {
@@ -482,7 +482,7 @@ bool DrawButton(const DRAWITEMSTRUCT& item) {
     InflateRect(&face, -ring, -ring);
     look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
     auto* icon = static_cast<const char*>(GetPropW(item.hwndItem, kIcon));
-    UINT dpi = GetDpiForWindow(item.hwndItem);
+    UINT dpi = look::WindowDpi(item.hwndItem);
     look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, icon ? std::wstring() : GetWindowString(item.hwndItem),
                      FontOf(item.hwndItem), dpi, ring);
     if (icon) {
@@ -500,7 +500,7 @@ void FieldFrame(look::Canvas& canvas, HWND field, HWND parent) {
     RECT box;
     GetWindowRect(field, &box);
     MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&box), 2);
-    UINT dpi = GetDpiForWindow(field);
+    UINT dpi = look::WindowDpi(field);
     // the field's words lie in the frame, a few pixels in from its edges
     InflateRect(&box, look::Scale(8, dpi), look::Scale(6, dpi));
     int radius = look::Scale(4, dpi);

@@ -428,6 +428,7 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
                              parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SESSIONS)), instance, nullptr);
     ListView_SetExtendedListViewStyle(v.list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(v.list, ListProc, 0, 0);
+    AccessibleName(v.list, L"Sessions");
     struct {
         const wchar_t* title;
         int width;
@@ -442,8 +443,10 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
     SendMessageW(v.scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Selected session"));
     SendMessageW(v.scope, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"All sessions"));
     SendMessageW(v.scope, CB_SETCURSEL, 1, 0);
+    AccessibleName(v.scope, L"Sessions to show in the log");
     v.filter = ui::Field(parent, kFilter);
     SendMessageW(v.filter, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Filter"));
+    AccessibleName(v.filter, L"Filter the log");
     v.logButtons = {ui::Button(parent, gen::words::Copy, kCopy), ui::Button(parent, L"Copy data only", kCopyData), ui::Button(parent, L"Save\u2026", kSave),
                     ui::Button(parent, L"Clear", kClear)};
     v.log = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,

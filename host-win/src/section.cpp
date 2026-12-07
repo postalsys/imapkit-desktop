@@ -162,6 +162,8 @@ void SectionView::Show(gen::Section section) {
     for (const gen::SectionInfo& info : gen::kSections) {
         if (info.id == section) {
             SetWindowTextW(title_, info.title);
+            // screen readers read the section's window as a group with its title
+            AccessibleGroup(hwnd_, info.title);
             SetWindowTextW(subtitle_, info.subtitle);
         }
     }

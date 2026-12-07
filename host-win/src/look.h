@@ -68,6 +68,12 @@ void Refresh();
 // `top` (pixels) on Mica too. Again after the colors or the DPI changed
 void DecorateWindow(HWND window, int left, int top);
 
+// the DPI the app lays out and draws a window at: the window's, or the one the UI test forced (--test-dpi), so the
+// test can see 150 percent without changing the desktop's scaling
+UINT WindowDpi(HWND window);
+void ForceDpi(UINT dpi);
+UINT ForcedDpi();
+
 // pixels at 96 DPI to pixels at `dpi`
 inline int Scale(int pixels, UINT dpi) {
     return MulDiv(pixels, static_cast<int>(dpi), 96);

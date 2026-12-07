@@ -348,7 +348,8 @@ LRESULT CALLBACK ControlProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPar
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
 
-// the font of the menu bar at the window's DPI
+// the font of the menu bar at the window's DPI: Windows lays the bar's items out at the window's own DPI, also when the
+// UI test forced another for the app's content
 HFONT MenuFont(HWND hwnd) {
     static HFONT font = nullptr;
     static UINT fontDpi = 0;
@@ -591,6 +592,22 @@ void DecorateWindow(HWND window, int left, int top) {
     if (GetMenu(window)) {
         DrawMenuBar(window);
     }
+}
+
+namespace {
+UINT g_forcedDpi = 0;
+}  // namespace
+
+void ForceDpi(UINT dpi) {
+    g_forcedDpi = dpi;
+}
+
+UINT ForcedDpi() {
+    return g_forcedDpi;
+}
+
+UINT WindowDpi(HWND window) {
+    return g_forcedDpi ? g_forcedDpi : GetDpiForWindow(window);
 }
 
 HFONT MakeFont(double points, int weight, UINT dpi, const wchar_t* face) {

@@ -31,15 +31,6 @@ std::wstring LocalTime(const std::string& iso) {
     return std::wstring(date) + L" " + time;
 }
 
-// a control's name as screen readers read it (Dynamic Annotation), for a control without a label before it
-void NameForScreenReaders(HWND control, const wchar_t* name) {
-    IAccPropServices* services = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&services)))) {
-        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name);
-        services->Release();
-    }
-}
-
 void Open(const wchar_t* url) {
     ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -411,7 +402,7 @@ private:
         // the search takes the width Presets and Restore defaults leave, the heading's words go (the title says it)
         view_.SetWidth(search, SectionView::kFill);
         // its name for screen readers: the heading that named it is gone
-        NameForScreenReaders(search, L"Search extensions");
+        AccessibleName(search, L"Search extensions");
         view_.DropHeading(group);
         group.accessory.push_back(search);
         // Presets: a drop-down whose choice sets the extensions, then shows its placeholder again
@@ -422,6 +413,7 @@ private:
         }));
         SendMessageW(presets_, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Presets"));
         SetWindowTextW(presets_, L"Presets");
+        AccessibleName(presets_, L"Presets");
         view_.SetWidth(presets_, 180);
         group.accessory.push_back(presets_);
         group.accessory.push_back(Button(gen::words::RestoreDefaults, [] { EditSetting("plugins", TheState().defaults.value("plugins", json::array())); }));

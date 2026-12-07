@@ -337,8 +337,10 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     v.preset = ui::Choice(parent, IDC_CLIENT_PRESET);
     v.host = ui::Field(parent, IDC_CLIENT_HOST);
     SendMessageW(v.host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Host"));
+    AccessibleName(v.host, L"Host");
     v.port = ui::Field(parent, IDC_CLIENT_PORT, ES_NUMBER);
     SendMessageW(v.port, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Port"));
+    AccessibleName(v.port, L"Port");
     // SSL/TLS: a check box with its words, not a switch (it says how to connect, it does not turn something on)
     v.tls = ui::CheckBox(parent, gen::words::ClientTls, IDC_CLIENT_TLS);
     v.connect = ui::Button(parent, L"Connect", IDC_CLIENT_CONNECT, look::ButtonKind::Accent);

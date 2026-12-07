@@ -5,7 +5,11 @@
 # log.txt; result.txt says passed, or FAILED and why. The sections, their titles and the words come from
 # shell/generated/ui.json.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win] [-Dpi 144]
+#   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win] [-Dpi 144] [-TestDpi 144]
+#
+# -TestDpi 144 runs the app at 150 percent on a desktop at 100 percent (its --test-dpi flag), without touching the
+# desktop's settings: scripts/win-ui-e2e.sh with UI_E2E_ARGS="-TestDpi 144" OUT=build/ui-e2e-win-150. Windows still
+# draws the title bar and the menus at the desktop's scaling then.
 #
 # Needs a desktop (a logged in, unlocked session, or a CI runner) at 100 percent scaling for pictures of the same size
 # on every run, Node.js and the sidecar's dependencies (scripts\win-build.cmd). The control ids are those of
@@ -15,6 +19,9 @@ param(
     [string]$Out = (Join-Path $PSScriptRoot '..\build\ui-e2e-win'),
     # the scaling the desktop runs at, in DPI (96 is 100 percent, 144 150 percent); the window's sizes follow it
     [int]$Dpi = 96,
+    # the DPI the app lays out and draws at whatever the desktop's scaling (its --test-dpi flag): 144 for 150 percent
+    # on a desktop at 100 percent, without changing its settings
+    [int]$TestDpi = 0,
     # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
     # client or messages
     [string]$Only = '',
@@ -22,6 +29,9 @@ param(
     [string]$Screen = ''
 )
 $ErrorActionPreference = 'Stop'
+# a forced DPI: the window's sizes follow it as they would the desktop's
+$deskDpi = $Dpi
+if ($TestDpi) { $Dpi = $TestDpi }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Out '*.png'), (Join-Path $Out 'result.txt')
 $log = Join-Path $Out 'log.txt'
@@ -299,10 +309,14 @@ function ScreenRoom {
     }
     Add-Type -AssemblyName System.Windows.Forms
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    [pscustomobject]@{ Width = [int]($area.Width * 96 / $Dpi); Height = [int]($area.Height * 96 / $Dpi) }
+    [pscustomobject]@{ Width = [int]($area.Width * $deskDpi / $Dpi); Height = [int]($area.Height * $deskDpi / $Dpi) }
 }
-function WindowSize([int]$width, [int]$height) {
-    [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 20, 20, ($width * $Dpi / 96), ($height * $Dpi / 96), 0x0040)
+# the window at a size (96 DPI pixels), no larger than the screen has room for
+function WindowSize([int]$width, [int]$height, [int]$x = 20, [int]$y = 20) {
+    $room = ScreenRoom
+    $width = [Math]::Min($width, $room.Width - 30)
+    $height = [Math]::Min($height, $room.Height - 30)
+    [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), $x, $y, ($width * $Dpi / 96), ($height * $Dpi / 96), 0x0040)
 }
 
 # the helpers of the Messages steps, dot-sourced into each: a control by its id, the rows of a list box, a click on a row, a
@@ -744,6 +758,234 @@ function StructureDarkSteps {
     ClickWindow (& $item 457)
 }
 
+# Screen readers (UI Automation): in every section each element a user can reach with the keyboard or click has a name
+# and a control type that says what it is (not a bare Pane or Custom); the sidebar's rows have their sections' names
+# and the selected one is selected. Read through native UI Automation (UIAutomationCore), what Narrator and NVDA use:
+# its interop is made from the type library in UIAutomationCore.dll (the managed client of PowerShell reads Win32
+# controls without their providers, as bare panes)
+function NativeUia {
+    if ($script:uia) { return $script:uia }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+public static class UiaInterop {
+    [DllImport("oleaut32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void LoadTypeLibEx(string file, int kind, out ITypeLib library);
+    class Sink : ITypeLibImporterNotifySink {
+        public void ReportEvent(ImporterEventKind kind, int code, string text) { }
+        public Assembly ResolveRef(object library) { return null; }
+    }
+    public static string Make(string folder) {
+        ITypeLib library;
+        LoadTypeLibEx(Environment.ExpandEnvironmentVariables(@"%windir%\System32\UIAutomationCore.dll"), 2, out library);
+        var builder = new TypeLibConverter().ConvertTypeLibToAssembly(library, System.IO.Path.Combine(folder, "Interop.UIAutomationClient.dll"), 0, new Sink(), null, null, "Interop.UIAutomationClient", null);
+        ((System.Reflection.Emit.AssemblyBuilder)builder).Save("Interop.UIAutomationClient.dll");
+        return System.IO.Path.Combine(folder, "Interop.UIAutomationClient.dll");
+    }
+}
+'@
+    $folder = Join-Path $env:TEMP ('imapkit-uia-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    Push-Location $folder
+    try { $path = [UiaInterop]::Make($folder) } finally { Pop-Location }
+    Add-Type -Path $path
+    Add-Type -ReferencedAssemblies $path -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using Interop.UIAutomationClient;
+public static class UiaWalk {
+    static readonly CUIAutomation uia = new CUIAutomation();
+    static readonly int[] reachable = { 30031, 30041, 30036, 30028, 30043 };  // Invoke, Toggle, SelectionItem, ExpandCollapse, Value
+    static bool Has(IUIAutomationElement element, int property) {
+        object value = element.GetCurrentPropertyValue(property);
+        return value is bool && (bool)value;
+    }
+    // the elements a user reaches (focusable, or with one of the patterns above), "type|class|automation id|name", the
+    // message's page (WebView2) and the window's own frame and menu bar left out
+    public static string[] Reachable(IntPtr hwnd) {
+        var found = new List<string>();
+        IUIAutomationTreeWalker walker = uia.ControlViewWalker;
+        var stack = new Stack<IUIAutomationElement>();
+        IUIAutomationElement root = uia.ElementFromHandle(hwnd);
+        stack.Push(root);
+        int seen = 0;
+        while (stack.Count > 0 && seen < 3000) {
+            IUIAutomationElement element = stack.Pop();
+            seen++;
+            try {
+                if (element != root && element.CurrentIsOffscreen != 0) continue;
+                string className = element.CurrentClassName ?? "";
+                if (className.StartsWith("Chrome_")) continue;
+                int type = element.CurrentControlType;
+                bool reach = element.CurrentIsKeyboardFocusable != 0;
+                foreach (int property in reachable) reach = reach || Has(element, property);
+                if (element != root && element.CurrentIsEnabled != 0 && reach && type != 50010 && type != 50037) {
+                    found.Add(type + "|" + (element.CurrentIsKeyboardFocusable != 0) + "|" + className + "|" + element.CurrentAutomationId + "|" + (element.CurrentName ?? ""));
+                }
+                // a rich edit's runs of text are its document, not controls
+                if (className.StartsWith("RICHEDIT")) continue;
+                for (IUIAutomationElement child = walker.GetFirstChildElement(element); child != null; child = walker.GetNextSiblingElement(child)) {
+                    stack.Push(child);
+                }
+            } catch (Exception) {
+                // an element that went away while it was read
+            }
+        }
+        return found.ToArray();
+    }
+    // a control's type, and its children as "type|name|selected"
+    public static int Type(IntPtr hwnd) { return uia.ElementFromHandle(hwnd).CurrentControlType; }
+    public static bool IsSelected(IntPtr hwnd) { return Has(uia.ElementFromHandle(hwnd), 30079); }
+    public static string Name(IntPtr hwnd) { return uia.ElementFromHandle(hwnd).CurrentName ?? ""; }
+    public static string[] Children(IntPtr hwnd) {
+        var found = new List<string>();
+        IUIAutomationTreeWalker walker = uia.ControlViewWalker;
+        for (IUIAutomationElement child = walker.GetFirstChildElement(uia.ElementFromHandle(hwnd)); child != null; child = walker.GetNextSiblingElement(child)) {
+            found.Add(child.CurrentControlType + "|" + (child.CurrentName ?? "") + "|" + Has(child, 30079));
+        }
+        return found.ToArray();
+    }
+}
+'@
+    $script:uia = $true
+    return $script:uia
+}
+
+# the names of the control types the check meets (UIA_ControlTypeIds)
+$script:uiaTypes = @{ 50000 = 'Button'; 50002 = 'CheckBox'; 50003 = 'ComboBox'; 50004 = 'Edit'; 50005 = 'Hyperlink'; 50006 = 'Image'; 50007 = 'ListItem';
+    50008 = 'List'; 50009 = 'Menu'; 50010 = 'MenuBar'; 50011 = 'MenuItem'; 50013 = 'RadioButton'; 50014 = 'ScrollBar'; 50018 = 'Tab'; 50019 = 'TabItem';
+    50020 = 'Text'; 50021 = 'ToolBar'; 50023 = 'Tree'; 50024 = 'TreeItem'; 50025 = 'Custom'; 50026 = 'Group'; 50028 = 'DataGrid'; 50029 = 'DataItem';
+    50030 = 'Document'; 50031 = 'SplitButton'; 50032 = 'Window'; 50033 = 'Pane'; 50034 = 'Header'; 50035 = 'HeaderItem'; 50036 = 'Table'; 50037 = 'TitleBar' }
+function UiaType([int]$id) { if ($script:uiaTypes.ContainsKey($id)) { $script:uiaTypes[$id] } else { "type $id" } }
+
+# the reachable elements of the window without a name, or that only say Pane or Custom
+function UiaProblems {
+    [void](NativeUia)
+    $found = @([UiaWalk]::Reachable($script:main))
+    $script:uiaReached = $found.Count
+    $problems = @()
+    foreach ($entry in $found) {
+        $type, $focusable, $class, $id, $name = $entry -split '\|', 5
+        $what = "$(UiaType ([int]$type)) $class #$id"
+        # an empty cell of a list (text without a window of its own) has nothing to read, it is no control without a name
+        if ([string]::IsNullOrWhiteSpace($name) -and $type -eq '50020' -and ($focusable -ne 'True' -or -not $class)) { continue }
+        if ([string]::IsNullOrWhiteSpace($name)) { $problems += "$what has no name" }
+        elseif ($type -eq '50033' -or $type -eq '50025') { $problems += "$what '$name' is a bare $(UiaType ([int]$type))" }
+    }
+    return $problems
+}
+
+function AccessibilitySteps {
+    Say '-- screen readers'
+    [void](NativeUia)
+    # the sidebar: a list, its rows by their sections' names, the shown section selected
+    $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
+    $rows = @([UiaWalk]::Children($list) | ForEach-Object { $type, $name, $selected = $_ -split '\|', 3; [pscustomobject]@{ Type = [int]$type; Name = $name; Selected = $selected -eq 'True' } })
+    $names = @($rows | ForEach-Object { $_.Name })
+    Say "  the sidebar: $(UiaType ([UiaWalk]::Type($list))) with $($rows.Count) rows of $(($rows | ForEach-Object { UiaType $_.Type } | Select-Object -Unique) -join ', ')"
+    $missing = @($sections.Title | Where-Object { $title = $_; -not @($names | Where-Object { $_.StartsWith($title) }).Count })
+    Check ($missing.Count -eq 0 -and [UiaWalk]::Type($list) -eq 50008) "the sidebar is a list with rows named by their sections ($($names -join ', '))"
+    foreach ($section in $sections) {
+        if (-not (ClickRow $section.Title)) { continue }
+        [void](WaitFor { (SectionTitle) -eq $section.Title } 5)
+        Settle
+        $rowOfSection = { @([UiaWalk]::Children($list) | Where-Object { ($_ -split '\|', 3)[1].StartsWith($section.Title) })[0] }
+        $row = WaitFor { $r = & $rowOfSection; if ($r -and $r.EndsWith('|True')) { $r } } 3
+        $chosen = @([UiaWalk]::Children($list) | Where-Object { $_.EndsWith('|True') }) -join ', '
+        $cursel = [int][Native.Win]::SendMessage($list, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
+        Check ([bool]$row) "the sidebar's row of $($section.Title) is selected for screen readers ($(& $rowOfSection); selected: $chosen; the list box's: $(ListText $list $cursel))"
+        $problems = @(UiaProblems)
+        Check ($problems.Count -eq 0 -and $script:uiaReached -gt 3) "$($section.Title): every one of the $($script:uiaReached) controls to reach has a name and a type ($($problems -join '; '))"
+    }
+
+    # Messages > Structure: the segmented controls are tab items with the selected one selected, and Outline, Wire and the
+    # inspector have names and types
+    [void](ClickRow 'Messages')
+    [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
+    . $script:MessageHelpers
+    $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
+    $welcome = 'Welcome to ImapKit Desktop'
+    if (WaitFor { (& $rowOf 462 $welcome) -ge 0 } 10) {
+        & $open $welcome
+        ClickWindow (& $item 458)
+        [void](WaitFor { & $visible 909 } 10)
+        Settle
+        Check ([UiaWalk]::Type((& $item 458)) -eq 50019 -and [UiaWalk]::IsSelected((& $item 458)) -and -not [UiaWalk]::IsSelected((& $item 457))) "the reading pane's switcher is tab items, Structure selected ($(UiaType ([UiaWalk]::Type((& $item 458)))))"
+        Check ([UiaWalk]::Type((& $item 900)) -eq 50019 -and [UiaWalk]::IsSelected((& $item 900)) -and -not [UiaWalk]::IsSelected((& $item 901))) "Outline, Wire and Headers are tab items, Outline selected"
+        Check ([UiaWalk]::Type((& $item 909)) -eq 50008 -and [UiaWalk]::Name((& $item 909)) -eq 'Outline') "Outline is a list named Outline ($([UiaWalk]::Name((& $item 909))))"
+        [Native.Win]::Press(0x0D, 0)
+        [void](WaitFor { & $visible 911 } 5)
+        $problems = @(UiaProblems)
+        Check ($problems.Count -eq 0) "Messages > Structure with the inspector: the $($script:uiaReached) controls to reach have names and types ($($problems -join '; '))"
+        ClickWindow (& $item 901)
+        [void](WaitFor { & $visible 910 } 5)
+        Settle
+        $problems = @(UiaProblems)
+        Check ($problems.Count -eq 0 -and [UiaWalk]::IsSelected((& $item 901))) "Messages > Wire: the $($script:uiaReached) controls to reach have names and types, Wire selected ($($problems -join '; '))"
+        ClickWindow (& $item 912)
+        ClickWindow (& $item 900)
+        ClickWindow (& $item 457)
+        [void](WaitFor { & $visible 480 } 5)
+        # the arrows in the message list: Down opens the next message (a second one sent first when the Inbox has one)
+        if ([int][Native.Win]::SendMessage((& $item 462), $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -lt 2) {
+            Deliver 'Arrow keys' '<p>The next message.</p>'
+            [void](WaitFor { (& $rowOf 462 'Arrow keys') -ge 0 } 10)
+        }
+        [void](& $clickRow 462 $welcome)
+        [void](WaitFor { (TextOf (& $item 481)) -eq $welcome } 5)
+        $before = TextOf (& $item 481)
+        $index = [int][Native.Win]::SendMessage((& $item 462), $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
+        $count = [int][Native.Win]::SendMessage((& $item 462), $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero)
+        $key = if ($index -lt $count - 1) { 0x28 } else { 0x26 }
+        [Native.Win]::Press($key, 0)
+        Check ([bool](WaitFor { $now = TextOf (& $item 481); $now -and $now -ne $before } 5)) "an arrow in the message list opens the next message ($before, then $(TextOf (& $item 481)))"
+    }
+
+    # the keyboard alone: F6 from the sidebar into the section and back, Tab through the section's controls, the arrows
+    # in the sidebar
+    [void](ClickRow 'Overview')
+    [void](WaitFor { (SectionTitle) -eq 'Overview' } 5)
+    $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
+    $section = Section
+    [void](WaitFor { [Native.Win]::FocusOf($script:main) -eq $list } 3)
+    [Native.Win]::Press(0x75, 0)
+    Check ([bool](WaitFor { [Native.Win]::IsChild($section, [Native.Win]::FocusOf($script:main)) } 3)) 'F6 takes the keyboard from the sidebar into the section'
+    $stops = @()
+    $moved = $true
+    for ($i = 0; $i -lt 12; $i++) {
+        $before = [Native.Win]::FocusOf($script:main)
+        [Native.Win]::Press(0x09, 0)
+        $now = WaitFor { $f = [Native.Win]::FocusOf($script:main); if ($f -ne $before) { $f } } 2
+        if (-not $now) { $moved = $false; break }
+        $stops += $now
+    }
+    $shown = @($stops | Where-Object { [Native.Win]::IsWindowVisible($_) -and [Native.Win]::IsWindowEnabled($_) }).Count
+    $names = @($stops | Select-Object -First 8 | ForEach-Object { $n = [UiaWalk]::Name($_); "$(UiaType ([UiaWalk]::Type($_))) $(if ($n) { $n } else { TextOf $_ })" })
+    Check ($moved -and $shown -eq $stops.Count -and @($stops | Select-Object -Unique).Count -ge 5) "Tab moves through the section's controls, each shown and enabled ($($names -join ' > '))"
+    [void](ClickRow 'Overview')
+    [void](WaitFor { [Native.Win]::FocusOf($script:main) -eq $list } 3)
+    [Native.Win]::Press(0x75, 0)
+    [void](WaitFor { [Native.Win]::IsChild($section, [Native.Win]::FocusOf($script:main)) } 3)
+    [Native.Win]::Press(0x75, 0)
+    Check ([bool](WaitFor { [Native.Win]::FocusOf($script:main) -eq $list } 3)) 'F6 takes the keyboard back to the sidebar'
+    [Native.Win]::Press(0x28, 0)
+    Check ([bool](WaitFor { (SectionTitle) -eq 'Accounts' } 5)) "Down in the sidebar shows the next section ($(SectionTitle))"
+    [Native.Win]::Press(0x26, 0)
+    Check ([bool](WaitFor { (SectionTitle) -eq 'Overview' } 5)) "Up shows the one before ($(SectionTitle))"
+
+    # the rail of a narrow window: its menu button and the rows have names
+    WindowSize 760 600
+    Settle
+    $menu = [Native.Win]::GetDlgItem($script:main, $IDC_RAIL_MENU)
+    $railNames = @([UiaWalk]::Children($list) | ForEach-Object { ($_ -split '\|', 3)[1] })
+    Check ([Native.Win]::IsWindowVisible($menu) -and [UiaWalk]::Name($menu) -ne '' -and [UiaWalk]::Type($menu) -eq 50000 -and $railNames -contains 'Messages') "the rail: its menu button is named ($([UiaWalk]::Name($menu))) and its rows are ($($railNames -join ', '))"
+    $problems = @(UiaProblems)
+    Check ($problems.Count -eq 0) "the narrow window: the $($script:uiaReached) controls to reach have names and types ($($problems -join '; '))"
+    WindowSize 1080 760
+}
+
 function MouseAway {
     $rect = New-Object Native.Win+RECT
     [void][Native.Win]::GetWindowRect($script:main, [ref]$rect)
@@ -822,15 +1064,18 @@ foreach ($appearance in 'light', 'dark') {
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText((Join-Path $data 'config.json'), "{`"imapPort`":$imap,`"imapsPort`":$imaps,`"smtpPort`":$smtp}", $utf8)
     [System.IO.File]::WriteAllText((Join-Path $data 'preferences.json'), "{`"appearance`":`"$appearance`"}", $utf8)
-    $process = Start-Process -FilePath $exePath -ArgumentList '--data-dir', "`"$data`"" -PassThru
+    $arguments = @('--data-dir', "`"$data`"")
+    if ($TestDpi) { $arguments += @('--test-dpi', "$TestDpi") }
+    $process = Start-Process -FilePath $exePath -ArgumentList $arguments -PassThru
     try {
         $script:main = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } }
         if (-not $script:main) { throw 'the window did not show' }
         # the same place and size on every run, in front
-        [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (1080 * $Dpi / 96), (760 * $Dpi / 96), 0x0040)
+        WindowSize 1080 760 40 40
         [void][Native.Win]::SetForegroundWindow($script:main)
         # (PowerShell's names ignore case: not $dpi, which is the parameter)
-        $windowDpi = [Native.Win]::GetDpiForWindow($script:main)
+        # the DPI the app lays out at: the window's, or the one the test forced (the window's property)
+        $windowDpi = if ($TestDpi) { [int][Native.Win]::GetProp($script:main, 'ImapKitDesktopDpi') } else { [Native.Win]::GetDpiForWindow($script:main) }
         Check ($windowDpi -eq $Dpi) "the window is at the scaling of the run (DPI $windowDpi, expected $Dpi)"
 
         $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
@@ -854,6 +1099,7 @@ foreach ($appearance in 'light', 'dark') {
             ClientSteps
             MessagesSteps
             StructureSteps
+            AccessibilitySteps
         }
         $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections
@@ -911,14 +1157,14 @@ foreach ($appearance in 'light', 'dark') {
 
         if ($appearance -eq 'light') {
             # a narrow window: every section still lays out
-            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (760 * $Dpi / 96), (600 * $Dpi / 96), 0x0040)
+            WindowSize 760 600 40 40
             foreach ($section in $sections) {
                 [void](ClickRow $section.Title)
                 [void](WaitFor { (SectionTitle) -eq $section.Title } 5)
                 MouseAway
                 [void](Shot "win-light-narrow-$($section.Id)")
             }
-            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (1080 * $Dpi / 96), (760 * $Dpi / 96), 0x0040)
+            WindowSize 1080 760 40 40
         }
 
         Say '-- the menus'
@@ -981,6 +1227,9 @@ foreach ($appearance in 'light', 'dark') {
             Say '-- the keyboard'
             [void][Native.Win]::SetForegroundWindow($script:main)
             [void](ClickRow 'Overview')
+            # Overview shown and the menus of the step before gone, then the keys
+            [void](WaitFor { (SectionTitle) -eq 'Overview' -and -not (MenuShown) } 5)
+            Settle
             # Ctrl+3 is Messages, Ctrl+1 Overview (shell/ui.toml)
             [Native.Win]::Press(0x33, 0x11)
             Check ([bool](WaitFor { (SectionTitle) -eq 'Messages' } 5)) "Ctrl+3 shows Messages ($(SectionTitle))"
