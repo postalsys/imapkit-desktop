@@ -5,6 +5,7 @@
 //! failed checks, and the exit code is 1 when one failed.
 
 use std::cell::{Cell, RefCell};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, glib, graphene};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
@@ -110,6 +111,197 @@ impl Test {
         self.check(saved, &format!("a picture of {name}"));
     }
 
+    /// The IMAP port the server listens on now
+    fn port(&self) -> u16 {
+        self.app
+            .state
+            .borrow()
+            .status
+            .get("imapPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u16
+    }
+
+    /// The words the window shows: every label in it, dialogs too
+    fn texts(&self) -> Vec<String> {
+        descendants::<gtk::Label>(self.app.main().window.upcast_ref())
+            .into_iter()
+            .filter(|label| label.is_mapped())
+            .map(|label| label.label().to_string())
+            .collect()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts().iter().any(|label| label.contains(text))
+    }
+
+    /// Overview: where it listens, the client settings, a changed port with the restart bar, Restart
+    async fn overview(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Overview);
+        self.wait("Overview lists the client settings", || self.shows("testuser"))
+            .await;
+        let port = self.port();
+        self.check(
+            self.shows(&format!("127.0.0.1:{port}")),
+            "Overview shows where IMAP listens",
+        );
+        let Some(imap) = descendants::<adw::SpinRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.title() == "IMAP port")
+        else {
+            self.check(false, "Overview has the IMAP port row");
+            return;
+        };
+        let changed = free_port();
+        imap.set_value(f64::from(changed));
+        self.wait("a changed port shows the restart bar", || {
+            self.app.state.borrow().changed() && main.restart_bar.reveals_child()
+        })
+        .await;
+        self.wait("the client settings show the new port", || {
+            self.texts().iter().any(|text| text == &changed.to_string())
+        })
+        .await;
+        self.shot("linux-light-overview-changed").await;
+        self.app.run(Command::RestartServer);
+        self.wait("Restart applies the change", || {
+            !self.app.state.borrow().changed() && self.port() == changed
+        })
+        .await;
+        self.check(
+            self.app.state.borrow().config.get("imapPort").and_then(Value::as_u64) == Some(u64::from(changed)),
+            "the new port is saved",
+        );
+        self.wait("the restart bar goes", || !main.restart_bar.reveals_child())
+            .await;
+    }
+
+    /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
+    async fn extensions(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Extensions);
+        self.wait("Extensions lists the catalog", || {
+            self.texts().iter().any(|text| text.starts_with("QRESYNC"))
+        })
+        .await;
+        let switch = descendants::<adw::ActionRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.widget_name() == "extension-SEARCHRES")
+            .and_then(|row| descendants::<gtk::Switch>(row.upcast_ref()).into_iter().next());
+        let Some(switch) = switch else {
+            self.check(false, "SEARCHRES has a switch");
+            return;
+        };
+        switch.set_active(true);
+        self.wait("SEARCHRES loads ESEARCH", || self.shows("Loaded by SEARCHRES."))
+            .await;
+        self.check(
+            self.app.state.borrow().changed() && main.restart_bar.reveals_child(),
+            "a changed extension shows the restart bar",
+        );
+        self.shot("linux-light-extensions-changed").await;
+        main.discard.emit_clicked();
+        self.wait("Discard drops the change", || {
+            !self.app.state.borrow().changed() && !self.shows("Loaded by SEARCHRES.")
+        })
+        .await;
+    }
+
+    /// Accounts: the list, Add through its dialog with a refused name first, Discard
+    async fn accounts(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Accounts);
+        self.wait("Accounts lists testuser with its messages", || self.shows("message"))
+            .await;
+        let Some(add) = descendants::<gtk::Button>(main.window.upcast_ref())
+            .into_iter()
+            .find(|button| button.widget_name() == "add-account")
+        else {
+            self.check(false, "Accounts has Add");
+            return;
+        };
+        add.emit_clicked();
+        let dialog = || {
+            descendants::<adw::Dialog>(main.window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        self.wait("Add opens a dialog", || dialog().is_some()).await;
+        let Some(sheet) = dialog() else { return };
+        let entry = |name: &str| {
+            descendants::<adw::EntryRow>(sheet.upcast_ref())
+                .into_iter()
+                .find(|row| row.widget_name() == name)
+        };
+        let accept = descendants::<gtk::Button>(sheet.upcast_ref())
+            .into_iter()
+            .find(|button| button.widget_name() == "accept");
+        let (Some(user), Some(password), Some(accept)) = (entry("username"), entry("password"), accept) else {
+            self.check(false, "the dialog has the user name, the password and Add");
+            return;
+        };
+        user.set_text("testuser");
+        password.set_text("secret");
+        accept.emit_clicked();
+        self.wait("a name that is taken is refused in the dialog", || {
+            self.shows("There is already an account testuser.")
+        })
+        .await;
+        self.shot("linux-light-accounts-sheet").await;
+        user.set_text("alice@example.com");
+        accept.emit_clicked();
+        self.wait("Add puts the account in the draft", || {
+            self.app.state.borrow().items("users").len() == 2 && dialog().is_none()
+        })
+        .await;
+        self.wait("the list shows it", || self.shows("alice@example.com")).await;
+        self.shot("linux-light-accounts-changed").await;
+        self.app.discard_changes();
+        self.wait("Discard drops the account", || !self.shows("alice@example.com"))
+            .await;
+    }
+
+    /// Connections: a real IMAP client logs in and out, its session and its lines show
+    async fn connections(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Connections);
+        let Ok(mut client) = TcpStream::connect(("127.0.0.1", self.port())) else {
+            self.check(false, "a client connects");
+            return;
+        };
+        let _ = client.write_all(b"a LOGIN testuser testpass\r\nb SELECT INBOX\r\n");
+        self.wait("the session shows with its user", || self.shows("testuser"))
+            .await;
+        let log = || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .next()
+                .map(|view| {
+                    let buffer = view.buffer();
+                    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+                })
+                .unwrap_or_default()
+        };
+        self.wait("the log shows the client's LOGIN", || {
+            log().contains("C: a LOGIN testuser testpass")
+        })
+        .await;
+        if let Some(selection) = descendants::<gtk::ColumnView>(main.window.upcast_ref())
+            .into_iter()
+            .next()
+            .and_then(|table| table.model())
+            .and_downcast::<gtk::SingleSelection>()
+        {
+            selection.set_selected(0);
+        }
+        self.wait("the selected session is INBOX", || self.shows("INBOX")).await;
+        self.shot("linux-light-connections-session").await;
+        let _ = client.write_all(b"c LOGOUT\r\n");
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        self.wait("the session closes", || self.shows("Closed")).await;
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
@@ -136,8 +328,20 @@ impl Test {
             &format!("the sidebar says {address}"),
         );
 
-        // a client connects: Connections counts it
-        let client = TcpStream::connect(("127.0.0.1", self.imap_port)).ok();
+        // the steps of the sections, in the light look
+        self.app.set_preferences(json!({ "appearance": "light" }));
+        self.wait("the appearance is light", || !adw::StyleManager::default().is_dark())
+            .await;
+        self.overview().await;
+        self.extensions().await;
+        self.accounts().await;
+        self.connections().await;
+
+        // a client logged in through the pictures, so Connections shows its count
+        let mut client = TcpStream::connect(("127.0.0.1", self.port())).ok();
+        if let Some(client) = client.as_mut() {
+            let _ = client.write_all(b"a LOGIN testuser testpass\r\n");
+        }
         self.check(client.is_some(), "a client connects to the IMAP port");
         self.wait("Connections counts the open session", || {
             main.count_shown(Section::Connections).as_deref() == Some("1")

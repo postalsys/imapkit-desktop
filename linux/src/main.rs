@@ -3,9 +3,13 @@
 //! (docs/protocol.md); the window shows what it reports.
 
 mod app;
+mod connections;
 #[cfg(feature = "e2e")]
 mod e2e;
+mod forms;
 mod keys;
+mod rows;
+mod sections;
 mod shortcuts;
 mod sidecar;
 mod state;

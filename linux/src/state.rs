@@ -134,9 +134,19 @@ pub struct AppState {
     pub server: ServerState,
     /// The line under the state, as the sidecar says it
     pub detail: String,
+    /// The last status of the sidecar, as it sent it
+    pub status: Value,
     pub preferences: Preferences,
     pub version: String,
     pub counts: Counts,
+    /// The saved settings, those the server runs with
+    pub config: Value,
+    /// The settings as the user changed them, applied with Restart (the restart bar)
+    pub draft: Value,
+    /// The default settings of the sidecar, for Restore defaults
+    pub defaults: Value,
+    /// The quirk presets of ImapKit, `[{ name, description }]`
+    pub quirks: Vec<Value>,
 }
 
 impl AppState {
@@ -145,6 +155,17 @@ impl AppState {
         self.version = hello.get("version").and_then(Value::as_str).unwrap_or("").to_string();
         self.preferences = Preferences::from_value(hello.get("preferences").unwrap_or(&Value::Null));
         self.counts = Counts::from_value(hello.get("counts").unwrap_or(&Value::Null));
+        self.config = hello
+            .get("config")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        self.draft = self.config.clone();
+        self.defaults = hello.get("defaults").cloned().unwrap_or(Value::Null);
+        self.quirks = hello
+            .get("quirks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         if let Some(status) = hello.get("status") {
             self.apply_status(status);
         }
@@ -158,7 +179,58 @@ impl AppState {
         if let Some(detail) = status.get("detail").and_then(Value::as_str) {
             self.detail = detail.to_string();
         }
+        self.status = status.clone();
     }
+
+    /// Whether the draft differs from the saved settings
+    pub fn changed(&self) -> bool {
+        self.draft != self.config
+    }
+
+    /// A setting of the draft by its dotted key path, None when it is missing or null
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        value_at(&self.draft, key)
+    }
+
+    /// A list of the draft (users, smtp.rejectRecipients ...), empty when there is none
+    pub fn items(&self, key: &str) -> Vec<Value> {
+        self.value(key).and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) {
+        set_at(&mut self.draft, key, value);
+    }
+}
+
+/// The value at a dotted path, `limits.appendLimit`; None when it is missing or null
+pub fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let found = path.split('.').try_fold(root, |value, part| value.get(part))?;
+    (!found.is_null()).then_some(found)
+}
+
+/// Sets the value at a dotted path, making the levels on the way (null for no value)
+pub fn set_at(root: &mut Value, path: &str, value: Value) {
+    let mut current = root;
+    let mut parts = path.split('.').peekable();
+    while let Some(part) = parts.next() {
+        if !current.is_object() {
+            *current = Value::Object(Default::default());
+        }
+        let object = current.as_object_mut().expect("an object");
+        if parts.peek().is_none() {
+            object.insert(part.to_string(), value);
+            return;
+        }
+        current = object.entry(part).or_insert(Value::Null);
+    }
+}
+
+/// A whole number from min to max, None for anything else
+pub fn parse_number(text: &str, min: i64, max: i64) -> Option<i64> {
+    text.trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|value| (min..=max).contains(value))
 }
 
 /// The number after a section in the sidebar, nothing for zero
@@ -222,6 +294,29 @@ mod tests {
         // an unknown state changes nothing
         state.apply_status(&json!({ "state": "sleeping" }));
         assert_eq!(state.server, ServerState::Failed);
+    }
+
+    #[test]
+    fn settings_by_their_key_paths() {
+        let mut state = AppState::default();
+        state.hello(&json!({ "config": { "imapPort": 1143, "limits": { "appendLimit": null } } }));
+        assert!(!state.changed());
+        assert_eq!(state.value("imapPort"), Some(&json!(1143)));
+        assert_eq!(state.value("limits.appendLimit"), None);
+        assert_eq!(state.value("missing.deeper"), None);
+        state.set("limits.appendLimit", json!(1000));
+        state.set("smtp.maxSize", json!(5));
+        assert!(state.changed());
+        assert_eq!(state.value("limits.appendLimit"), Some(&json!(1000)));
+        assert_eq!(state.draft["smtp"], json!({ "maxSize": 5 }));
+        assert!(state.items("users").is_empty());
+        state.set("users", json!([{ "username": "a" }]));
+        assert_eq!(state.items("users").len(), 1);
+        state.draft = state.config.clone();
+        assert!(!state.changed());
+        assert_eq!(parse_number(" 25 ", 1, 65535), Some(25));
+        assert_eq!(parse_number("0", 1, 65535), None);
+        assert_eq!(parse_number("x", 1, 65535), None);
     }
 
     #[test]
