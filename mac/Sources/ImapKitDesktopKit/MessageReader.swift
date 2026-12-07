@@ -1,8 +1,8 @@
 // The reading pane of Messages. A switcher at its top shows the message, its Structure (Structure.swift) or its
 // Source. The message: the header (the sender with its initials, the date, the subject, To and Cc; for a message of
 // the Outbox the SMTP envelope, Bcc recipients included), the bar while pictures from the internet are blocked, the
-// attachments with Save and Save all, and the message in the locked-down preview (Preview.swift); the source shows in
-// a preview of its own. Also the sheet of the section: New message.
+// attachments with Save and Save all, and the message in the locked-down preview (Preview.swift); the source (the
+// sidecar's document) shows in a preview of its own. Also the sheet of the section: New message.
 import AppKit
 
 /// What the reading pane shows of the open message
@@ -45,8 +45,6 @@ final class MessageReader: NSObject {
     var onBack: (() -> Void)?
     var onStep: ((Int) -> Void)?
     var onFocus: (() -> Void)?
-    /// the source document of the sidecar, shown with line numbers as Wrap lines says
-    private var sourceHtml = ""
     /// the message whose structure and source are shown, so a switch back and forth loads them once
     private var structureOf: (String, Int)?
     private var sourceOf: (String, Int)?
@@ -162,7 +160,11 @@ final class MessageReader: NSObject {
         wrapLines.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         wrapLines.state = .on
         wrapLines.toolTip = "Wrap long lines; a marker shows where a line goes on"
-        wrapLines.onClick { [weak self] in self?.showSource() }
+        // the sidecar wraps the lines or not: the source is asked for again
+        wrapLines.onClick { [weak self] in
+            self?.sourceOf = nil
+            self?.loadMode()
+        }
         for button in [expandButton, upButton, downButton] {
             button.bezelStyle = .texturedRounded
             button.showsBorderOnlyWhileMouseInside = true
@@ -338,20 +340,21 @@ final class MessageReader: NSObject {
             }
         }
         if mode == .source {
-            load("messageSource", uid: uid, loaded: &sourceOf) { [weak self] data in
-                self?.sourceHtml = data["sourceHtml"] as? String ?? ""
-                self?.showSource()
+            // the sidecar's document: a line each in SF Mono (ui-monospace), numbered, wrapped as Wrap lines says
+            load("messageSource", uid: uid, loaded: &sourceOf, ["wrap": wrapLines.state == .on]) { [weak self] data in
+                self?.sourcePreview.show(data["sourceDocument"] as? String ?? "")
             }
         }
     }
 
     /// Asks the sidecar for the structure or the source of the open message, once a message: `loaded` remembers
     /// which one it was asked for, `show` gets the answer while that message is still open
-    private func load(_ method: String, uid: Int, loaded: inout (String, Int)?, show: @escaping ([String: Any]) -> Void) {
+    private func load(_ method: String, uid: Int, loaded: inout (String, Int)?, _ params: [String: Any] = [:],
+                      show: @escaping ([String: Any]) -> Void) {
         let path = self.path
         guard loaded.map({ $0 != (path, uid) }) ?? true else { return }
         loaded = (path, uid)
-        owner?.call(method, ["path": path, "uid": uid]) { [weak self] reply in
+        owner?.call(method, params.merging(["path": path, "uid": uid]) { $1 }) { [weak self] reply in
             guard let self, self.uid == uid, self.path == path else { return }
             guard case .success(let value) = reply, let data = value as? [String: Any] else {
                 self.app.report(reply)
@@ -359,11 +362,6 @@ final class MessageReader: NSObject {
             }
             show(data)
         }
-    }
-
-    /// The source in SF Mono with line numbers, wrapped as Wrap lines says
-    private func showSource() {
-        sourcePreview.show(sourceDocument(sourceHtml, wrap: wrapLines.state == .on))
     }
 
     /// The previews in the look of the app's setting
@@ -707,24 +705,3 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
 }
 
 private var sheetOwnerKey: UInt8 = 0
-
-/// The sidecar's source document with a line each, numbered in a gutter, in SF Mono 12: with `wrap` a long line goes on
-/// under itself after a hooked arrow, without it the line runs on (the real line ends show either way)
-func sourceDocument(_ html: String, wrap: Bool) -> String {
-    guard let open = html.range(of: "<pre"), let close = html.range(of: "</pre>", options: .backwards),
-          let start = html.range(of: ">", range: open.upperBound..<close.lowerBound) else { return html }
-    // CRLF is one Character in Swift, isNewline takes it as well as a bare LF
-    var lines = html[start.upperBound..<close.lowerBound].split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-    // the source's last line break ends the last line, it starts none
-    if lines.count > 1, lines.last == "" { lines.removeLast() }
-    let gutter = max(2, String(lines.count).count)
-    let marker = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E"
-        + "%3Cpath d='M8 1v4H2m2-2L2 5l2 2' stroke='%23888' fill='none'/%3E%3C/svg%3E"
-    let style = "<style>.src{font-family:ui-monospace,\"SF Mono\",Menlo,monospace;font-size:12px;line-height:1.45;--g:\(gutter)ch}"
-        + ".src .l{position:relative;min-height:1.45em;padding-left:calc(var(--g) + 2ch);white-space:\(wrap ? "pre-wrap" : "pre");overflow-wrap:anywhere}"
-        + ".src .l::before{content:attr(data-n);position:absolute;left:0;width:var(--g);text-align:right;opacity:.45;user-select:none}"
-        + ".src .l::after{content:\"\";position:absolute;top:1.45em;bottom:0;left:calc(var(--g) + .5ch);width:1.2ch;"
-        + "background:url(\"\(marker)\") repeat-y 0 .3em/1.2ch 1.45em;opacity:.8}</style>"
-    let body = lines.enumerated().map { "<div class=\"l\" data-n=\"\($0.offset + 1)\">\($0.element)</div>" }.joined()
-    return String(html[..<open.lowerBound]) + style + "<div class=\"src\">" + body + "</div>" + String(html[close.upperBound...])
-}

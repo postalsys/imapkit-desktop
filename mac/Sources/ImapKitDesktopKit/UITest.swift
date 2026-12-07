@@ -389,6 +389,19 @@ final class UITest {
             check(false, "the list has a flag button")
         }
 
+        // the sidecar sorts the list: by subject from Z (the newest message is not the last name), then back to the
+        // newest first
+        view.sort(by: .subject, ascending: false)
+        await wait("the list sorts by subject") {
+            let subjects = view.rows.map(\.subject)
+            return subjects.count > 1 && subjects == subjects.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedDescending }
+        }
+        view.sort(by: .date, ascending: false)
+        await wait("the list sorts newest first") {
+            let dates = view.rows.compactMap(\.received)
+            return dates.count > 1 && dates == dates.sorted(by: >)
+        }
+
         if let index = row(remote) {
             view.table.selectRowIndexes([index], byExtendingSelection: false)
             view.deleteSelected()

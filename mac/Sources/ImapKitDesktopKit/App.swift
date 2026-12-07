@@ -321,6 +321,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private func keyEquivalent(_ key: Key) -> String {
         switch key.name {
         case "period": "."
+        case "Enter": "\r"
         case "comma": ","
         case let name where name.count > 1 && name.hasPrefix("F"):
             Int(name.dropFirst()).flatMap { UnicodeScalar(NSF1FunctionKey + $0 - 1) }.map { String(Character($0)) } ?? ""
@@ -360,6 +361,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case .readingPaneOff: setPreferences(["readingPane": "off"])
         case .showFolders: setPreferences(["showFolders": !(state.preferences["showFolders"] as? Bool ?? true)])
         case .focusMessage: focusMessage()
+        case .showStructure: messagesView()?.showStructure()
+        case .showSource: messagesView()?.showSource()
         case .checkUpdates: checkUpdates()
         case .thirdPartyNotices: openNotices()
         case .about: about()
@@ -384,11 +387,16 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
-    /// Focus on message: the open message over the whole Messages section
-    private func focusMessage() {
+    /// Messages, shown first if another section shows
+    private func messagesView() -> MessagesView? {
         showMainWindow(nil)
         if mainWindow.selectedSection != .messages { mainWindow.select(.messages) }
-        (mainWindow.fullSection as? MessagesView)?.toggleFocus()
+        return mainWindow.fullSection as? MessagesView
+    }
+
+    /// Focus on message: the open message over the whole Messages section
+    private func focusMessage() {
+        messagesView()?.toggleFocus()
     }
 
     // MARK: - File and Help

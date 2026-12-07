@@ -6,8 +6,11 @@
 // - C from 700 to 999: the folders fold into a picker over the list; list 300, the reading pane the rest
 // - C under 700: one pane at a time, the list, or the reading pane with a way back
 //
-// The tiers change 8 points past their bounds either way (16 points of hysteresis). The dividers are remembered.
+// The tiers change 8 points past their bounds either way (16 points of hysteresis). The dividers are remembered. The
+// numbers are the table's (MessagesLayoutMetrics, [messages_layout] in shell/ui.toml).
 import AppKit
+
+private typealias M = MessagesLayoutMetrics
 
 /// How wide the section is, and what that leaves room for
 enum MessagesTier: Equatable {
@@ -15,14 +18,16 @@ enum MessagesTier: Equatable {
 
     /// The tier for a width, staying in `current` within 8 points of a bound
     static func of(width: CGFloat, current: MessagesTier?) -> MessagesTier {
-        func tier(_ bound1000: CGFloat, _ bound700: CGFloat) -> MessagesTier {
-            width >= bound1000 ? .wide : width >= bound700 ? .middle : .narrow
+        // half the hysteresis on either side of a bound, from the tier the section is in
+        let half = M.hysteresis / 2
+        func tier(_ wide: CGFloat, _ middle: CGFloat) -> MessagesTier {
+            width >= M.wideFrom + wide ? .wide : width >= M.middleFrom + middle ? .middle : .narrow
         }
         switch current {
-        case nil: return tier(1000, 700)
-        case .wide: return tier(992, 692)
-        case .middle: return tier(1008, 692)
-        case .narrow: return tier(1008, 708)
+        case nil: return tier(0, 0)
+        case .wide: return tier(-half, -half)
+        case .middle: return tier(half, -half)
+        case .narrow: return tier(half, half)
         }
     }
 }
@@ -89,10 +94,10 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         view.onLayout = { [weak self] view in self?.follow(width: view.bounds.width) }
         // the list never goes below its 260 points (a remembered or animated divider included); in the middle tier it
         // is 300, held above the split's own resizing and below a window resize
-        list.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
-        middleWidth = list.widthAnchor.constraint(equalToConstant: 300)
+        list.widthAnchor.constraint(greaterThanOrEqualToConstant: M.listMin).isActive = true
+        middleWidth = list.widthAnchor.constraint(equalToConstant: M.middleListWidth)
         middleWidth.priority = NSLayoutConstraint.Priority(496)
-        bottomHeight = reader.heightAnchor.constraint(greaterThanOrEqualToConstant: 240)
+        bottomHeight = reader.heightAnchor.constraint(greaterThanOrEqualToConstant: M.bottomReaderMin)
         bottomHeight.priority = NSLayoutConstraint.Priority(496)
     }
 
@@ -185,6 +190,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     // MARK: dividers
 
     private static let holds = NSLayoutConstraint.Priority(495)
+    /// the list under the reading pane keeps a few rows (not in the table, the Mac's own)
+    private static let bottomListMin: CGFloat = 120
     private static let foldersKey = "MessagesFoldersWidth"
     private static let listKey = "MessagesListWidth"
     private static let listHeightKey = "MessagesListHeight"
@@ -197,17 +204,18 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     /// The dividers at the remembered sizes (the design's sizes the first time), in their bounds
     private func placeDividers() {
         if foldersInPane {
-            outer.setPosition(remembered(Self.foldersKey, 200, 160, 280), ofDividerAt: 0)
+            outer.setPosition(remembered(Self.foldersKey, M.foldersWidth, M.foldersMin, M.foldersMax), ofDividerAt: 0)
         }
         guard inner.arrangedSubviews.count == 2 else { return }
         if inner.isVertical {
             // the middle tier's list is 300 points, the wide one's the remembered width in its bounds; a list that would
             // leave the reading pane less than 420 points gives way, down to its minimum of 260
-            inner.setPosition(tier == .middle ? 300 : min(remembered(Self.listKey, 320, 260, 480), max(260, inner.bounds.width - 420)),
-                              ofDividerAt: 0)
+            let wide = min(remembered(Self.listKey, M.listWidth, M.listMin, M.listMax), max(M.listMin, inner.bounds.width - M.readerMin))
+            inner.setPosition(tier == .middle ? M.middleListWidth : wide, ofDividerAt: 0)
         } else {
             // an even split the first time; the reading pane keeps at least 240 points
-            inner.setPosition(remembered(Self.listHeightKey, (inner.bounds.height / 2).rounded(), 120, max(120, inner.bounds.height - 240)),
+            let list = (inner.bounds.height * M.bottomListPercent / 100).rounded()
+            inner.setPosition(remembered(Self.listHeightKey, list, Self.bottomListMin, max(Self.bottomListMin, inner.bounds.height - M.bottomReaderMin)),
                               ofDividerAt: 0)
         }
     }
@@ -229,13 +237,13 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
 
     /// The panes stay in their bounds while a divider is dragged
     func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        if splitView === outer, foldersInPane { return min(280, max(160, proposedPosition)) }
+        if splitView === outer, foldersInPane { return min(M.foldersMax, max(M.foldersMin, proposedPosition)) }
         if splitView === inner, !splitView.isVertical, splitView.arrangedSubviews.count == 2 {
-            return min(max(120, splitView.bounds.height - 240), max(120, proposedPosition))
+            return min(max(Self.bottomListMin, splitView.bounds.height - M.bottomReaderMin), max(Self.bottomListMin, proposedPosition))
         }
         if splitView === inner, splitView.isVertical, splitView.arrangedSubviews.count == 2 {
-            let most = min(480, splitView.bounds.width - 420)
-            return min(max(260, most), max(260, proposedPosition))
+            let most = min(M.listMax, splitView.bounds.width - M.readerMin)
+            return min(max(M.listMin, most), max(M.listMin, proposedPosition))
         }
         return proposedPosition
     }

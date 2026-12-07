@@ -193,8 +193,10 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         }
         // a chunk can hold several lines
         let text = (data["text"] as? String ?? "").replacingOccurrences(of: "\r\n", with: "\n")
+        // a note of the TLS details says where its value starts, its wrapped lines go on under it
+        let indent = data["indent"] as? Int
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast(text.hasSuffix("\n") ? 1 : 0) {
-            append(type, String(line))
+            append(type, String(line), indent: indent)
         }
     }
 
@@ -209,7 +211,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     }
 
     /// A line of the session: sent (C:), data (S:), info or error notes
-    private func append(_ kind: String, _ text: String) {
+    private func append(_ kind: String, _ text: String, indent: Int? = nil) {
         if transcript.isEmpty { session.string = "" }
         transcript.append((kind, text))
         let font = Self.sessionFont
@@ -221,8 +223,8 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         }
         let atEnd = session.visibleRect.maxY >= session.bounds.maxY - 20
         // a wrapped line goes on under the text, not under the marker (every marker is three characters wide); a note
-        // such as "  SHA-256: ..." of the TLS details goes on under its value
-        let paragraph = kind == "info" ? Self.noteParagraph(text) : Self.paragraph
+        // such as "  SHA-256: ..." of the TLS details goes on under its value, where the sidecar's indent says
+        let paragraph = indent.map { hangingIndent("   " + String(repeating: " ", count: $0), font: font) } ?? Self.paragraph
         session.textStorage?.append(NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
         session.textStorage?.append(NSAttributedString(string: text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         if atEnd { session.scrollToEndOfDocument(nil) }
@@ -231,11 +233,6 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     private static let sessionFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let paragraph = hangingIndent("C: ", font: sessionFont)
 
-    /// The indent of a note's wrapped lines: its marker, its leading spaces and a "Label: " that starts it
-    static func noteParagraph(_ text: String) -> NSParagraphStyle {
-        let label = text.range(of: "^ *[^:]{1,40}: ", options: .regularExpression).map { String(text[$0]) } ?? String(text.prefix { $0 == " " })
-        return hangingIndent("   " + label, font: sessionFont)
-    }
 
     private func saveSession() {
         let panel = NSSavePanel()

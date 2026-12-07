@@ -51,25 +51,6 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(filterMessages(messages, "bob report").isEmpty)
 }
 
-@Test func theListSortsNewestFirst() {
-    let messages = [
-        summary(1, from: "b", subject: "Beta", received: "2026-12-01T10:00:00.000Z", size: 300),
-        summary(2, from: "a", subject: "alpha", received: "2026-12-03T10:00:00Z", size: 100, flags: ["\\Flagged"]),
-        summary(3, from: "c", subject: "Gamma", received: "2026-12-02T10:00:00.000Z", size: 200, flags: ["\\Seen"]),
-        summary(4, from: "d", subject: "Delta"),
-    ]
-    #expect(sortMessages(messages).map(\.uid) == [2, 3, 1, 4])
-    #expect(sortMessages(messages, ascending: true).map(\.uid) == [4, 1, 3, 2])
-    #expect(sortMessages(messages, by: .subject, ascending: true).map(\.uid) == [2, 1, 4, 3])
-    #expect(sortMessages(messages, by: .sender, ascending: true).map(\.uid) == [2, 1, 3, 4])
-    #expect(sortMessages(messages, by: .size).map(\.uid) == [1, 3, 2, 4])
-    // flagged first, then the rest newest first
-    #expect(sortMessages(messages, by: .flagged).map(\.uid) == [2, 3, 1, 4])
-    // unread first
-    #expect(sortMessages(messages, by: .unread).first?.uid == 2)
-    #expect(sortMessages(messages, by: .unread).last?.uid == 3)
-}
-
 @Test func summariesReadTheSidecarsShape() {
     let message = MessageSummary(["uid": 7, "flags": ["\\Seen"], "size": 452, "from": "A <a@example.com>", "fromName": "", "to": "b@example.com",
                                   "subject": "Hi", "received": "2026-12-07T04:20:42.000Z", "hasAttachments": true, "emlName": "Hi.eml"])
@@ -114,16 +95,6 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(roots[3].info.icon == "delete")
     #expect(roots[1].info.icon == "folder")
     #expect(MailboxInfo(["name": "no path"]) == nil)
-}
-
-@Test func theSourceIsNumberedLineByLine() {
-    let html = "<html><body><pre>A: 1\r\nB: 2\r\n\r\nbody\r\n</pre></body></html>"
-    let document = sourceDocument(html, wrap: true)
-    #expect(document.components(separatedBy: "class=\"l\"").count - 1 == 4)
-    #expect(document.contains("data-n=\"4\">body</div>"))
-    #expect(document.contains("white-space:pre-wrap"))
-    #expect(sourceDocument(html, wrap: false).contains("white-space:pre;"))
-    #expect(sourceDocument("<p>no pre</p>", wrap: true) == "<p>no pre</p>")
 }
 
 @Test func messagesTiersHaveHysteresis() {

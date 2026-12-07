@@ -1,6 +1,6 @@
 // The logic of the Messages section that needs no window: the sidecar's mailboxes and message summaries as values,
-// the folder tree, the search and the order of the list, and the texts of the dates and sizes. Unit tests cover them
-// (mac/Tests).
+// the folder tree, the search of the list (the sidecar sorts it), and the texts of the dates and sizes. Unit tests
+// cover them (mac/Tests).
 import Foundation
 
 /// The path the sidecar takes for the Outbox in the methods that take a mailbox path (OUTBOX in sidecar/src/outbox.js)
@@ -120,39 +120,6 @@ func filterMessages(_ messages: [MessageSummary], _ query: String) -> [MessageSu
     return messages.filter { message in
         let haystack = [message.fromName, message.from, message.subject, message.to].joined(separator: "\n")
         return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-    }
-}
-
-/// The columns the list sorts by
-enum MessageSort: String {
-    case date, sender, subject, size, flagged, unread
-}
-
-/// The messages in the order of a column; ties go by date, newest first, then by UID
-func sortMessages(_ messages: [MessageSummary], by key: MessageSort = .date, ascending: Bool = false) -> [MessageSummary] {
-    func newer(_ a: MessageSummary, _ b: MessageSummary) -> Bool {
-        let first = a.received ?? .distantPast
-        let second = b.received ?? .distantPast
-        return first != second ? first > second : a.uid > b.uid
-    }
-    func compare(_ a: MessageSummary, _ b: MessageSummary) -> ComparisonResult {
-        switch key {
-        case .date:
-            let first = a.received ?? .distantPast
-            let second = b.received ?? .distantPast
-            if first != second { return first < second ? .orderedAscending : .orderedDescending }
-            return a.uid == b.uid ? .orderedSame : a.uid < b.uid ? .orderedAscending : .orderedDescending
-        case .sender: return a.sender.localizedStandardCompare(b.sender)
-        case .subject: return a.subject.localizedStandardCompare(b.subject)
-        case .size: return a.size == b.size ? .orderedSame : a.size < b.size ? .orderedAscending : .orderedDescending
-        case .flagged: return a.flagged == b.flagged ? .orderedSame : a.flagged ? .orderedDescending : .orderedAscending
-        case .unread: return a.seen == b.seen ? .orderedSame : a.seen ? .orderedAscending : .orderedDescending
-        }
-    }
-    return messages.sorted { a, b in
-        let order = compare(a, b)
-        if order == .orderedSame { return newer(a, b) }
-        return ascending ? order == .orderedAscending : order == .orderedDescending
     }
 }
 
