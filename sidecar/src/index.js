@@ -17,7 +17,7 @@ import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import imapkit, { quirks, validateStorage } from 'imapkit';
 import { MailServer } from './mail-server.js';
-import { Outbox, OUTBOX } from './outbox.js';
+import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
@@ -399,7 +399,8 @@ const methods = {
             const message = outbox.get(params.uid);
             return Object.assign(await parseMessage(message, !!params.remoteImages), {
                 envelope: message.envelope,
-                user: message.user
+                user: message.user,
+                details: envelopeDetails(message.envelope, message.user)
             });
         }
         const message = server.control.getMessage(params.path, params.uid);

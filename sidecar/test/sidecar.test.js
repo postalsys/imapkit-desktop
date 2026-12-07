@@ -103,6 +103,12 @@ describe('sidecar', () => {
         const parsed = await sidecar.call('message', { path: '\\Outbox', uid: sent.uid });
         assert.deepStrictEqual(parsed.envelope, { from: 'me@example.com', to: ['you@example.com', 'hidden@example.com'] });
         assert.strictEqual(parsed.user, 'testuser');
+        assert.deepStrictEqual(parsed.details, [
+            { label: 'MAIL FROM', value: 'me@example.com' },
+            { label: 'RCPT TO', value: 'you@example.com, hidden@example.com' },
+            { label: 'Logged in as', value: 'testuser' }
+        ]);
+        assert.strictEqual(sent.emlName, 'Sent by a client.eml');
         // the Structure view of a message that is in no mailbox
         const outboxStructure = await sidecar.call('messageStructure', { path: '\\Outbox', uid: sent.uid });
         assert.strictEqual(outboxStructure.structure.type, 'text/plain');

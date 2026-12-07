@@ -23,6 +23,17 @@ export function accountStorage(storage, users) {
 }
 
 /**
+ * The address a test account writes from: its user name when that is an address, else the name at imapkit.local,
+ * the domain of the welcome message
+ *
+ * @param {String} user User name
+ * @return {String} address
+ */
+export function accountAddress(user) {
+    return user.includes('@') ? user : user + '@imapkit.local';
+}
+
+/**
  * The first test account of the settings, the one that incoming mail and requests without an account go to
  *
  * @param {Array} users The test accounts of the settings
@@ -308,7 +319,7 @@ export class MailServer extends EventEmitter {
     /**
      * The test accounts with their sessions and counters
      *
-     * @return {Array} `[{ user, sessions, messages }]` in the order of the settings
+     * @return {Array} `[{ user, address, sessions, messages }]` in the order of the settings
      */
     accounts() {
         if (!this.imap) {
@@ -322,7 +333,7 @@ export class MailServer extends EventEmitter {
             const messages = store
                 ? Object.values(store.folderCache).reduce((sum, mailbox) => sum + mailbox.messages.length, 0)
                 : count(saved || defaultStorage());
-            return { user: user.username, sessions: store ? store.sessions.size : 0, messages };
+            return { user: user.username, address: accountAddress(user.username), sessions: store ? store.sessions.size : 0, messages };
         });
     }
 

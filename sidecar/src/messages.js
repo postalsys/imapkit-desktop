@@ -222,9 +222,24 @@ export function summarize(message) {
         received: isoDate(headers.date) || isoDate(message.internaldate),
         // files are attached in multipart/mixed, the images an HTML message shows are in multipart/related. Read from
         // the headers alone, the list does not parse every message
-        hasAttachments: /^\s*multipart\/mixed\b/i.test(headers.contentType)
+        hasAttachments: /^\s*multipart\/mixed\b/i.test(headers.contentType),
+        // the file name of Save as .eml
+        emlName: emlName(headers.subject)
     };
 }
+
+/**
+ * The people of an address header as the reading pane lists them, the members of a group too
+ *
+ * @param {Object|Array} value An address header of mailparser
+ * @return {Array} `[{ name, address }]`, names without quotes, '' for none
+ */
+const people = value =>
+    []
+        .concat(value || [])
+        .flatMap(header => header.value || [])
+        .flatMap(entry => entry.group || [entry])
+        .map(entry => ({ name: (entry.name || '').replace(/"/g, '').trim(), address: entry.address || '' }));
 
 const addressText = value =>
     value
@@ -251,6 +266,13 @@ function listAttachments(parsed) {
     return attachments.filter(attachment => !isEmbedded(attachment)).concat(attachments.filter(isEmbedded));
 }
 
+// a name without a path, without the characters Windows refuses and the dots and spaces it drops, '' when none is left
+const cleanFilename = name =>
+    String(name || '')
+        .replace(/^.*[\\/]/, '')
+        .replace(/[<>:"|?*\x00-\x1f]/g, '_')
+        .replace(/^[.\s]+|[.\s]+$/g, '');
+
 /**
  * A file name of an attachment that is safe to write into a folder: no path, no characters Windows refuses
  *
@@ -259,11 +281,22 @@ function listAttachments(parsed) {
  * @return {String} file name
  */
 export function safeFilename(name, index) {
-    const clean = String(name || '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/[<>:"|?*\x00-\x1f]/g, '_')
-        .replace(/^[.\s]+|[.\s]+$/g, '');
-    return clean || 'attachment-' + (index + 1);
+    return cleanFilename(name) || 'attachment-' + (index + 1);
+}
+
+/**
+ * The file name a message is saved as: its subject made safe like safeFilename(), at most 120 characters,
+ * "message" without a subject
+ *
+ * @param {String} subject The subject of the message
+ * @return {String} file name ending in .eml
+ */
+export function emlName(subject) {
+    // a slash in a subject is no folder: it becomes a space, not the end of a path
+    const name = cleanFilename(String(subject || '').replace(/[\\/]/g, ' '))
+        .slice(0, 120)
+        .trim();
+    return (name || 'message') + '.eml';
 }
 
 /**
@@ -271,18 +304,24 @@ export function safeFilename(name, index) {
  *
  * @param {Object} message A message of control.getMessage()
  * @param {Boolean} [remoteImages] true lets images from the network load in the preview
- * @return {Promise<Object>} headers, text, attachment list and the preview document. `remoteImages` tells whether the
+ * @return {Promise<Object>} headers, text, attachment list and the preview document. `fromName` and `fromAddress` are
+ *   the sender's, `toList` and `ccList` the recipients as `[{ name, address }]`. `remoteImages` tells whether the
  *   HTML refers to images on the network, which the preview blocks unless they were asked for
  */
 export async function parseMessage(message, remoteImages = false) {
     const parsed = await simpleParser(message.raw, { skipImageLinks: false });
+    const [sender] = people(parsed.from);
     return {
         uid: message.uid,
         flags: message.flags,
         size: message.size,
         from: addressText(parsed.from),
+        fromName: sender ? sender.name : '',
+        fromAddress: sender ? sender.address : '',
         to: addressText(parsed.to),
         cc: addressText(parsed.cc),
+        toList: people(parsed.to),
+        ccList: people(parsed.cc),
         subject: parsed.subject || '',
         date: parsed.date ? parsed.date.toISOString() : null,
         text: parsed.text || '',

@@ -3,7 +3,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
-import { previewDocument, parseMessage, safeFilename, summarize, findHistory } from '../src/messages.js';
+import { previewDocument, parseMessage, safeFilename, summarize, findHistory, emlName } from '../src/messages.js';
+import { envelopeDetails } from '../src/outbox.js';
 
 describe('previewDocument', () => {
     // markup that could fool a search for the <head> of the message
@@ -41,6 +42,51 @@ describe('parseMessage', () => {
         assert.strictEqual((await parseMessage(message('<img src="https://example.com/x.png">'))).remoteImages, true);
         assert.strictEqual((await parseMessage(message('<td style="background:url(//example.com/bg.png)">'))).remoteImages, true);
         assert.strictEqual((await parseMessage(message('<a href="https://example.com">link</a>'))).remoteImages, false);
+    });
+
+    it('gives the sender and the recipients as names and addresses, without quotes', async () => {
+        const raw = Buffer.from(
+            [
+                'From: "Bob, Jr." <bob@example.com>',
+                'To: "Ann" <ann@example.com>, carl@example.com, Team: dan@example.com, "Eve" <eve@example.com>;',
+                'Cc: Fay <fay@example.com>',
+                '',
+                'Hi',
+                ''
+            ].join('\r\n')
+        );
+        const parsed = await parseMessage({ uid: 1, flags: [], size: raw.length, raw });
+        assert.deepStrictEqual([parsed.fromName, parsed.fromAddress], ['Bob, Jr.', 'bob@example.com']);
+        assert.deepStrictEqual(parsed.toList, [
+            { name: 'Ann', address: 'ann@example.com' },
+            { name: '', address: 'carl@example.com' },
+            { name: '', address: 'dan@example.com' },
+            { name: 'Eve', address: 'eve@example.com' }
+        ]);
+        assert.deepStrictEqual(parsed.ccList, [{ name: 'Fay', address: 'fay@example.com' }]);
+        const bare = await parseMessage(message('x'));
+        assert.deepStrictEqual([bare.fromName, bare.fromAddress, bare.toList, bare.ccList], ['', '', [], []]);
+    });
+});
+
+describe('Outbox details', () => {
+    it('lists the SMTP envelope and who logged in, as the reading pane shows them', () => {
+        assert.deepStrictEqual(envelopeDetails({ from: '', to: [] }, null), [
+            { label: 'MAIL FROM', value: '<>' },
+            { label: 'RCPT TO', value: 'none' }
+        ]);
+        assert.deepStrictEqual(envelopeDetails({ from: 'a@b', to: ['c@d', 'e@f'] }, 'alice')[1], { label: 'RCPT TO', value: 'c@d, e@f' });
+    });
+});
+
+describe('emlName', () => {
+    it('names a saved message after its subject', () => {
+        assert.strictEqual(emlName('Weekly report'), 'Weekly report.eml');
+        assert.strictEqual(emlName(''), 'message.eml');
+        assert.strictEqual(emlName('  ...  '), 'message.eml');
+        assert.strictEqual(emlName('Q1/Q2 plan: draft?'), 'Q1 Q2 plan_ draft_.eml');
+        assert.strictEqual(emlName('x'.repeat(200)), 'x'.repeat(120) + '.eml');
+        assert.strictEqual(summarize({ uid: 1, flags: [], size: 1, raw: Buffer.from('Subject: Hello\r\n\r\nHi\r\n') }).emlName, 'Hello.eml');
     });
 });
 
