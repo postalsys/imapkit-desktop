@@ -199,7 +199,7 @@ struct StructureEditor::Impl {
     std::string loadedFor;
     int request = 0;
     int laidOutWidth = -1;  // the width Wire was laid out for
-    int outlineWidth = -1;  // the width Outline's rows were measured for, in a narrow pane
+    int outlineWidth = -1;  // the width Outline's rows were measured for
     std::wstring pendingFile, pendingType;
 
     int Px(int pixels) const { return look::Scale(pixels, fonts.dpi); }
@@ -729,6 +729,23 @@ struct StructureEditor::Impl {
 
     int WireLeft() const { return ContentLeft() + Px(4); }
 
+    // where the details start in a wide Outline: after the encoding, the size and its bar
+    int DetailsLeft() const { return typeColumn + encodingWidth + sizeWidth + Px(8) + Px(40) + Px(16); }
+
+    // the height of words wrapped at a width
+    int WrappedHeight(const std::wstring& words, int width) const {
+        if (words.empty()) {
+            return 0;
+        }
+        HDC dc = GetDC(outline);
+        HGDIOBJ old = SelectObject(dc, fonts.text);
+        RECT text = {0, 0, width, 0};
+        DrawTextW(dc, words.c_str(), static_cast<int>(words.size()), &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(outline, dc);
+        return text.bottom - text.top;
+    }
+
     // the second line of a part's row in a narrow pane: the encoding and the details
     std::wstring SecondLine(const structure::Part& part) const {
         std::wstring second = Widen(part.encoding);
@@ -740,10 +757,21 @@ struct StructureEditor::Impl {
 
     // the height of a row of Outline: one line, or in a narrow pane the type and size, then the details wrapped
     int OutlineRowHeight(UINT index) const {
-        if (!narrow || index >= rows.size()) {
+        if (index >= rows.size()) {
             return Px(28);
         }
         const OutlineRow& row = rows[index];
+        if (!narrow) {
+            // one line, and more when the details wrap in their column
+            if (row.field != -1) {
+                return Px(28);
+            }
+            const structure::Part& part = model.parts[static_cast<size_t>(row.part)];
+            RECT client;
+            GetClientRect(outline, &client);
+            int height = WrappedHeight(Widen(part.details), std::max<int>(Px(60), client.right - Px(8) - DetailsLeft()));
+            return std::max(Px(28), height + Px(10));
+        }
         if (row.field != -1) {
             return Px(26);
         }
@@ -1146,7 +1174,7 @@ struct StructureEditor::Impl {
         ListView_SetColumnWidth(headers, 1, std::max<int>(Px(200), view.right - view.left - ListView_GetColumnWidth(headers, 0) - GetSystemMetrics(SM_CXVSCROLL)));
         RECT outlineClient;
         GetClientRect(outline, &outlineClient);
-        if (narrow && outlineClient.right != outlineWidth) {
+        if (outlineClient.right != outlineWidth) {
             outlineWidth = outlineClient.right;
             UpdateRowHeights();
         }
@@ -1248,7 +1276,8 @@ struct StructureEditor::Impl {
             }
         }
         COLORREF quiet = Theme(gen::structure_colors::Nil), ink = look::Color(look::Role::Text);
-        int line = narrow ? Px(22) : box.bottom - box.top;
+        // the first line: where the gutter, the chip and the columns lie when a row grows
+        int line = narrow ? Px(22) : Px(28);
         int depth = row.field == -1 ? part.depth : part.depth + 1;
         // the gutter: the number, the problem mark, the fold chevron
         if (row.field == -1) {
@@ -1316,16 +1345,18 @@ struct StructureEditor::Impl {
             canvas.Text(SecondLine(part), details, quiet, fonts.text, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
             return;
         }
-        RECT type = {left + Px(14), box.top, std::max<int>(left + Px(60), typeColumn - Px(8)), box.top + line};
+        // the columns on the first line (28 pixels), the details wrapping in theirs, never cut short
+        int first = Px(28);
+        RECT type = {left + Px(14), box.top, std::max<int>(left + Px(60), typeColumn - Px(8)), box.top + first};
         canvas.Text(Widen(part.type), type, color, fonts.text, DT_LEFT | single);
         int x = typeColumn;
-        RECT encodingBox = {x, box.top, x + encodingWidth, box.bottom};
+        RECT encodingBox = {x, box.top, x + encodingWidth, box.top + first};
         canvas.Text(encoding, encodingBox, ink, fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        RECT sizeBox = {encodingBox.right, box.top, encodingBox.right + sizeWidth, box.bottom};
+        RECT sizeBox = {encodingBox.right, box.top, encodingBox.right + sizeWidth, box.top + first};
         canvas.Text(size, sizeBox, ink, fonts.text, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        bar(sizeBox.right + Px(8), (box.top + box.bottom) / 2);
-        RECT details = {sizeBox.right + Px(16) + barWidth, box.top, box.right - Px(8), box.bottom};
-        canvas.Text(Widen(part.details), details, quiet, fonts.text, DT_LEFT | single);
+        bar(sizeBox.right + Px(8), box.top + first / 2);
+        RECT details = {DetailsLeft(), box.top + Px(5), box.right - Px(8), box.bottom};
+        canvas.Text(Widen(part.details), details, quiet, fonts.text, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
     }
 
     // the problem mark of a part in the gutter: the warning one when any is a warning
