@@ -134,8 +134,17 @@ describe('sidecar features', () => {
         assert.strictEqual(summary.fromName, 'Bob, Jr.');
         assert.strictEqual(summary.subject, 'Tere õhtust');
         assert.strictEqual(summary.received, '2026-10-22T11:05:00.000Z');
-        const { sourceHtml } = await sidecar.call('messageSource', { path: 'Junk', uid });
+        const { sourceHtml, sourceDocument } = await sidecar.call('messageSource', { path: 'Junk', uid });
         assert.match(sourceHtml, /&lt;bob@example.com&gt;/);
+        assert.match(sourceDocument, /<div class="src"><div class="l">From: &quot;Bob, Jr.&quot; &lt;bob@example.com&gt;<\/div>/);
+        assert.match((await sidecar.call('messageSource', { path: 'Junk', uid, wrap: false })).sourceDocument, /<div class="src nowrap">/);
+        // in the order asked for
+        const sorted = await sidecar.call('messages', { path: 'Junk', sort: 'subject', ascending: true });
+        assert.deepStrictEqual(
+            sorted.map(message => message.subject),
+            [...sorted.map(message => message.subject)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'accent' }))
+        );
+        await assert.rejects(sidecar.call('messages', { path: 'Junk', sort: 'colour' }), /Unknown sort colour/);
         const { bodystructure, structure, flat, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
         assert.match(bodystructure, /^\("TEXT" "PLAIN"/);
         assert.deepStrictEqual([structure.part, structure.type, structure.lines, structure.depth], ['1', 'text/plain', 1, 0]);

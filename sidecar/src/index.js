@@ -21,7 +21,17 @@ import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
-import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage, PREVIEW_RULES } from './messages.js';
+import {
+    summarize,
+    sortMessages,
+    parseMessage,
+    sourceDocument,
+    sourcePreDocument,
+    readAttachment,
+    readAttachments,
+    composeMessage,
+    PREVIEW_RULES
+} from './messages.js';
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
@@ -386,7 +396,11 @@ const methods = {
 
     deleteMailbox: params => server.control.deleteMailbox(params.path),
 
-    messages: params => (params.path === OUTBOX ? outbox.list() : server.control.listMessages(params.path, { raw: true })).map(summarize),
+    messages: params => {
+        const summaries = (params.path === OUTBOX ? outbox.list() : server.control.listMessages(params.path, { raw: true })).map(summarize);
+        // in the order of the folder without a sort, until every shell asks for one
+        return params.sort || params.ascending !== undefined ? sortMessages(summaries, params.sort, !!params.ascending) : summaries;
+    },
 
     // the number of messages in the Outbox, for the folder tree
     outboxStatus: () => ({ messages: outbox.messages.length, unseen: outbox.unseen() }),
@@ -418,7 +432,10 @@ const methods = {
         return parseMessage(message, !!params.remoteImages);
     },
 
-    messageSource: params => ({ sourceHtml: sourceDocument(messageOf(params.path, params.uid).raw) }),
+    messageSource: params => {
+        const { raw } = messageOf(params.path, params.uid);
+        return { sourceDocument: sourceDocument(raw, { wrap: params.wrap !== false }), sourceHtml: sourcePreDocument(raw) };
+    },
 
     // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
     messageStructure: params =>

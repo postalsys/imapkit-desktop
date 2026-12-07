@@ -3,7 +3,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
-import { previewDocument, parseMessage, safeFilename, summarize, findHistory, emlName, PREVIEW_RULES } from '../src/messages.js';
+import { previewDocument, parseMessage, safeFilename, summarize, findHistory, emlName, PREVIEW_RULES, sourceDocument, sortMessages } from '../src/messages.js';
+import { SORT_KEYS } from '../src/defaults.js';
 import { envelopeDetails } from '../src/outbox.js';
 
 describe('previewDocument', () => {
@@ -173,5 +174,81 @@ describe('the content rules of the preview', () => {
             JSON.stringify(PREVIEW_RULES.remoteImages),
             blocked.slice(0, -1) + ',{"action":{"type":"ignore-previous-rules"},"trigger":{"resource-type":["image"],"url-filter":"^https?://"}}]'
         );
+    });
+});
+
+describe('sourceDocument', () => {
+    const lines = html => [...html.matchAll(/<div class="l">(.*?)<\/div>/g)].map(match => match[1]);
+
+    it('gives every line a div of its own, the last line break starts none', () => {
+        const html = sourceDocument(Buffer.from('From: a\r\nSubject: b\r\n\r\nbody\r\n'));
+        assert.deepStrictEqual(lines(html), ['From: a', 'Subject: b', '', 'body']);
+        // CR and LF alone end a line too, a source without a last line break keeps its last line
+        assert.deepStrictEqual(lines(sourceDocument(Buffer.from('a\rb\nc'))), ['a', 'b', 'c']);
+        assert.deepStrictEqual(lines(sourceDocument(Buffer.from(''))), ['']);
+    });
+
+    it('keeps the text escaped', () => {
+        const html = sourceDocument(Buffer.from('From: <bob@example.com>\r\n\r\n<script>alert("&")</script></div><pre>\r\n'));
+        assert.deepStrictEqual(lines(html), [
+            'From: &lt;bob@example.com&gt;',
+            '',
+            '&lt;script&gt;alert(&quot;&amp;&quot;)&lt;/script&gt;&lt;/div&gt;&lt;pre&gt;'
+        ]);
+        assert.doesNotMatch(html, /<script|<pre/);
+        assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<div class="src'), 'the policy comes first');
+    });
+
+    it('numbers the lines with a counter in a gutter as wide as the highest number', () => {
+        const html = sourceDocument(Buffer.from('x\n'.repeat(120)));
+        assert.match(html, /counter-increment:l;content:counter\(l\)/);
+        assert.match(html, /\.src\{--g:3ch\}/);
+        assert.match(sourceDocument(Buffer.from('x')), /\.src\{--g:2ch\}/);
+    });
+
+    it('wraps long lines under a marker, or with wrap off keeps them on one row', () => {
+        assert.match(sourceDocument(Buffer.from('x')), /<div class="src"><div class="l">x<\/div><\/div>/);
+        assert.match(sourceDocument(Buffer.from('x'), { wrap: false }), /<div class="src nowrap">/);
+        assert.match(sourceDocument(Buffer.from('x')), /\.src \.l::after\{[^}]*background:url\("data:image\/svg\+xml,/);
+    });
+
+    it('takes the font of the shell from --mono and --mono-size', () => {
+        assert.match(sourceDocument(Buffer.from('x')), /font-family:var\(--mono,ui-monospace,monospace\);font-size:var\(--mono-size,12px\)/);
+    });
+});
+
+describe('sortMessages', () => {
+    const row = (uid, received, fromName, subject, size, flags = []) => ({ uid, received, fromName, from: '', subject, size, flags });
+    const rows = [
+        row(1, '2026-10-01T10:00:00.000Z', 'carol', 'Item 10', 300, ['\\Seen']),
+        row(2, '2026-10-03T10:00:00.000Z', 'Bob', 'item 9', 100, ['\\Flagged']),
+        row(3, '2026-10-02T10:00:00.000Z', 'alice', 'apple', 200, ['\\Seen', '\\Flagged']),
+        row(4, '2026-10-02T10:00:00.000Z', 'Bob', 'Hello', 200, ['\\Seen'])
+    ];
+    const uids = (sort, ascending) => sortMessages(rows, sort, ascending).map(message => message.uid);
+
+    it('sorts by every key the shells offer, from the highest value by default', () => {
+        assert.deepStrictEqual(uids(), [2, 4, 3, 1]);
+        assert.deepStrictEqual(uids('date', true), [1, 3, 4, 2]);
+        // names ignore case and compare numbers as numbers; ties go newest first, then by the higher UID
+        assert.deepStrictEqual(uids('sender', true), [3, 2, 4, 1]);
+        assert.deepStrictEqual(uids('subject', true), [3, 4, 2, 1]);
+        assert.deepStrictEqual(uids('size'), [1, 4, 3, 2]);
+        assert.deepStrictEqual(uids('flagged'), [2, 3, 4, 1]);
+        assert.deepStrictEqual(uids('flagged', true), [4, 1, 2, 3]);
+        assert.deepStrictEqual(uids('unread'), [2, 4, 3, 1]);
+        assert.deepStrictEqual(uids('unread', true), [4, 3, 1, 2]);
+        assert.deepStrictEqual(
+            rows.map(message => message.uid),
+            [1, 2, 3, 4],
+            'the list itself stays as it was'
+        );
+    });
+
+    it('knows every sort key of the shells and refuses others', () => {
+        for (const key of SORT_KEYS) {
+            assert.strictEqual(sortMessages(rows, key).length, 4);
+        }
+        assert.throws(() => sortMessages(rows, 'colour'), /Unknown sort colour/);
     });
 });

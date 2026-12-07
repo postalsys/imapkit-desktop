@@ -21,6 +21,9 @@ export const APPEARANCES = ['system', 'light', 'dark'];
 // where Messages shows the open message: beside the list, under it, or only in focus mode
 export const READING_PANES = ['right', 'bottom', 'off'];
 
+// the orders of the message list (the messages method's `sort`), the sort keys of shell/ui.toml
+export const SORT_KEYS = ['date', 'sender', 'subject', 'size', 'flagged', 'unread'];
+
 // preferences of the app, which apply at once: kept apart from the settings of the server (preferences.json,
 // setPreferences), as changing them restarts nothing
 export const DEFAULT_PREFERENCES = {
