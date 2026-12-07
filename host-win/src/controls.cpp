@@ -1,0 +1,210 @@
+// The controls of the sections, drawn as WinUI draws them: buttons (standard and accent), toggle switches, text fields
+// whose frame the form draws, labels and drop-downs. The buttons are owner-drawn, the switches are check boxes the
+// app paints, so screen readers and the keyboard take them as Windows' own
+#include "app.h"
+
+#include <algorithm>
+
+namespace {
+
+// the button's window is this much larger on every side than its face, for the focus ring around it
+constexpr int kRingSpace = 3;
+const wchar_t* const kKind = L"ImapKitDesktopKind";
+const wchar_t* const kHot = L"ImapKitDesktopHot";
+// the mouse gave the control the focus: no focus ring then, as Fluent's focus visuals
+const wchar_t* const kPointer = L"ImapKitDesktopPointer";
+
+int Px(HWND window, int pixels) {
+    return look::Scale(pixels, GetDpiForWindow(window));
+}
+
+HFONT FontOf(HWND window) {
+    return reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0));
+}
+
+// the hover and the pointer of a control, drawn again as they change
+LRESULT CALLBACK TrackProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    switch (message) {
+        case WM_MOUSEMOVE:
+            if (!GetPropW(hwnd, kHot)) {
+                SetPropW(hwnd, kHot, reinterpret_cast<HANDLE>(1));
+                TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
+                TrackMouseEvent(&track);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            break;
+        case WM_MOUSELEAVE:
+            RemovePropW(hwnd, kHot);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        case WM_LBUTTONDOWN:
+        case WM_KEYDOWN:
+        case WM_SETFOCUS: {
+            bool pointer = message == WM_LBUTTONDOWN || (message == WM_SETFOCUS && GetKeyState(VK_LBUTTON) < 0);
+            SetPropW(hwnd, kPointer, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(pointer)));
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        }
+        case WM_KILLFOCUS:
+        case WM_ENABLE:
+        case BM_SETCHECK:
+        case BM_SETSTATE:
+        case WM_SETTEXT:
+        case WM_UPDATEUISTATE:
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        case WM_NCDESTROY:
+            RemovePropW(hwnd, kHot);
+            RemovePropW(hwnd, kPointer);
+            RemovePropW(hwnd, kKind);
+            RemoveWindowSubclass(hwnd, TrackProc, 0);
+            break;
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
+look::ControlState StateOf(HWND control, bool pressed, bool focused) {
+    look::ControlState state;
+    state.disabled = !IsWindowEnabled(control);
+    state.hot = GetPropW(control, kHot) && !state.disabled;
+    state.pressed = pressed;
+    state.focus = focused && look::ShowsFocus(control) && !GetPropW(control, kPointer);
+    return state;
+}
+
+// what a control lies on, as its window paints it: the color of the brush of WM_CTLCOLORSTATIC
+COLORREF BackgroundOf(HWND control, HDC dc) {
+    auto brush = reinterpret_cast<HBRUSH>(SendMessageW(GetParent(control), WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(control)));
+    LOGBRUSH info = {};
+    if (brush && GetObjectW(brush, sizeof(info), &info)) {
+        return info.lbColor;
+    }
+    return look::Color(look::Role::Layer);
+}
+
+// a switch: a check box painted as WinUI's toggle switch
+LRESULT CALLBACK SwitchProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(hwnd, &paint);
+            RECT client;
+            GetClientRect(hwnd, &client);
+            {
+                look::Canvas canvas(dc, client, false, BackgroundOf(hwnd, dc));
+                bool on = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                bool pressed = (SendMessageW(hwnd, BM_GETSTATE, 0, 0) & BST_PUSHED) != 0;
+                look::DrawSwitch(canvas, client, on, StateOf(hwnd, pressed, GetFocus() == hwnd), FontOf(hwnd), GetDpiForWindow(hwnd));
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, SwitchProc, 0);
+            break;
+    }
+    // the button draws its new state at once, its own way: drawn again over it
+    LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+    if (message == BM_SETCHECK || message == BM_SETSTATE || message == WM_LBUTTONUP || message == WM_ENABLE || message == WM_SETFOCUS ||
+        message == WM_KILLFOCUS || message == WM_KEYUP) {
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+    return result;
+}
+
+HWND Make(HWND parent, const wchar_t* className, const std::wstring& text, DWORD style, int id, DWORD exStyle = 0) {
+    return CreateWindowExW(exStyle, className, text.c_str(), WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, parent,
+                           reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+}
+
+}  // namespace
+
+namespace ui {
+
+HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind) {
+    HWND button = Make(parent, L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, id);
+    SetPropW(button, kKind, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(kind) + 1));
+    SetWindowSubclass(button, TrackProc, 0, 0);
+    return button;
+}
+
+HWND Switch(HWND parent, const std::wstring& name, int id) {
+    HWND toggle = Make(parent, L"BUTTON", name, WS_TABSTOP | BS_AUTOCHECKBOX | BS_NOTIFY, id);
+    SetWindowSubclass(toggle, TrackProc, 0, 0);
+    SetWindowSubclass(toggle, SwitchProc, 0, 0);
+    return toggle;
+}
+
+HWND Field(HWND parent, int id, DWORD style) {
+    return Make(parent, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | style, id);
+}
+
+HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {
+    return Make(parent, L"STATIC", text, SS_NOPREFIX | style, id);
+}
+
+HWND Choice(HWND parent, int id) {
+    return Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
+}
+
+bool IsButton(HWND control) {
+    return GetPropW(control, kKind) != nullptr;
+}
+
+int ButtonWidth(HWND button) {
+    HDC dc = GetDC(button);
+    int words = look::TextWidth(dc, FontOf(button), GetWindowString(button));
+    ReleaseDC(button, dc);
+    return std::max(Px(button, 72), words + Px(button, 24)) + 2 * Px(button, kRingSpace);
+}
+
+int ButtonHeight(UINT dpi) {
+    return look::Scale(32 + 2 * kRingSpace, dpi);
+}
+
+int RingSpace(UINT dpi) {
+    return look::Scale(kRingSpace, dpi);
+}
+
+bool DrawButton(const DRAWITEMSTRUCT& item) {
+    auto kind = reinterpret_cast<INT_PTR>(GetPropW(item.hwndItem, kKind));
+    if (item.CtlType != ODT_BUTTON || !kind) {
+        return false;
+    }
+    HDC dc = item.hDC;
+    look::Canvas canvas(dc, item.rcItem, false, BackgroundOf(item.hwndItem, dc));
+    RECT face = item.rcItem;
+    int ring = Px(item.hwndItem, kRingSpace);
+    InflateRect(&face, -ring, -ring);
+    look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
+    look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, GetWindowString(item.hwndItem), FontOf(item.hwndItem),
+                     GetDpiForWindow(item.hwndItem), ring);
+    return true;
+}
+
+void FieldFrame(look::Canvas& canvas, HWND field, HWND parent) {
+    if (!IsWindowVisible(field)) {
+        return;
+    }
+    RECT box;
+    GetWindowRect(field, &box);
+    MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&box), 2);
+    UINT dpi = GetDpiForWindow(field);
+    // the field's words lie in the frame, a few pixels in from its edges
+    InflateRect(&box, look::Scale(8, dpi), look::Scale(6, dpi));
+    int radius = look::Scale(4, dpi);
+    bool enabled = IsWindowEnabled(field);
+    canvas.Fill(box, look::Argb(255, look::Color(look::Role::Field)), radius);
+    canvas.Stroke(box, look::Argb(255, look::Color(look::Role::FieldStroke)), radius);
+    // the lower edge: the accent and two pixels while it has the keyboard, as WinUI's text boxes
+    bool focused = GetFocus() == field;
+    COLORREF edge = focused ? look::Color(look::Role::Accent) : look::Color(look::Role::FieldEdge);
+    if (enabled) {
+        RECT bottom = {box.left + radius / 2, box.bottom - look::Scale(focused ? 2 : 1, dpi), box.right - radius / 2, box.bottom};
+        canvas.Fill(bottom, look::Argb(255, edge));
+    }
+}
+
+}  // namespace ui

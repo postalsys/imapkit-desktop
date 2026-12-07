@@ -35,6 +35,10 @@ add_executable(ImapKitDesktop WIN32
     src/main.cpp
     src/sidebar.cpp
     src/section.cpp
+    src/sections.cpp
+    src/controls.cpp
+    src/editor.cpp
+    src/connections.cpp
     src/look.cpp
     src/icons.cpp
     src/sidecar.cpp

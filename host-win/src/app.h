@@ -40,12 +40,33 @@ std::wstring JsonText(const json& value, const char* key);
 std::string JsonString(const json& value, const char* key);
 std::wstring GetWindowString(HWND hwnd);
 std::wstring ExeDirectory();
+// the value at a dotted path of the settings (`limits.appendLimit`), nullptr when it is missing or null
+const json* JsonAt(const json& root, const std::string& path);
+// sets the value at a dotted path, making the levels on the way
+void JsonSet(json& root, const std::string& path, const json& value);
+// a JSON value as words: a string as it is, anything else as JSON
+std::wstring JsonWords(const json& value);
+void CopyToClipboard(HWND owner, const std::wstring& text);
+// writes text as UTF-8, false on failure
+bool WriteTextFile(const std::wstring& file, const std::wstring& text);
 
 // ---- file dialogs (dialog.cpp) ----
 
 // the chosen file, empty when cancelled. `filter` is a GetOpenFileName filter ("Name\0*.ext\0")
 std::wstring OpenFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
 std::wstring SaveFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter, const wchar_t* extension, const std::wstring& name);
+
+// a field of EditDialog: its label, the key of its value, and the choices of a drop-down (value, words) instead of a
+// text field
+struct EditorField {
+    std::wstring label;
+    std::string key;
+    std::vector<std::pair<std::string, std::wstring>> choices;
+};
+// a modal form over `owner` with a field each: OK checks the values with `check`, which answers what is wrong (the
+// form stays open and says it) or nothing; true and the values when they were accepted (editor.cpp)
+bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
+                const std::function<std::wstring(const json&)>& check);
 
 // ---- the sidecar process (sidecar.cpp) ----
 
@@ -99,6 +120,15 @@ struct AppState {
     std::wstring detail;
     json preferences = json::object();
     std::string version;
+    // the saved settings, the ones the user has changed (applied with Restart, the restart bar), the defaults (Restore
+    // defaults) and ImapKit's quirk presets
+    json config = json::object();
+    json draft = json::object();
+    json defaults = json::object();
+    json quirks = json::array();
+    // where the server listens and what to enter in an email client (the overview method)
+    json overview;
+    bool Changed() const { return draft != config; }
     // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
     int openSessions = 0;
     int outboxUnread = 0;
@@ -108,6 +138,16 @@ struct AppState {
 const wchar_t* StateLabel(ServerState state);
 // the count a sidebar row shows after its title, by the name of its badge (gen::SectionInfo::badge), 0 for none
 int BadgeCount(const AppState& state, const char* badge);
+
+// what the sections ask of the app (main.cpp)
+const AppState& TheState();
+// a setting changed in a form: the draft keeps it until Restart
+void EditSetting(const std::string& key, const json& value);
+void DiscardChanges();
+void RunCommand(gen::Command command);
+// a failed request in a message box
+void ReportError(const std::string& error);
+HWND MainWindow();
 
 // ---- the notification area icon (tray.cpp) ----
 
@@ -134,8 +174,34 @@ struct Fonts {
     HFONT text = nullptr;
     HFONT semibold = nullptr;
     HFONT title = nullptr;
+    // the sections' forms: rows' titles and controls (Segoe UI 10.5 pt), the groups' headings, the protocol log
+    HFONT body = nullptr;
+    HFONT heading = nullptr;
+    HFONT mono = nullptr;
     UINT dpi = 96;
 };
+
+// ---- the controls of the sections (controls.cpp) ----
+
+namespace ui {
+// WinUI's button, owner-drawn: standard or accent
+HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind = look::ButtonKind::Standard);
+// WinUI's toggle switch: a check box the app paints; `name` is what screen readers read
+HWND Switch(HWND parent, const std::wstring& name, int id);
+// a text field without a frame, its window draws the frame around it (FieldFrame)
+HWND Field(HWND parent, int id, DWORD style = 0);
+HWND Label(HWND parent, const std::wstring& text, int id, DWORD style = SS_LEFT);
+HWND Choice(HWND parent, int id);
+bool IsButton(HWND control);
+// a button's width for its words, and the height of every button, with the room of the focus ring
+int ButtonWidth(HWND button);
+int ButtonHeight(UINT dpi);
+int RingSpace(UINT dpi);
+// WM_DRAWITEM of a button made by Button, false for other controls
+bool DrawButton(const DRAWITEMSTRUCT& item);
+// the frame of a text field, a few pixels around it, painted by the window it lies on
+void FieldFrame(look::Canvas& canvas, HWND field, HWND parent);
+}  // namespace ui
 
 // control ids, also used by the UI test (scripts/ui-e2e.ps1)
 enum ControlId {
@@ -146,7 +212,14 @@ enum ControlId {
     IDC_SECTION = 400,   // the section on the right
     IDC_TITLE = 401,     // its title
     IDC_SUBTITLE = 402,  // what it is for
-    IDC_BODY = 403,      // its content (Phase 1: that it is being built)
+    IDC_BODY = 403,      // the words of a section still being built
+    IDC_RESTART = 410,   // the restart bar's Restart
+    IDC_DISCARD = 411,   // and Discard
+    IDC_BAR_TEXT = 412,  // its words
+    IDC_SESSIONS = 420,  // Connections: the sessions
+    IDC_LOG = 421,       // the protocol log
+    IDC_COUNTERS = 422,  // the IMAP counters
+    IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 
 // The sidebar (sidebar.cpp): the server's state with Start or Stop, then the sections in their groups, drawn as File
@@ -213,23 +286,127 @@ private:
     int iconSize_ = 0;
 };
 
-// The selected section (section.cpp): its title, what it is for, and its content on the layer over Mica
+class ConnectionsView;
+
+// The selected section (section.cpp): the restart bar while the settings changed, its title, what it is for, and its
+// content on the layer: the settings forms (sections.cpp builds them into it), Connections, or that it is being built.
+// The forms are groups of rows on cards, as Windows 11 Settings shows settings
 class SectionView {
 public:
+    // a row of a card: its title, a line under it, its controls on the right; a heading inside the card, or a note
+    enum class RowKind { Normal, Heading, Note };
+    struct Row {
+        RowKind kind = RowKind::Normal;
+        HWND title = nullptr;
+        HWND description = nullptr;
+        std::vector<HWND> controls;
+        // shows the draft's values again (the rows of the settings table)
+        std::function<void()> refresh;
+        // the title in the headings' font (the server's state)
+        bool strong = false;
+        int top = 0;
+    };
+    // a group: its heading with buttons beside it, a line under it, and its rows on a card. A group with `build` makes
+    // its rows again whenever `signature` gives something else
+    struct Group {
+        HWND heading = nullptr;
+        HWND description = nullptr;
+        std::vector<HWND> accessory;
+        std::vector<Row> rows;
+        std::function<std::string()> signature;
+        std::function<void(Group&)> build;
+        std::string built;
+        RECT card = {};
+    };
+
     void Create(HWND parent);
     void SetFonts(const Fonts& fonts);
     void Show(gen::Section section);
+    gen::Section Shown() const { return section_; }
     void Layout(const RECT& area);
+    // the state changed: the rows show it, the groups whose data changed are made again (once the messages before it
+    // are done, so no control goes away while it is handling a click)
+    void Refresh();
     HWND hwnd() const { return hwnd_; }
+    const Fonts& fonts() const { return fonts_; }
+
+    // for the builders (sections.cpp)
+    Group& AddGroup(const std::wstring& title, const std::wstring& description);
+    // a control id whose notifications go to `handler` with their code
+    int Handle(std::function<void(int code)> handler);
+    // a row of `group` with its title, its line and its controls (made with this window as their parent)
+    Row& AddRow(Group& group, RowKind kind, const std::wstring& title, const std::wstring& description, std::vector<HWND> controls);
+    // the width a control takes in a row, at 96 DPI; buttons and labels measure themselves
+    void SetWidth(HWND control, int width);
+    // the color a label's words are drawn in
+    void SetInk(HWND label, look::Role role);
+    // asks the sidecar, the reply goes to `done` while the section shows; then the section is refreshed
+    void Ask(const std::string& method, const json& params, std::function<void(const json&)> done);
+    // data the custom groups asked the sidecar for (accounts, extensions, oauthView), kept while the section shows
+    json cache = json::object();
 
 private:
+    void Clear();
+    void DestroyRows(Group& group);
     void LayoutChildren();
+    void Paint(HDC dc, const RECT& area);
+    void Scroll(int to);
+    void EnsureVisible(HWND control);
+    LRESULT ControlColor(UINT message, HDC dc, HWND control);
     int Px(int pixels) const { return look::Scale(pixels, fonts_.dpi); }
+    int WidthOf(HWND control) const;
     static LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 
     HWND hwnd_ = nullptr;
     HWND title_ = nullptr;
     HWND subtitle_ = nullptr;
     HWND body_ = nullptr;
+    HWND barText_ = nullptr;
+    HWND restart_ = nullptr;
+    HWND discard_ = nullptr;
+    RECT bar_ = {};
     Fonts fonts_;
+    gen::Section section_ = gen::Section::Overview;
+    std::vector<std::unique_ptr<Group>> groups_;
+    std::map<int, std::function<void(int)>> handlers_;
+    std::map<HWND, int> widths_;
+    std::map<HWND, look::Role> inks_;
+    std::vector<HWND> fields_;
+    std::unique_ptr<ConnectionsView> connections_;
+    int nextId_ = IDC_FIRST_DYNAMIC;
+    int scroll_ = 0;
+    int contentHeight_ = 0;
+    bool refreshPosted_ = false;
+    // which Show the replies of Ask belong to
+    int generation_ = 0;
+};
+
+// builds the content of a section into the view: its forms from gen::kPages, the custom groups (sections.cpp); false
+// for a section without forms
+bool BuildSection(SectionView& view, gen::Section section);
+
+// ---- Connections (connections.cpp) ----
+
+// the sessions and the protocol log, fed by the sidecar's session and trace events, kept while other sections show
+void ConnectionsSession(const json& data);
+void ConnectionsTrace(const json& data);
+
+class ConnectionsView {
+public:
+    ConnectionsView(HWND parent, const Fonts& fonts);
+    ~ConnectionsView();
+    void Layout(const RECT& area);
+    void SetFonts(const Fonts& fonts);
+    // the store or the look changed: the list and the log again
+    void Refresh();
+    // WM_COMMAND and WM_NOTIFY of its controls, which lie on the section's window
+    bool Command(int id, int code);
+    bool Notify(NMHDR* header, LRESULT& result);
+    // the cards the list and the log lie on, and the fields, which the section's window paints
+    std::vector<RECT> Cards() const;
+    std::vector<HWND> Fields() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };

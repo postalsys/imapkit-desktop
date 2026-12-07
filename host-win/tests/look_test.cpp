@@ -31,6 +31,17 @@ void Mode(bool dark) {
     Check(Contrast(gray, layer) >= 4.5, dark ? "dark: gray text on the layer" : "gray text on the layer");
     Check(Contrast(gray, mica) >= 4.5, dark ? "dark: gray text on Mica" : "gray text on Mica");
 
+    // a card of rows: its words read on it, it and its fields stand apart from the layer, the field's lower edge shows
+    COLORREF card = dark ? dark::kCard : light::kCard;
+    COLORREF field = dark ? dark::kField : light::kField;
+    Check(Contrast(text, card) >= 7 && Contrast(gray, card) >= 4.5, dark ? "dark: words on a card" : "words on a card");
+    Check(Contrast(text, field) >= 7 && Contrast(gray, field) >= 4.5, dark ? "dark: words in a field" : "words in a field");
+    Check(card != layer && (dark ? dark::kCardStroke : light::kCardStroke) != card, dark ? "dark: a card shows on the layer" : "a card shows on the layer");
+    Check(Contrast(dark ? dark::kFieldEdge : light::kFieldEdge, field) >= 3, dark ? "dark: a field's lower edge shows" : "a field's lower edge shows");
+    Check(Contrast(dark ? kErrorDark : kErrorLight, card) >= 4.5, dark ? "dark: error words on a card" : "error words on a card");
+    // the restart bar: its words read on the accent's tint
+    COLORREF note = NoteTint(accent, layer, dark);
+    Check(Contrast(text, note) >= 7 && note != layer, dark ? "dark: words on the restart bar" : "words on the restart bar");
     // the layer stands apart from Mica, and its edge from both
     Check(layer != mica, dark ? "dark: the layer differs from Mica" : "the layer differs from Mica");
     Check(stroke != layer && stroke != mica, dark ? "dark: the layer's edge shows" : "the layer's edge shows");
