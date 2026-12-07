@@ -1,6 +1,6 @@
 //! The web views of the message previews and sources, locked down: no JavaScript, no developer tools, no new
-//! windows, nothing loaded from anywhere but the document itself and data: (content rules, compiled once; a
-//! message's pictures from the internet only after Show pictures), no navigation away from the document (links open
+//! windows, nothing loaded from anywhere but the document itself and data: (the sidecar's content rules of hello,
+//! compiled once; a message's pictures from the internet only after Show pictures), no navigation away from the document (links open
 //! in the browser), and a context menu with copying only. The sidecar's documents carry a CSP of their own as well.
 
 use std::cell::RefCell;
@@ -8,9 +8,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use serde_json::Value;
 use webkit::prelude::*;
-
-use crate::mail::content_rules;
 
 /// The compiled content rules: every load blocked, and the same with http(s) images let in
 #[derive(Default)]
@@ -24,22 +23,26 @@ struct Filters {
 thread_local! {
     /// One network session for every view, kept in memory only
     static SESSION: webkit::NetworkSession = webkit::NetworkSession::new_ephemeral();
-    static FILTERS: Rc<RefCell<Filters>> = {
-        let filters: Rc<RefCell<Filters>> = Rc::default();
-        compile(&filters);
-        filters
-    };
+    /// the rules, compiled once hello gave them; views shown before that wait
+    static FILTERS: Rc<RefCell<Filters>> = Rc::default();
 }
 
-/// Compiles both rule lists into WebKit's store in the cache folder
-fn compile(filters: &Rc<RefCell<Filters>>) {
+/// Compiles the preview rules of hello (`{ blocked, remoteImages }`) into WebKit's store in the cache folder
+pub fn compile(preview_rules: &Value) {
+    let filters = FILTERS.with(Clone::clone);
     let dir = glib::user_cache_dir().join("imapkit-desktop").join("content-rules");
     let _ = std::fs::create_dir_all(&dir);
     let store = webkit::UserContentFilterStore::new(&dir.to_string_lossy());
     for pictures in [false, true] {
-        let rules = glib::Bytes::from_owned(content_rules(pictures).into_bytes());
+        let key = if pictures { "remoteImages" } else { "blocked" };
+        let Some(list) = preview_rules.get(key) else {
+            // without the rules nothing is shown: a document's loads would not be blocked
+            eprintln!("hello gave no {key} content rules");
+            continue;
+        };
+        let rules = glib::Bytes::from_owned(list.to_string().into_bytes());
         let name = if pictures { "pictures" } else { "blocked" };
-        let filters = Rc::downgrade(filters);
+        let filters = Rc::downgrade(&filters);
         store.save(name, &rules, gio::Cancellable::NONE, move |compiled| {
             let Some(filters) = filters.upgrade() else { return };
             match compiled {
@@ -105,8 +108,9 @@ pub fn background() -> gdk::RGBA {
 pub struct DocumentView {
     pub view: webkit::WebView,
     manager: webkit::UserContentManager,
-    /// set when the last document finished loading (the UI test waits for it)
+    /// set when the last document finished loading, and how many documents were shown (the UI test waits for them)
     pub loaded: Rc<std::cell::Cell<bool>>,
+    pub shown: Rc<std::cell::Cell<u64>>,
 }
 
 impl DocumentView {
@@ -132,13 +136,19 @@ impl DocumentView {
         view.connect_load_changed(move |_, event| {
             finished.set(event == webkit::LoadEvent::Finished);
         });
-        DocumentView { view, manager, loaded }
+        DocumentView {
+            view,
+            manager,
+            loaded,
+            shown: Rc::default(),
+        }
     }
 
     /// Shows a document of the sidecar; `pictures` lets in its images from the internet
     pub fn show(&self, html: &str, pictures: bool) {
         self.view.set_background_color(&background());
         self.loaded.set(false);
+        self.shown.set(self.shown.get() + 1);
         let view = self.view.clone();
         let manager = self.manager.clone();
         let html = html.to_string();

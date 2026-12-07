@@ -9,7 +9,7 @@ public enum Section: CaseIterable, Sendable {
 }
 
 public enum Command: CaseIterable, Sendable {
-    case startServer, restartServer, stopServer, importMailboxes, exportMailboxes, resetMailboxes, settings, quit, messagesAsSent, checkUpdates, thirdPartyNotices, about
+    case startServer, restartServer, stopServer, importMailboxes, exportMailboxes, resetMailboxes, settings, quit, messagesAsSent, readingPaneRight, readingPaneBottom, readingPaneOff, showFolders, focusMessage, checkUpdates, thirdPartyNotices, about
 }
 
 public enum Menu: CaseIterable, Sendable {
@@ -113,6 +113,11 @@ public let commands: [CommandInfo] = [
     CommandInfo(id: .settings, name: "settings", label: "Settings\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "comma")),
     CommandInfo(id: .quit, name: "quit", label: "Quit ImapKit Desktop", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "Q")),
     CommandInfo(id: .messagesAsSent, name: "messages_as_sent", label: "Show messages as sent", accessKey: "M", submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: true, checkPreference: "messagesAsSent", checkValue: "true", needs: nil, key: nil),
+    CommandInfo(id: .readingPaneRight, name: "reading_pane_right", label: "Right", accessKey: nil, submenuAccessKey: "R", menu: .view, submenu: "Reading pane", separatorBefore: true, checkPreference: "readingPane", checkValue: "right", needs: nil, key: nil),
+    CommandInfo(id: .readingPaneBottom, name: "reading_pane_bottom", label: "Bottom", accessKey: nil, submenuAccessKey: "R", menu: .view, submenu: "Reading pane", separatorBefore: false, checkPreference: "readingPane", checkValue: "bottom", needs: nil, key: nil),
+    CommandInfo(id: .readingPaneOff, name: "reading_pane_off", label: "Off", accessKey: nil, submenuAccessKey: "R", menu: .view, submenu: "Reading pane", separatorBefore: false, checkPreference: "readingPane", checkValue: "off", needs: nil, key: nil),
+    CommandInfo(id: .showFolders, name: "show_folders", label: "Show folders", accessKey: nil, submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: false, checkPreference: "showFolders", checkValue: "true", needs: nil, key: nil),
+    CommandInfo(id: .focusMessage, name: "focus_message", label: "Focus on message", accessKey: nil, submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .checkUpdates, name: "check_updates", label: "Check for updates\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .thirdPartyNotices, name: "third_party_notices", label: "Third-party notices", accessKey: nil, submenuAccessKey: nil, menu: .help, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .about, name: "about", label: "About ImapKit Desktop", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),

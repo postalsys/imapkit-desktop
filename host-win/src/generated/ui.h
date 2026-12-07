@@ -7,7 +7,7 @@ namespace gen {
 
 enum class Group { Server, Activity, Tools };
 enum class Section { Overview, Accounts, Extensions, Limits, Faults, Smtp, Oauth, Rest, Connections, Messages, Client };
-enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, CheckUpdates, ThirdPartyNotices, About };
+enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, CheckUpdates, ThirdPartyNotices, About };
 enum class Menu { None, File, View, Help, App };
 enum class RowKind { Toggle, Port, OptionalPort, Number, Text, Choice };
 
@@ -108,6 +108,11 @@ inline constexpr CommandInfo kCommands[] = {
     {Command::AppearanceLight, "appearance_light", L"Light", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "light", nullptr, {false, false, nullptr}},
     {Command::AppearanceDark, "appearance_dark", L"Dark", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "dark", nullptr, {false, false, nullptr}},
     {Command::MessagesAsSent, "messages_as_sent", L"Show messages as sent", "M", nullptr, Menu::View, nullptr, true, "messagesAsSent", "true", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneRight, "reading_pane_right", L"Right", nullptr, "R", Menu::View, L"Reading pane", true, "readingPane", "right", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneBottom, "reading_pane_bottom", L"Bottom", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "bottom", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneOff, "reading_pane_off", L"Off", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "off", nullptr, {false, false, nullptr}},
+    {Command::ShowFolders, "show_folders", L"Show folders", nullptr, nullptr, Menu::View, nullptr, false, "showFolders", "true", nullptr, {false, false, nullptr}},
+    {Command::FocusMessage, "focus_message", L"Focus on message", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ThirdPartyNotices, "third_party_notices", L"Third-party notices", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::About, "about", L"About ImapKit Desktop", nullptr, nullptr, Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},

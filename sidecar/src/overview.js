@@ -33,7 +33,9 @@ const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${
  * @param {Object} status The status of the server, `{ running, host, imapPort, ... }`
  * @param {Object} [options] `{ pending, applied, hostname }`: `config` waits for a restart, `applied` is the settings
  *   the server runs with, `hostname` for tests
- * @return {Object} `{ clientSettings: [{ id, title, pending?, rows: [{ id, label, value, pending?, note? }] }], text }`
+ * @return {Object} `{ accounts, account, clientSettings: [{ id, title, pending?, rows: [{ id, label, value, pending?, note? }] }], text }`:
+ *   `accounts` the user names of the test accounts, `account` the one whose user name and password the Account group
+ *   shows (`options.account` when it is one of them, else the first)
  */
 export function overview(config, status, options = {}) {
     const running = !!status.running;
@@ -53,14 +55,23 @@ export function overview(config, status, options = {}) {
 
     // while the server runs, the client settings are what it listens on now; a setting that changes at the restart
     // shows as `pending` on its row (the value after the restart), a group that only comes with it as pending
-    const settingsNow = groupsOf(running ? options.applied || config : config, ports(running));
-    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false))) : settingsNow;
+    const users = config.users || [];
+    const chosen = users.find(user => user.username === options.account) || users[0];
+    const account = chosen ? chosen.username : null;
+    const settingsNow = groupsOf(running ? options.applied || config : config, ports(running), account);
+    let clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false), account)) : settingsNow;
+    // an account picked that only the unsaved settings have: its group comes with the restart, it renames no other
+    const applied = (options.applied && options.applied.users) || users;
+    if (running && options.pending && options.account === account && !applied.some(user => user.username === account)) {
+        const added = groupsOf(config, ports(false), account).find(group => group.id === 'account');
+        clientSettings = clientSettings.map(group => (group.id === 'account' ? { ...added, pending: true } : group));
+    }
 
     const text = clientSettings
         .filter(group => !group.pending)
         .map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n'))
         .join('\n\n');
-    return { clientSettings, text };
+    return { accounts: users.map(user => user.username), account, clientSettings, text };
 }
 
 /**
@@ -68,11 +79,13 @@ export function overview(config, status, options = {}) {
  *
  * @param {Object} config The settings (users, smtp.requireAuth)
  * @param {Object} p The client host, the ports and the OAuth issuer, `{ host, imap, imaps, smtp, issuer }`
+ * @param {String|null} account The user name of the account the Account group shows, the first one when it is gone
  * @return {Array} `[{ id, title, rows: [{ id, label, value }] }]`
  */
-function groupsOf(config, p) {
+function groupsOf(config, p, account) {
     const { host, imap, imaps, smtp, issuer } = p;
-    const user = (config.users || [])[0];
+    const users = config.users || [];
+    const user = users.find(other => other.username === account) || users[0];
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
     return [
         {
