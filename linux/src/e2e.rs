@@ -144,8 +144,11 @@ impl Test {
             .collect()
     }
 
+    /// A mapped label has the text (no-break spaces read as spaces)
     fn shows(&self, text: &str) -> bool {
-        self.texts().iter().any(|label| label.contains(text))
+        self.texts()
+            .iter()
+            .any(|label| label.replace('\u{a0}', " ").contains(text))
     }
 
     /// Overview: where it listens, the client settings, a changed port with the restart bar, Restart
@@ -622,6 +625,10 @@ impl Test {
         }
         self.wait("two messages selected show as such", || {
             self.shows("2 messages selected")
+        })
+        .await;
+        self.wait("several messages keep the bar with what applies to them all", || {
+            self.messages_view().is_some_and(|view| view.multi_bar_shown())
         })
         .await;
         self.shot("linux-light-messages-multi").await;
@@ -1279,6 +1286,10 @@ impl Test {
             self.messages_view().is_some_and(|view| view.narrow_reader.get())
         })
         .await;
+        self.check(
+            self.messages_view().is_some_and(|view| view.narrow_bar_keeps_words()),
+            "a narrow reading pane keeps the switcher's words, Flag goes into More",
+        );
         self.shot("linux-dark-narrow-messages-reader").await;
         if let Some(view) = self.messages_view() {
             view.go_back();
