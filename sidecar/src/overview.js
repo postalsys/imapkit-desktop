@@ -59,7 +59,13 @@ export function overview(config, status, options = {}) {
     const chosen = users.find(user => user.username === options.account) || users[0];
     const account = chosen ? chosen.username : null;
     const settingsNow = groupsOf(running ? options.applied || config : config, ports(running), account);
-    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false), account)) : settingsNow;
+    let clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false), account)) : settingsNow;
+    // an account picked that only the unsaved settings have: its group comes with the restart, it renames no other
+    const applied = (options.applied && options.applied.users) || users;
+    if (running && options.pending && options.account === account && !applied.some(user => user.username === account)) {
+        const added = groupsOf(config, ports(false), account).find(group => group.id === 'account');
+        clientSettings = clientSettings.map(group => (group.id === 'account' ? { ...added, pending: true } : group));
+    }
 
     const text = clientSettings
         .filter(group => !group.pending)

@@ -93,6 +93,16 @@ describe('overview', () => {
         const pending = overview(changed, running, { pending: true, applied: config, account: 'bob' });
         const password = pending.clientSettings.find(group => group.id === 'account').rows.find(row => row.id === 'password');
         assert.deepEqual([password.value, password.pending], ['b2', 'new']);
+        // an account only the unsaved settings have shows as coming with the restart
+        const added = { ...config, users: [...config.users, { username: 'carol', password: 'c3' }] };
+        const carol = overview(added, running, { pending: true, applied: config, account: 'carol' });
+        const group = carol.clientSettings.find(other => other.id === 'account');
+        assert.equal(group.pending, true);
+        assert.deepEqual(
+            group.rows.map(row => row.value),
+            ['carol', 'c3']
+        );
+        assert.doesNotMatch(carol.text, /carol/);
     });
 
     it('marks the SMTP login row as a note, not a value to copy', () => {
