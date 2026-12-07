@@ -94,12 +94,16 @@ final class UITest {
         field.window?.makeFirstResponder(nil)
     }
 
-    /// Overview: where it listens, the client settings, a changed port with the restart bar, Restart
+    /// Overview: the client settings first, no Status group (the sidebar has the state), a changed port with the
+    /// restart bar, Restart
     func overview(_ window: NSWindow) async {
         app.mainWindow.select(.overview)
         await wait("Overview lists the client settings") { text(in: window.contentView!).contains("testuser") }
         let port = app.state.status["imapPort"] as? Int ?? 0
-        check(text(in: window.contentView!).contains("127.0.0.1:\(port)"), "Overview shows where IMAP listens")
+        check(text(in: window.contentView!).contains(String(port)), "the client settings show the IMAP port")
+        let headings = text(in: window.contentView!)
+        check(headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
+        check(!headings.contains("Status"), "Overview has no Status group")
         guard let imap = field("IMAP port", in: window) else {
             check(false, "Overview has the IMAP port field")
             return
@@ -187,6 +191,8 @@ final class UITest {
         app.mainWindow.select(.client)
         let session = { self.views(NSTextView.self, in: window.contentView!).first?.string ?? "" }
         await wait("the IMAP preset fills host and port") { text(in: window.contentView!).contains(String(app.state.status["imapPort"] as? Int ?? -1)) || views(NSTextField.self, in: window.contentView!).contains { $0.stringValue == String(app.state.status["imapPort"] as? Int ?? -1) } }
+        check(views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.keyEquivalent == "\r", "Connect is the default button")
+        check(views(NSTextView.self, in: window.contentView!).first?.string == Words.clientEmpty, "an empty session says what to do")
         views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.performClick(nil)
         await wait("the server greets the client") { session().contains("S: * OK") }
         guard let command = views(NSTextField.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "Command" }) else {
@@ -318,34 +324,36 @@ final class UITest {
         check(text(in: view.reader.view).contains("RCPT TO: testuser@example.com, hidden@example.com"), "the header shows the SMTP envelope with the Bcc")
         check(text(in: view.reader.view).contains("Logged in as: testuser"), "the header shows who logged in")
         await shot(window, "mac-light-messages-outbox")
+        // Source and Structure switch the reading pane, no sheet
+        let sourceLoads = view.reader.sourcePreview.finishedLoads
         view.showSource()
-        await wait("Source opens a sheet") { window.attachedSheet != nil }
-        if let sheet = window.attachedSheet {
-            let source = { self.views(WKWebView.self, in: sheet.contentView!).first }
-            await wait("the source loads") { source().map { !$0.isLoading && $0.url != nil } == true }
-            await shot(sheet, "mac-light-messages-source")
-            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Close" }?.performClick(nil)
-            await wait("Close closes the source") { window.attachedSheet == nil }
+        await wait("Source shows in the reading pane") {
+            view.reader.mode == .source && !view.reader.sourcePreview.view.isHidden && view.reader.sourcePreview.finishedLoads > sourceLoads
         }
+        check(window.attachedSheet == nil, "Source opens no sheet")
+        check(view.reader.modeSwitcher.selectedSegment == ReaderMode.source.rawValue, "the switcher says Source")
+        await shot(window, "mac-light-messages-source")
         view.showStructure()
-        await wait("Structure opens a sheet") { window.attachedSheet != nil }
-        if let sheet = window.attachedSheet {
-            check(text(in: sheet.contentView!).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
-            await shot(sheet, "mac-light-messages-structure")
-            if let switcher = views(NSSegmentedControl.self, in: sheet.contentView!).first {
-                switcher.selectedSegment = 1
-                _ = switcher.target?.perform(switcher.action)
-                await pause(0.3)
-                check(text(in: sheet.contentView!).contains("Subject"), "Headers lists the header fields")
-                switcher.selectedSegment = 2
-                _ = switcher.target?.perform(switcher.action)
-                await pause(0.3)
-                let list = views(NSTextView.self, in: sheet.contentView!).map(\.string).joined()
-                check(list.contains("\"TEXT\" \"HTML\""), "BODYSTRUCTURE shows the list a FETCH sends")
-            }
-            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Close" }?.performClick(nil)
-            await wait("Close closes the structure") { window.attachedSheet == nil }
+        let structure = view.reader.structure
+        await wait("Structure shows in the reading pane") {
+            view.reader.mode == .structure && !structure.view.isHidden && structure.outline.numberOfRows > 0
         }
+        check(text(in: structure.view).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
+        check(text(in: view.reader.view).contains("Copy BODYSTRUCTURE"), "Copy BODYSTRUCTURE is in the pane's bar")
+        await shot(window, "mac-light-messages-structure")
+        structure.switcher.selectedSegment = 1
+        structure.switchTab()
+        await pause(0.3)
+        check(text(in: structure.view).contains("Subject"), "Headers lists the header fields")
+        structure.switcher.selectedSegment = 2
+        structure.switchTab()
+        await pause(0.3)
+        let list = views(NSTextView.self, in: structure.view).map(\.string).joined()
+        check(list.contains("\"TEXT\" \"HTML\""), "BODYSTRUCTURE shows the list a FETCH sends")
+        structure.switcher.selectedSegment = 0
+        structure.switchTab()
+        view.reader.setMode(.message)
+        await wait("Message shows the message again") { view.reader.mode == .message && !view.reader.preview.view.isHidden }
         view.openFolder("INBOX")
         await wait("back in the INBOX") { row(welcome) != nil }
 
@@ -420,6 +428,12 @@ final class UITest {
             for section in Section.allCases {
                 app.mainWindow.select(section)
                 check(window.title == sections.first { $0.id == section }!.title, "\(section) is shown")
+                if section == .connections, let table = views(NSTableView.self, in: window.contentView!).first {
+                    await pause(0.3)
+                    let closed = app.connections.ordered.filter { $0.closed && $0.kind == "imap" }.count
+                    check(closed >= 2 && table.rows(in: table.visibleRect).length >= app.connections.ordered.count,
+                          "the list shows every session, the closed IMAP ones too")
+                }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
             }
             app.mainWindow.select(.overview)

@@ -1,13 +1,21 @@
-// The reading pane of Messages: the header (the sender with its initials, the date, the subject, To and Cc; for a
-// message of the Outbox the SMTP envelope, Bcc recipients included), the bar while pictures from the internet are
-// blocked, the attachments with Save and Save all, and the message in the locked-down preview (Preview.swift). Also
-// the sheets of the section: New message and the message source.
+// The reading pane of Messages. A switcher at its top shows the message, its Structure (Structure.swift) or its
+// Source. The message: the header (the sender with its initials, the date, the subject, To and Cc; for a message of
+// the Outbox the SMTP envelope, Bcc recipients included), the bar while pictures from the internet are blocked, the
+// attachments with Save and Save all, and the message in the locked-down preview (Preview.swift); the source shows in
+// a preview of its own. Also the sheet of the section: New message.
 import AppKit
+
+/// What the reading pane shows of the open message
+enum ReaderMode: Int {
+    case message, structure, source
+}
 
 @MainActor
 final class MessageReader: NSObject {
     let view = NSView()
     let preview = MessagePreview()
+    let structure = StructureView()
+    let sourcePreview = MessagePreview()
     weak var owner: MessagesView?
     private unowned let app: AppController
 
@@ -15,6 +23,16 @@ final class MessageReader: NSObject {
     private(set) var uid: Int?
     private var path = ""
     private var message: [String: Any] = [:]
+    /// Message, Structure or Source; it stays while other messages open
+    private(set) var mode = ReaderMode.message
+    let modeSwitcher = NSSegmentedControl(labels: ["Message", "Structure", "Source"], trackingMode: .selectOne, target: nil, action: nil)
+    private let modeBar = NSView()
+    private let copyBodystructure = NSButton(title: "Copy BODYSTRUCTURE", target: nil, action: nil)
+    /// keeps the switcher clear of Copy BODYSTRUCTURE, only while that shows
+    private var clearOfCopy: NSLayoutConstraint?
+    /// the message whose structure and source are shown, so a switch back and forth loads them once
+    private var structureOf: (String, Int)?
+    private var sourceOf: (String, Int)?
 
     private let emptyLabel = NSTextField(labelWithString: "No message selected")
     private let content = NSStackView()
@@ -90,6 +108,45 @@ final class MessageReader: NSObject {
         attachmentsBar.setAccessibilityRole(.group)
         attachmentsBar.setAccessibilityLabel("Attachments")
 
+        modeSwitcher.target = self
+        modeSwitcher.action = #selector(modeChanged)
+        modeSwitcher.selectedSegment = 0
+        modeSwitcher.setAccessibilityLabel("Show")
+        modeSwitcher.setToolTip("The message as a reader sees it", forSegment: 0)
+        modeSwitcher.setToolTip("The parts, header fields and BODYSTRUCTURE as IMAP describes them", forSegment: 1)
+        modeSwitcher.setToolTip("The raw message as the server stores it", forSegment: 2)
+        copyBodystructure.bezelStyle = .push
+        copyBodystructure.controlSize = .small
+        copyBodystructure.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        copyBodystructure.toolTip = "Copy the BODYSTRUCTURE as a FETCH sends it"
+        copyBodystructure.onClick { [weak self] in
+            guard let self else { return }
+            copyToClipboard(self.structure.bodystructure)
+            self.copyBodystructure.flash(Words.copied, restore: "Copy BODYSTRUCTURE")
+        }
+        clearOfCopy = copyBodystructure.leadingAnchor.constraint(greaterThanOrEqualTo: modeSwitcher.trailingAnchor, constant: 8)
+        let modeLine = SeparatorLine()
+        for item in [modeSwitcher, copyBodystructure, modeLine] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            modeBar.addSubview(item)
+        }
+        // the switcher is centered, and moves left for Copy BODYSTRUCTURE when the pane is narrow
+        let centered = modeSwitcher.centerXAnchor.constraint(equalTo: modeBar.centerXAnchor)
+        centered.priority = .defaultLow
+        copyBodystructure.setContentCompressionResistancePriority(.required, for: .horizontal)
+        modeSwitcher.controlSize = .small
+        NSLayoutConstraint.activate([
+            modeSwitcher.topAnchor.constraint(equalTo: modeBar.topAnchor, constant: 8),
+            centered,
+            modeSwitcher.leadingAnchor.constraint(greaterThanOrEqualTo: modeBar.leadingAnchor, constant: 10),
+            copyBodystructure.centerYAnchor.constraint(equalTo: modeSwitcher.centerYAnchor),
+            copyBodystructure.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor, constant: -10),
+            modeLine.topAnchor.constraint(equalTo: modeSwitcher.bottomAnchor, constant: 8),
+            modeLine.leadingAnchor.constraint(equalTo: modeBar.leadingAnchor),
+            modeLine.trailingAnchor.constraint(equalTo: modeBar.trailingAnchor),
+            modeLine.bottomAnchor.constraint(equalTo: modeBar.bottomAnchor),
+        ])
+
         let line = SeparatorLine()
         content.setViews([header, attachmentsBar, line, remoteBar, preview.view], in: .top)
         content.orientation = .vertical
@@ -108,15 +165,23 @@ final class MessageReader: NSObject {
             item.setContentHuggingPriority(.required, for: .vertical)
         }
 
-        for item in [content, emptyLabel] as [NSView] {
+        for item in [modeBar, content, structure.view, sourcePreview.view, emptyLabel] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(item)
         }
+        // the message, its structure and its source take the same place under the switcher
+        for item in [content, structure.view, sourcePreview.view] as [NSView] {
+            NSLayoutConstraint.activate([
+                item.topAnchor.constraint(equalTo: modeBar.bottomAnchor),
+                item.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                item.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                item.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        }
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: view.topAnchor),
-            content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            modeBar.topAnchor.constraint(equalTo: view.topAnchor),
+            modeBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            modeBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -24),
@@ -127,10 +192,73 @@ final class MessageReader: NSObject {
     func showSelectionCount(_ count: Int) {
         uid = nil
         message = [:]
-        content.isHidden = true
+        structureOf = nil
+        sourceOf = nil
         emptyLabel.isHidden = false
         emptyLabel.stringValue = count > 1 ? "\(count) messages selected" : "No message selected"
         preview.clear()
+        structure.show(nil)
+        sourcePreview.clear()
+        updateMode()
+    }
+
+    /// Shows the message, its structure or its source, loading what the open message has not loaded yet
+    func setMode(_ mode: ReaderMode) {
+        self.mode = mode
+        modeSwitcher.selectedSegment = mode.rawValue
+        updateMode()
+        loadMode()
+    }
+
+    @objc private func modeChanged() {
+        setMode(ReaderMode(rawValue: modeSwitcher.selectedSegment) ?? .message)
+    }
+
+    /// The switcher shows while a message is open; Copy BODYSTRUCTURE while its structure shows
+    private func updateMode() {
+        let open = !message.isEmpty
+        modeBar.isHidden = !open
+        content.isHidden = !open || mode != .message
+        structure.view.isHidden = !open || mode != .structure
+        sourcePreview.view.isHidden = !open || mode != .source
+        copyBodystructure.isHidden = mode != .structure
+        clearOfCopy?.isActive = mode == .structure
+        copyBodystructure.isEnabled = !structure.bodystructure.isEmpty
+    }
+
+    private func loadMode() {
+        guard let uid else { return }
+        let path = self.path
+        let shown = { [weak self] in self?.uid == uid && self?.path == path }
+        if mode == .structure, structureOf.map({ $0 != (path, uid) }) ?? true {
+            structureOf = (path, uid)
+            owner?.call("messageStructure", ["path": path, "uid": uid]) { [weak self] reply in
+                guard let self, shown() else { return }
+                guard case .success(let value) = reply, let data = value as? [String: Any] else {
+                    self.app.report(reply)
+                    return
+                }
+                self.structure.show(data)
+                self.updateMode()
+            }
+        }
+        if mode == .source, sourceOf.map({ $0 != (path, uid) }) ?? true {
+            sourceOf = (path, uid)
+            owner?.call("messageSource", ["path": path, "uid": uid]) { [weak self] reply in
+                guard let self, shown() else { return }
+                guard case .success(let value) = reply, let html = (value as? [String: Any])?["sourceHtml"] as? String else {
+                    self.app.report(reply)
+                    return
+                }
+                self.sourcePreview.show(html)
+            }
+        }
+    }
+
+    /// The previews in the look of the app's setting
+    func setAppearance(messagesAsSent: Bool) {
+        preview.setAppearance(messagesAsSent: messagesAsSent)
+        sourcePreview.setAppearance(messagesAsSent: messagesAsSent)
     }
 
     func clear() {
@@ -141,6 +269,7 @@ final class MessageReader: NSObject {
     func open(path: String, uid: Int) {
         self.path = path
         self.uid = uid
+        loadMode()
         owner?.call("message", ["path": path, "uid": uid, "markSeen": true]) { [weak self] reply in
             guard let self, self.uid == uid, self.path == path else { return }
             guard case .success(let value) = reply, let message = value as? [String: Any] else {
@@ -154,7 +283,7 @@ final class MessageReader: NSObject {
     private func show(_ message: [String: Any], remoteImages: Bool) {
         self.message = message
         emptyLabel.isHidden = true
-        content.isHidden = false
+        updateMode()
         let from = splitAddress(message["from"] as? String ?? "")
         let sender = NSMutableAttributedString(string: from.name.isEmpty ? (from.address.isEmpty ? "(no sender)" : from.address) : from.name,
                                                attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
@@ -437,58 +566,3 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
 }
 
 private var sheetOwnerKey: UInt8 = 0
-
-/// The source of a message in a sheet, in the same locked-down preview as the message
-@MainActor
-final class SourceSheet: NSObject {
-    let window: NSWindow
-    let preview = MessagePreview()
-    private var parent: NSWindow?
-
-    init(title: String, html: String, messagesAsSent: Bool) {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.minSize = NSSize(width: 480, height: 320)
-        super.init()
-        let heading = NSTextField(labelWithString: "Source of \u{201C}\(title)\u{201D}")
-        heading.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
-        heading.lineBreakMode = .byTruncatingTail
-        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let close = NSButton(title: "Close", target: nil, action: nil)
-        close.keyEquivalent = "\u{1b}"
-        close.onClick { [weak self] in self?.close() }
-        let line = SeparatorLine()
-        let content = NSView()
-        for item in [heading, close, line, preview.view] as [NSView] {
-            item.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(item)
-        }
-        NSLayoutConstraint.activate([
-            heading.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            heading.centerYAnchor.constraint(equalTo: close.centerYAnchor),
-            close.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            close.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            close.leadingAnchor.constraint(greaterThanOrEqualTo: heading.trailingAnchor, constant: 12),
-            line.topAnchor.constraint(equalTo: close.bottomAnchor, constant: 12),
-            line.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            preview.view.topAnchor.constraint(equalTo: line.bottomAnchor),
-            preview.view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            preview.view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            preview.view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        window.contentView = content
-        preview.setAppearance(messagesAsSent: messagesAsSent)
-        preview.show(html)
-    }
-
-    func begin(on parent: NSWindow) {
-        self.parent = parent
-        objc_setAssociatedObject(window, &sheetOwnerKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        parent.beginSheet(window)
-    }
-
-    func close() {
-        parent?.endSheet(window)
-        objc_setAssociatedObject(window, &sheetOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-}

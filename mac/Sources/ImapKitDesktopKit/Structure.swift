@@ -40,43 +40,29 @@ final class StructurePart: NSObject {
     var label: String { part.isEmpty ? "Body" : part }
 }
 
-/// The Structure of a message in a sheet: Parts, Headers and BODYSTRUCTURE
+/// The Structure of a message in the reading pane: Parts, Headers and BODYSTRUCTURE, switched at its top
 @MainActor
-final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    let window: NSWindow
+final class StructureView: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    let view = NSView()
     let outline = NSOutlineView()
     let headerTable = NSTableView()
     let switcher = NSSegmentedControl(labels: ["Parts", "Headers", "BODYSTRUCTURE"], trackingMode: .selectOne, target: nil, action: nil)
-    private let root: StructurePart
-    private let headers: [(name: String, value: String)]
-    private let bodystructure: String
+    private(set) var bodystructure = ""
+    private var root: StructurePart?
+    private var headers: [(name: String, value: String)] = []
+    private let bodystructureText = NSTextView()
     private let tabs = NSTabView()
-    private var parent: NSWindow?
 
-    init(title: String, structure: [String: Any]) {
-        root = StructurePart(structure["structure"] as? [String: Any] ?? [:])
-        headers = (structure["headers"] as? [[String: Any]] ?? []).map { ($0["name"] as? String ?? "", $0["value"] as? String ?? "") }
-        bodystructure = structure["bodystructure"] as? String ?? ""
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.minSize = NSSize(width: 520, height: 320)
+    override init() {
         super.init()
-
-        let heading = NSTextField(labelWithString: "Structure of \u{201C}\(title)\u{201D}")
-        heading.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
-        heading.lineBreakMode = .byTruncatingTail
-        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let copy = NSButton(title: "Copy BODYSTRUCTURE", target: nil, action: nil)
-        copy.onClick { [weak self] in copyToClipboard(self?.bodystructure ?? "") }
-        let close = NSButton(title: "Close", target: nil, action: nil)
-        close.keyEquivalent = "\u{1b}"
-        close.onClick { [weak self] in self?.close() }
-        let top = NSStackView(views: [heading, NSView(), copy, close])
-        top.spacing = 8
-
         switcher.selectedSegment = 0
+        switcher.controlSize = .small
         switcher.target = self
         switcher.action = #selector(switchTab)
-        switcher.setAccessibilityLabel("View")
+        switcher.setAccessibilityLabel("Structure view")
+        switcher.setToolTip("The parts with their section numbers", forSegment: 0)
+        switcher.setToolTip("The header fields in their order", forSegment: 1)
+        switcher.setToolTip("The BODYSTRUCTURE as a FETCH sends it", forSegment: 2)
 
         tabs.tabViewType = .noTabsNoBorder
         for (label, view) in [("Parts", partsView()), ("Headers", headersView()), ("BODYSTRUCTURE", bodystructureView())] {
@@ -86,39 +72,53 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             tabs.addTabViewItem(item)
         }
 
-        let line = SeparatorLine()
-        let content = NSView()
-        for item in [top, switcher, line, tabs] as [NSView] {
+        for item in [switcher, tabs] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(item)
+            view.addSubview(item)
         }
         NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
-            top.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            top.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            switcher.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12),
-            switcher.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            line.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 12),
-            line.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            tabs.topAnchor.constraint(equalTo: line.bottomAnchor),
-            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            tabs.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            switcher.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            switcher.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tabs.topAnchor.constraint(equalTo: switcher.bottomAnchor, constant: 8),
+            tabs.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabs.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        window.contentView = content
+    }
+
+    /// Shows the sidecar's messageStructure of a message, nil for none
+    func show(_ structure: [String: Any]?) {
+        root = structure.map { StructurePart($0["structure"] as? [String: Any] ?? [:]) }
+        headers = (structure?["headers"] as? [[String: Any]] ?? []).map { ($0["name"] as? String ?? "", $0["value"] as? String ?? "") }
+        bodystructure = structure?["bodystructure"] as? String ?? ""
+        bodystructureText.string = bodystructure
         outline.reloadData()
         outline.expandItem(nil, expandChildren: true)
+        fitColumns()
+        headerTable.reloadData()
+    }
+
+    /// Part, Size, Lines and Encoding keep their widths, Type and Details share what the pane has left (Type at least
+    /// 120 points, a narrow pane scrolls to Encoding and Details)
+    private func fitColumns() {
+        guard let width = outline.enclosingScrollView?.contentView.bounds.width, width > 0 else { return }
+        let fixed = ["part", "size", "lines", "encoding"].compactMap { outline.tableColumn(withIdentifier: .init($0))?.width }.reduce(0, +)
+        let spacing = outline.intercellSpacing.width * CGFloat(outline.numberOfColumns) + 24
+        let rest = width - fixed - spacing
+        outline.tableColumn(withIdentifier: .init("type"))?.width = max(120, (rest * 0.5).rounded())
+        outline.tableColumn(withIdentifier: .init("details"))?.width = max(120, (rest * 0.5).rounded())
     }
 
     @objc func switchTab() {
         tabs.selectTabViewItem(at: switcher.selectedSegment)
     }
 
-    private func column(_ id: String, _ title: String, width: CGFloat) -> NSTableColumn {
+    private func column(_ id: String, _ title: String, width: CGFloat, right: Bool = false) -> NSTableColumn {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
         column.title = title
         column.width = width
+        column.minWidth = min(width, 44)
+        if right { column.headerCell.alignment = .right }
         return column
     }
 
@@ -128,15 +128,21 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         return scroll
     }
 
     private func partsView() -> NSView {
-        for (id, title, width) in [("part", "Part", 90.0), ("type", "Type", 170.0), ("encoding", "Encoding", 110.0), ("size", "Size", 80.0), ("lines", "Lines", 60.0), ("details", "Details", 200.0)] {
-            outline.addTableColumn(column(id, title, width: width))
+        // numbers line up on the right, as in Finder's Size column
+        // Size and Lines come right after Type, so a narrow pane still shows them and scrolls to the rest
+        for (id, title, width, right) in [("part", "Part", 80.0, false), ("type", "Type", 160.0, false), ("size", "Size", 64.0, true),
+                                          ("lines", "Lines", 44.0, true), ("encoding", "Encoding", 76.0, false), ("details", "Details", 200.0, false)] {
+            outline.addTableColumn(column(id, title, width: width, right: right))
         }
         outline.outlineTableColumn = outline.tableColumns[0]
+        outline.intercellSpacing.width = 10
         outline.dataSource = self
         outline.delegate = self
         outline.setAccessibilityLabel("Parts")
@@ -144,8 +150,8 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     private func headersView() -> NSView {
-        headerTable.addTableColumn(column("name", "Name", width: 180))
-        headerTable.addTableColumn(column("value", "Value", width: 520))
+        headerTable.addTableColumn(column("name", "Name", width: 160))
+        headerTable.addTableColumn(column("value", "Value", width: 360))
         headerTable.dataSource = self
         headerTable.delegate = self
         headerTable.usesAutomaticRowHeights = true
@@ -155,12 +161,14 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
 
     private func bodystructureView() -> NSView {
         let scroll = NSTextView.scrollableTextView()
-        let text = scroll.documentView as! NSTextView
-        text.isEditable = false
-        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        text.textContainerInset = NSSize(width: 12, height: 10)
-        text.string = bodystructure
-        text.setAccessibilityLabel("BODYSTRUCTURE")
+        scroll.documentView = bodystructureText
+        bodystructureText.isEditable = false
+        bodystructureText.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        bodystructureText.textContainerInset = NSSize(width: 12, height: 10)
+        bodystructureText.isVerticallyResizable = true
+        bodystructureText.autoresizingMask = [.width]
+        bodystructureText.setAccessibilityLabel("BODYSTRUCTURE")
+        bodystructureText.drawsBackground = false
         scroll.drawsBackground = false
         return scroll
     }
@@ -168,11 +176,11 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     // MARK: - Parts
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        item == nil ? 1 : (item as? StructurePart)?.parts.count ?? 0
+        item == nil ? (root == nil ? 0 : 1) : (item as? StructurePart)?.parts.count ?? 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        item == nil ? root : (item as! StructurePart).parts[index]
+        item == nil ? root! : (item as! StructurePart).parts[index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
@@ -191,6 +199,7 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         }
         let cell = label(value, monospaced: id == "part")
         cell.textColor = id == "details" ? .secondaryLabelColor : .labelColor
+        if id == "size" || id == "lines" { cell.alignment = .right }
         return cell
     }
 
@@ -214,19 +223,4 @@ final class StructureSheet: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         if monospaced { cell.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular) }
         return cell
     }
-
-    // MARK: - Sheet
-
-    func begin(on parent: NSWindow) {
-        self.parent = parent
-        objc_setAssociatedObject(window, &structureOwnerKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        parent.beginSheet(window)
-    }
-
-    func close() {
-        parent?.endSheet(window)
-        objc_setAssociatedObject(window, &structureOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
 }
-
-private var structureOwnerKey: UInt8 = 0
