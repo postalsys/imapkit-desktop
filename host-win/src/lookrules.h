@@ -29,6 +29,14 @@ constexpr COLORREF kMica = RGB(0xF3, 0xF3, 0xF3);
 // the layer the content lies on, over Mica (LayerFillColorDefault), and its edge (CardStrokeColorDefault)
 constexpr COLORREF kLayer = RGB(0xF9, 0xF9, 0xF9);
 constexpr COLORREF kLayerStroke = RGB(0xE5, 0xE5, 0xE5);
+// a card of rows on the layer (Settings' cards), its edge, and the line between its rows
+constexpr COLORREF kCard = RGB(0xFF, 0xFF, 0xFF);
+constexpr COLORREF kCardStroke = RGB(0xE5, 0xE5, 0xE5);
+constexpr COLORREF kDivider = RGB(0xEB, 0xEB, 0xEB);
+// a text field on a card, its edge, and its lower edge (stronger, as WinUI's text boxes)
+constexpr COLORREF kField = RGB(0xFF, 0xFF, 0xFF);
+constexpr COLORREF kFieldStroke = RGB(0xE5, 0xE5, 0xE5);
+constexpr COLORREF kFieldEdge = RGB(0x86, 0x86, 0x86);
 // the darker step of Windows 11's default blue, the accent in light when Windows names none
 constexpr COLORREF kAccentDark = RGB(0x00, 0x5F, 0xB8);
 }  // namespace light
@@ -40,11 +48,18 @@ constexpr COLORREF kGrayText = RGB(0xC5, 0xC5, 0xC5);
 constexpr COLORREF kMica = RGB(0x20, 0x20, 0x20);
 constexpr COLORREF kLayer = RGB(0x27, 0x27, 0x27);
 constexpr COLORREF kLayerStroke = RGB(0x1C, 0x1C, 0x1C);
+constexpr COLORREF kCard = RGB(0x2F, 0x2F, 0x2F);
+constexpr COLORREF kCardStroke = RGB(0x1C, 0x1C, 0x1C);
+constexpr COLORREF kDivider = RGB(0x25, 0x25, 0x25);
+constexpr COLORREF kField = RGB(0x38, 0x38, 0x38);
+constexpr COLORREF kFieldStroke = RGB(0x40, 0x40, 0x40);
+constexpr COLORREF kFieldEdge = RGB(0x9A, 0x9A, 0x9A);
 // the accent's lighter step when Windows names none (Windows' blue), the color links are drawn in
 constexpr COLORREF kAccentLight = RGB(0x4C, 0xC2, 0xFF);
 }  // namespace dark
 
-// Windows' red, lightened in dark (WinUI's critical colors): the dot of a server that could not start
+// Windows' red, lightened in dark (WinUI's critical colors): the dot of a server that could not start, words that say
+// what is wrong
 constexpr COLORREF kErrorLight = RGB(0xC4, 0x2B, 0x1C);
 constexpr COLORREF kErrorDark = RGB(0xFF, 0x99, 0xA4);
 
@@ -64,6 +79,11 @@ inline COLORREF StatusColor(ServerState state, bool dark) {
             return dark ? RGB(0x9D, 0x9D, 0x9D) : RGB(0x7A, 0x7A, 0x7A);
     }
     return 0;
+}
+
+// an InfoBar (the restart bar): the accent faded into the layer
+inline COLORREF NoteTint(COLORREF accent, COLORREF layer, bool dark) {
+    return Mix(layer, accent, dark ? 0x30 : 0x1C);
 }
 
 // the relative luminance of a color (WCAG 2), 0 to 1

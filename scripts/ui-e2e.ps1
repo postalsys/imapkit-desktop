@@ -88,6 +88,113 @@ function MenuItems([IntPtr]$menu) {
         [pscustomobject]@{ Raw = $text.ToString(); Text = ($text.ToString() -split "`t")[0].Replace('&', ''); Checked = ($state -band 0x8) -ne 0; Grayed = ($state -band 0x3) -ne 0 }
     })
 }
+# the section's window and the words of its labels
+function Section { [Native.Win]::GetDlgItem($script:main, $IDC_SECTION) }
+function Texts { @([Native.Win]::Children((Section), 'Static') | ForEach-Object { TextOf $_ }) }
+function HasText([string]$part) { [bool](@(Texts) | Where-Object { $_.Contains($part) }) }
+# a field of the section by its name (the title of its row), a button or switch by its words
+function FieldNamed([string]$name) { @([Native.Win]::Children((Section), 'Edit') | Where-Object { [Native.Win]::AccessibleName($_) -eq $name })[0] }
+function ButtonNamed([IntPtr]$parent, [string]$words) { @([Native.Win]::Children($parent, 'Button') | Where-Object { (TextOf $_) -eq $words })[0] }
+function SetText([IntPtr]$window, [string]$text) { [void][Native.Win]::SendMessage($window, $WM_SETTEXT, [IntPtr]::Zero, $text) }
+function BarShown { [Native.Win]::IsWindowVisible([Native.Win]::GetDlgItem((Section), $IDC_RESTART)) }
+
+# Overview: where it listens, the client settings, a changed port with the restart bar, Restart
+function OverviewSteps {
+    Say '-- Overview'
+    [void](ClickRow 'Overview')
+    Check ([bool](WaitFor { HasText 'testuser' } 10)) 'Overview lists the client settings'
+    Check (HasText "127.0.0.1:$script:imap") "Overview shows where IMAP listens (127.0.0.1:$script:imap)"
+    $field = FieldNamed 'IMAP port'
+    if (-not $field) { Check $false 'Overview has the IMAP port field'; return }
+    $changed = (FreePorts 1)[0]
+    SetText $field "$changed"
+    Check ([bool](WaitFor { BarShown } 5)) 'a changed port shows the restart bar'
+    Check ([bool](WaitFor { HasText "$changed" } 10)) 'the client settings show the new port'
+    MouseAway
+    [void](Shot 'win-light-overview-changed')
+    ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_RESTART))
+    Check ([bool](WaitFor { -not (BarShown) -and (TextOf ([Native.Win]::GetDlgItem($script:main, $IDC_DETAIL))).EndsWith(":$changed") } 20)) "Restart applies the change ($(TextOf ([Native.Win]::GetDlgItem($script:main, $IDC_DETAIL))))"
+    $script:imap = $changed
+}
+
+# Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
+function ExtensionsSteps {
+    Say '-- Extensions'
+    [void](ClickRow 'Extensions')
+    Check ([bool](WaitFor { @(Texts) | Where-Object { $_.StartsWith('QRESYNC') } } 10)) 'Extensions lists the catalog'
+    $search = FieldNamed 'Extensions'
+    if ($search) { SetText $search 'search' }
+    Check ([bool](WaitFor { -not (HasText 'QRESYNC') } 5)) 'the search narrows the list'
+    $searchres = ButtonNamed (Section) 'SEARCHRES'
+    if (-not $searchres) { Check $false 'SEARCHRES has a switch'; return }
+    ClickWindow $searchres
+    Check ([bool](WaitFor { HasText 'Loaded by SEARCHRES.' } 10)) 'SEARCHRES loads ESEARCH'
+    Check (BarShown) 'a changed extension shows the restart bar'
+    MouseAway
+    [void](Shot 'win-light-extensions-changed')
+    ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
+    Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'Loaded by SEARCHRES.') } 10)) 'Discard drops the change'
+    if ($search) { SetText $search '' }
+}
+
+# Accounts: the list, Add through its form with a refused name first, Discard
+function AccountsSteps {
+    Say '-- Accounts'
+    [void](ClickRow 'Accounts')
+    Check ([bool](WaitFor { HasText 'message' } 10)) 'Accounts lists testuser with its messages'
+    $add = ButtonNamed (Section) $uiWords.add
+    if (-not $add) { Check $false 'Accounts has Add'; return }
+    ClickWindow $add
+    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    if (-not $editor) { Check $false 'Add opens a form'; return }
+    $fields = @([Native.Win]::Children($editor, 'Edit'))
+    SetText $fields[0] 'testuser'
+    SetText $fields[1] 'secret'
+    $ok = [Native.Win]::GetDlgItem($editor, 1)
+    [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
+    Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq 'There is already an account testuser.' } 5)) 'a name that is taken is refused in the form'
+    [void](Shot 'win-light-accounts-sheet' -Keep)
+    SetText $fields[0] 'alice@example.com'
+    [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
+    Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)) 'OK adds the account'
+    Check ([bool](WaitFor { HasText 'alice@example.com' } 5)) 'the list shows it'
+    MouseAway
+    [void](Shot 'win-light-accounts-changed')
+    ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
+    Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'alice@example.com') } 10)) 'Discard drops the account'
+}
+
+# Connections: a client logs in and out, its session and its lines show
+function ConnectionsSteps {
+    Say '-- Connections'
+    [void](ClickRow 'Connections')
+    $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $script:imap
+    try {
+        $stream = $client.GetStream()
+        $send = { param($text) $bytes = [System.Text.Encoding]::ASCII.GetBytes($text); $stream.Write($bytes, 0, $bytes.Length) }
+        & $send "a LOGIN testuser testpass`r`nb SELECT INBOX`r`n"
+        $list = [Native.Win]::GetDlgItem((Section), $IDC_SESSIONS)
+        Check ([bool](WaitFor { @([Native.Win]::AccessibleItems($list)) | Where-Object { $_.Contains('testuser') } } 10)) 'the session shows with its user'
+        Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem((Section), $IDC_LOG))).Contains('C: a LOGIN testuser testpass') } 10)) 'the log shows the client''s LOGIN'
+        # the newest session is the first row: a click selects it
+        $rect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect($list, [ref]$rect)
+        $header = @([Native.Win]::Children($list, 'SysHeader32'))[0]
+        $headerRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect($header, [ref]$headerRect)
+        [Native.Win]::Click($rect.Left + 60, $headerRect.Bottom + 10)
+        MouseAway
+        [void](Shot 'win-light-connections-session')
+        & $send "c LOGOUT`r`n"
+        # the server ends its side after the BYE, the client closes its own as a client does
+        [void](WaitFor { (TextOf ([Native.Win]::GetDlgItem((Section), $IDC_LOG))).Contains('c OK') } 5)
+        $client.Close()
+        Check ([bool](WaitFor { @([Native.Win]::AccessibleItems($list)) | Where-Object { $_.Contains('Closed') } } 10)) "the session closes ($(@([Native.Win]::AccessibleItems($list)) -join '; '))"
+    } finally {
+        $client.Dispose()
+    }
+}
+
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
 function MouseAway {
     $rect = New-Object Native.Win+RECT
@@ -139,6 +246,7 @@ foreach ($appearance in 'light', 'dark') {
     $data = Join-Path $env:TEMP ("imapkit-desktop-ui-e2e-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $data | Out-Null
     $imap, $imaps, $smtp = FreePorts 3
+    $script:imap = $imap
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText((Join-Path $data 'config.json'), "{`"imapPort`":$imap,`"imapsPort`":$imaps,`"smtpPort`":$smtp}", $utf8)
     [System.IO.File]::WriteAllText((Join-Path $data 'preferences.json'), "{`"appearance`":`"$appearance`"}", $utf8)
@@ -159,6 +267,13 @@ foreach ($appearance in 'light', 'dark') {
         $names = [Native.Win]::AccessibleNames($list)
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
+        if ($appearance -eq 'light') {
+            OverviewSteps
+            ExtensionsSteps
+            AccountsSteps
+            ConnectionsSteps
+        }
+        $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections
         $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $imap
         $stream = $client.GetStream()

@@ -74,9 +74,12 @@ void MakeFonts() {
     g_fonts.text = look::MakeFont(9, FW_NORMAL, g_dpi);
     g_fonts.semibold = look::MakeFont(9, FW_SEMIBOLD, g_dpi);
     g_fonts.title = look::MakeFont(20, FW_SEMIBOLD, g_dpi);
+    g_fonts.body = look::MakeFont(10.5, FW_NORMAL, g_dpi);
+    g_fonts.heading = look::MakeFont(10.5, FW_SEMIBOLD, g_dpi);
+    g_fonts.mono = look::MakeFont(9, FW_NORMAL, g_dpi, L"Cascadia Mono");
     g_sidebar.SetFonts(g_fonts);
     g_section.SetFonts(g_fonts);
-    for (HFONT font : {old.text, old.semibold, old.title}) {
+    for (HFONT font : {old.text, old.semibold, old.title, old.body, old.heading, old.mono}) {
         if (font) {
             DeleteObject(font);
         }
@@ -158,9 +161,39 @@ std::wstring TrayTip() {
     return std::wstring(gen::words::AppName) + L"\n" + StateLabel(g_state.server) + L": " + g_state.detail;
 }
 
-// the sidebar and the notification area icon after the state changed, each only when what it shows did
+// whether an overview was asked for and not answered yet, and whether the state changed again since
+bool g_overviewPending = false;
+bool g_overviewStale = false;
+
+// the overview of the draft (or of the running server), one request at a time
+void RefreshOverview() {
+    if (g_state.version.empty()) {
+        return;
+    }
+    if (g_overviewPending) {
+        g_overviewStale = true;
+        return;
+    }
+    g_overviewPending = true;
+    g_overviewStale = false;
+    json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
+    TheSidecar().Call("overview", params, [](const json& result, const std::string& error) {
+        g_overviewPending = false;
+        if (error.empty() && result != g_state.overview) {
+            g_state.overview = result;
+            g_section.Refresh();
+        }
+        if (g_overviewStale) {
+            RefreshOverview();
+        }
+    });
+}
+
+// the sidebar, the section and the notification area icon after the state changed, each only when what it shows did
 void StateChanged() {
     g_sidebar.Update(g_state);
+    g_section.Refresh();
+    RefreshOverview();
     static std::wstring tip;
     if (std::wstring now = TrayTip(); now != tip) {
         tip = now;
@@ -211,6 +244,10 @@ void OnSidecarEvent(const std::string& name, const json& data) {
         ApplyStatus(data);
     } else if (name == "counts") {
         ApplyCounts(data);
+    } else if (name == "session") {
+        ConnectionsSession(data);
+    } else if (name == "trace") {
+        ConnectionsTrace(data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }
@@ -220,6 +257,10 @@ void Hello() {
     TheSidecar().Call("hello", json::object(), [](const json& result, const std::string& error) {
         if (error.empty() && result.is_object()) {
             g_state.version = JsonString(result, "version");
+            g_state.config = result.value("config", json::object());
+            g_state.draft = g_state.config;
+            g_state.defaults = result.value("defaults", json::object());
+            g_state.quirks = result.value("quirks", json::array());
             ApplyPreferences(result.value("preferences", json::object()));
             ApplyStatus(result.value("status", json::object()));
             ApplyCounts(result.value("counts", json::object()));
@@ -235,11 +276,14 @@ void Failed(const std::wstring& why) {
     StateChanged();
 }
 
+// starts (or restarts) the server with the draft, which becomes the saved settings
 void StartServer() {
     g_state.server = ServerState::Starting;
     StateChanged();
-    TheSidecar().Call("start", json::object(), [](const json& result, const std::string& error) {
+    json config = g_state.draft;
+    TheSidecar().Call("start", {{"config", config}}, [config](const json& result, const std::string& error) {
         if (error.empty()) {
+            g_state.config = config;
             ApplyStatus(result);
         } else {
             Failed(Widen(error));
@@ -829,6 +873,36 @@ const wchar_t* StateLabel(ServerState state) {
 int BadgeCount(const AppState& state, const char* badge) {
     std::string name = badge ? badge : "";
     return name == "openSessions" ? state.openSessions : name == "outboxUnread" ? state.outboxUnread : 0;
+}
+
+const AppState& TheState() {
+    return g_state;
+}
+
+void EditSetting(const std::string& key, const json& value) {
+    const json* now = JsonAt(g_state.draft, key);
+    if (now ? *now == value : value.is_null()) {
+        return;
+    }
+    JsonSet(g_state.draft, key, value);
+    StateChanged();
+}
+
+void DiscardChanges() {
+    g_state.draft = g_state.config;
+    StateChanged();
+}
+
+void RunCommand(gen::Command command) {
+    Run(command);
+}
+
+void ReportError(const std::string& error) {
+    MessageBoxW(g_main, Widen(error).c_str(), gen::words::AppName, MB_ICONERROR);
+}
+
+HWND MainWindow() {
+    return g_main;
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {

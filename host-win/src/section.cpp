@@ -1,5 +1,8 @@
-// The selected section on the right of the main window (docs/design.md): its title, the line that says what it is
-// for, and its content, on the layer that lies over Mica. Phase 1 shows only that the section is being built
+// The selected section on the right of the main window (docs/design.md): the restart bar while the settings differ
+// from the running ones, the section's title, the line that says what it is for, and its content on the layer that
+// lies over Mica. Settings are groups of rows on cards as Windows 11 Settings shows them (4 pixel corners, a one-pixel
+// edge, rows of 48 pixels at least: the title and a gray line on the left, the control on the right); the form scrolls
+// under the bar. Connections fills the section with its own view (connections.cpp)
 #include "app.h"
 
 #include <algorithm>
@@ -7,8 +10,26 @@
 namespace {
 
 const wchar_t* kSectionClass = L"ImapKitDesktopSection";
-// what a section's words may be wide at most, at 96 DPI, so lines stay readable in a wide window
-constexpr int kTextWidth = 640;
+// a refresh asked for while the window handled a message, done once that is over
+constexpr UINT WM_SECTION_REFRESH = WM_APP + 20;
+// a reply of the sidecar for this section, lParam is a Reply* that the receiver deletes
+constexpr UINT WM_SECTION_REPLY = WM_APP + 21;
+
+// sizes at 96 DPI
+constexpr int kTextWidth = 720;   // the forms read best up to this wide
+constexpr int kLeft = 28;         // the content from the window's left edge (8 more from the layer's)
+constexpr int kRight = 36;
+constexpr int kRowPadding = 16;   // the words and controls of a row from the card's edges
+constexpr int kRowHeight = 52;
+constexpr int kHeadingRowHeight = 36;
+constexpr int kGap = 10;          // between the controls of a row
+constexpr int kBarHeight = 52;
+
+bool IsClass(HWND window, const wchar_t* name) {
+    wchar_t own[32] = L"";
+    GetClassNameW(window, own, static_cast<int>(std::size(own)));
+    return _wcsicmp(own, name) == 0;
+}
 
 }  // namespace
 
@@ -22,15 +43,18 @@ void SectionView::Create(HWND parent) {
         wc.lpszClassName = kSectionClass;
         RegisterClassW(&wc);
     }
-    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSectionClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN, 0, 0, 0, 0, parent,
-                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION)), instance, this);
-    auto label = [&](DWORD style, int id) {
-        return CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_NOPREFIX | style, 0, 0, 0, 0, hwnd_,
-                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
-    };
-    title_ = label(SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, IDC_TITLE);
-    subtitle_ = label(SS_LEFT, IDC_SUBTITLE);
-    body_ = label(SS_LEFT, IDC_BODY);
+    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSectionClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_VSCROLL, 0, 0, 0, 0,
+                            parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION)), instance, this);
+    // the scroll bar as Windows 11's own apps have it (look themes it dark)
+    if (!look::Dark()) {
+        SetWindowTheme(hwnd_, L"Explorer", nullptr);
+    }
+    title_ = ui::Label(hwnd_, L"", IDC_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
+    subtitle_ = ui::Label(hwnd_, L"", IDC_SUBTITLE);
+    SetInk(subtitle_, look::Role::GrayText);
+    barText_ = ui::Label(hwnd_, gen::words::RestartBar, IDC_BAR_TEXT, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
+    discard_ = ui::Button(hwnd_, gen::words::Discard, IDC_DISCARD);
+    restart_ = ui::Button(hwnd_, gen::words::Restart, IDC_RESTART, look::ButtonKind::Accent);
     SetFonts(fonts_);
 }
 
@@ -39,22 +63,210 @@ void SectionView::SetFonts(const Fonts& fonts) {
     if (!hwnd_) {
         return;
     }
+    // the words of every control: the title's, the lines' and the descriptions' are set below
+    EnumChildWindows(
+        hwnd_,
+        [](HWND child, LPARAM font) {
+            SendMessageW(child, WM_SETFONT, static_cast<WPARAM>(font), FALSE);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(fonts_.body));
     SendMessageW(title_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.title), FALSE);
     SendMessageW(subtitle_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
-    SendMessageW(body_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+    SendMessageW(barText_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+    for (auto& group : groups_) {
+        if (group->heading) {
+            SendMessageW(group->heading, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.heading), FALSE);
+        }
+        if (group->description) {
+            SendMessageW(group->description, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+        }
+        for (Row& row : group->rows) {
+            if (row.description) {
+                SendMessageW(row.description, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+            }
+            if (row.kind == RowKind::Heading && row.title) {
+                SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.semibold), FALSE);
+            }
+            if (row.strong && row.title) {
+                SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.heading), FALSE);
+            }
+        }
+    }
+    if (connections_) {
+        connections_->SetFonts(fonts_);
+    }
     LayoutChildren();
 }
 
+void SectionView::Clear() {
+    connections_.reset();
+    for (auto& group : groups_) {
+        DestroyRows(*group);
+        for (HWND window : {group->heading, group->description}) {
+            if (window) {
+                DestroyWindow(window);
+            }
+        }
+        for (HWND window : group->accessory) {
+            DestroyWindow(window);
+        }
+    }
+    groups_.clear();
+    handlers_.clear();
+    widths_.clear();
+    fields_.clear();
+    for (auto it = inks_.begin(); it != inks_.end();) {
+        it = IsWindow(it->first) ? std::next(it) : inks_.erase(it);
+    }
+    if (body_) {
+        DestroyWindow(body_);
+        body_ = nullptr;
+    }
+    cache = json::object();
+    nextId_ = IDC_FIRST_DYNAMIC;
+    scroll_ = 0;
+    generation_++;
+}
+
+void SectionView::DestroyRows(Group& group) {
+    for (Row& row : group.rows) {
+        for (HWND window : {row.title, row.description}) {
+            if (window) {
+                inks_.erase(window);
+                DestroyWindow(window);
+            }
+        }
+        for (HWND control : row.controls) {
+            widths_.erase(control);
+            inks_.erase(control);
+            std::erase(fields_, control);
+            DestroyWindow(control);
+        }
+    }
+    group.rows.clear();
+}
+
 void SectionView::Show(gen::Section section) {
+    // the keyboard stays in the section's window rather than going with a control that goes away
+    if (IsChild(hwnd_, GetFocus())) {
+        SetFocus(hwnd_);
+    }
+    SendMessageW(hwnd_, WM_SETREDRAW, FALSE, 0);
+    Clear();
+    section_ = section;
     for (const gen::SectionInfo& info : gen::kSections) {
         if (info.id == section) {
             SetWindowTextW(title_, info.title);
             SetWindowTextW(subtitle_, info.subtitle);
-            SetWindowTextW(body_, gen::words::ComingSoon);
         }
     }
-    LayoutChildren();
-    InvalidateRect(hwnd_, nullptr, TRUE);
+    if (section == gen::Section::Connections) {
+        connections_ = std::make_unique<ConnectionsView>(hwnd_, fonts_);
+    } else if (!BuildSection(*this, section)) {
+        body_ = ui::Label(hwnd_, gen::words::ComingSoon, IDC_BODY);
+        SetInk(body_, look::Role::GrayText);
+        SendMessageW(body_, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+    }
+    SetFonts(fonts_);
+    Refresh();
+    SendMessageW(hwnd_, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+}
+
+void SectionView::Refresh() {
+    if (!refreshPosted_ && hwnd_) {
+        refreshPosted_ = true;
+        PostMessageW(hwnd_, WM_SECTION_REFRESH, 0, 0);
+    }
+}
+
+SectionView::Group& SectionView::AddGroup(const std::wstring& title, const std::wstring& description) {
+    auto group = std::make_unique<Group>();
+    if (!title.empty()) {
+        group->heading = ui::Label(hwnd_, title, 0, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
+    }
+    if (!description.empty()) {
+        group->description = ui::Label(hwnd_, description, 0);
+        SetInk(group->description, look::Role::GrayText);
+    }
+    groups_.push_back(std::move(group));
+    return *groups_.back();
+}
+
+int SectionView::Handle(std::function<void(int code)> handler) {
+    int id = nextId_++;
+    handlers_[id] = std::move(handler);
+    return id;
+}
+
+SectionView::Row& SectionView::AddRow(Group& group, RowKind kind, const std::wstring& title, const std::wstring& description, std::vector<HWND> controls) {
+    Row row;
+    row.kind = kind;
+    row.title = ui::Label(hwnd_, title, 0);
+    SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(kind == RowKind::Heading ? fonts_.semibold : fonts_.body), FALSE);
+    if (kind != RowKind::Normal) {
+        SetInk(row.title, look::Role::GrayText);
+    }
+    // the tab order follows the rows: the controls after the row's title, which screen readers read as their name
+    for (HWND control : controls) {
+        SetWindowPos(control, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.body), FALSE);
+        if (IsClass(control, L"Edit")) {
+            fields_.push_back(control);
+        }
+    }
+    if (!description.empty()) {
+        row.description = ui::Label(hwnd_, description, 0);
+        SendMessageW(row.description, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
+        SetInk(row.description, look::Role::GrayText);
+    }
+    row.controls = std::move(controls);
+    group.rows.push_back(std::move(row));
+    return group.rows.back();
+}
+
+void SectionView::SetWidth(HWND control, int width) {
+    widths_[control] = width;
+}
+
+void SectionView::SetInk(HWND label, look::Role role) {
+    inks_[label] = role;
+}
+
+void SectionView::Ask(const std::string& method, const json& params, std::function<void(const json&)> done) {
+    int generation = generation_;
+    TheSidecar().Call(method, params, [this, generation, done](const json& result, const std::string& error) {
+        // a reply for a section that is no longer shown is dropped
+        if (generation != generation_) {
+            return;
+        }
+        if (!error.empty()) {
+            ReportError(error);
+            return;
+        }
+        done(result);
+        Refresh();
+    });
+}
+
+int SectionView::WidthOf(HWND control) const {
+    auto found = widths_.find(control);
+    if (found != widths_.end()) {
+        return Px(found->second);
+    }
+    if (ui::IsButton(control)) {
+        return ui::ButtonWidth(control);
+    }
+    if (IsClass(control, L"Button")) {
+        // a switch: On or Off and its track
+        return Px(100);
+    }
+    // a label as wide as its words, at most half the form
+    HDC dc = GetDC(control);
+    int width = look::TextWidth(dc, reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0)), GetWindowString(control)) + Px(2);
+    ReleaseDC(control, dc);
+    return std::min(width, Px(kTextWidth) / 2);
 }
 
 void SectionView::Layout(const RECT& area) {
@@ -63,19 +275,266 @@ void SectionView::Layout(const RECT& area) {
 }
 
 void SectionView::LayoutChildren() {
+    if (!hwnd_) {
+        return;
+    }
     RECT client;
     GetClientRect(hwnd_, &client);
-    // the window starts 8 pixels into the layer: the words 36 pixels from its left edge and 28 from its top
-    int left = Px(28), top = Px(20);
-    int width = std::max(Px(120), std::min<int>(Px(kTextWidth), client.right - left - Px(36)));
-    int titleHeight = look::TextHeight(title_, fonts_.title, GetWindowString(title_), width);
-    MoveWindow(title_, left, top, width, titleHeight, TRUE);
-    top += titleHeight + Px(4);
-    int subtitleHeight = look::TextHeight(subtitle_, fonts_.text, GetWindowString(subtitle_), width);
-    MoveWindow(subtitle_, left, top, width, subtitleHeight, TRUE);
-    top += subtitleHeight + Px(28);
-    MoveWindow(body_, left, top, width, look::TextHeight(body_, fonts_.text, GetWindowString(body_), width), TRUE);
+    int left = Px(kLeft);
+    int width = std::max(Px(240), std::min<int>(Px(kTextWidth), client.right - left - Px(kRight)));
+    HDWP moves = BeginDeferWindowPos(64);
+    auto place = [&](HWND window, int x, int y, int w, int h) {
+        if (window) {
+            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    };
+    auto textHeight = [&](HWND label, int w) {
+        return look::TextHeight(label, reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0)), GetWindowString(label), w);
+    };
+
+    // the restart bar over the content while the settings differ from the running ones, as Windows 11's InfoBar
+    bool changed = TheState().Changed();
+    int top = 0;
+    for (HWND window : {barText_, discard_, restart_}) {
+        ShowWindow(window, changed ? SW_SHOWNA : SW_HIDE);
+    }
+    if (changed) {
+        bar_ = {left - Px(8), Px(12), left - Px(8) + width + Px(16), Px(12) + Px(kBarHeight)};
+        int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+        int middle = (bar_.top + bar_.bottom) / 2;
+        int right = bar_.right - Px(10);
+        int restartWidth = ui::ButtonWidth(restart_), discardWidth = ui::ButtonWidth(discard_);
+        place(restart_, right - restartWidth, middle - buttonHeight / 2, restartWidth, buttonHeight);
+        place(discard_, right - restartWidth - discardWidth, middle - buttonHeight / 2, discardWidth, buttonHeight);
+        int textLeft = bar_.left + Px(44);
+        place(barText_, textLeft, middle - Px(9), right - restartWidth - discardWidth - Px(8) - textLeft, Px(18));
+        top = bar_.bottom;
+    } else {
+        bar_ = {};
+    }
+
+    // Connections fills the section under its title
+    int y = top + Px(20) - (connections_ ? 0 : scroll_);
+    int titleHeight = textHeight(title_, width);
+    place(title_, left, y, width, titleHeight);
+    y += titleHeight + Px(4);
+    int subtitleHeight = textHeight(subtitle_, width);
+    place(subtitle_, left, y, width, subtitleHeight);
+    y += subtitleHeight + Px(24);
+    if (connections_) {
+        EndDeferWindowPos(moves);
+        connections_->Layout({left, y, client.right - Px(kRight) + Px(8), client.bottom - Px(16)});
+        contentHeight_ = 0;
+        SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    if (body_) {
+        place(body_, left, y, width, textHeight(body_, width));
+    }
+
+    int buttonHeight = ui::ButtonHeight(fonts_.dpi);
+    for (auto& group : groups_) {
+        // the heading and the buttons beside it on one line
+        int accessoryWidth = 0, lineHeight = group->heading ? textHeight(group->heading, width) : 0;
+        for (HWND control : group->accessory) {
+            accessoryWidth += WidthOf(control) + Px(kGap / 2);
+            lineHeight = std::max(lineHeight, IsClass(control, L"Edit") ? Px(32) : buttonHeight);
+        }
+        int x = left + width + ui::RingSpace(fonts_.dpi);
+        for (auto it = group->accessory.rbegin(); it != group->accessory.rend(); ++it) {
+            int w = WidthOf(*it);
+            x -= w;
+            bool field = IsClass(*it, L"Edit");
+            int h = field ? Px(20) : IsClass(*it, L"ComboBox") ? Px(300) : buttonHeight;
+            place(*it, field ? x + Px(8) : x, y + (lineHeight - (field ? h : std::min(h, buttonHeight))) / 2, field ? w - Px(16) : w, h);
+            x -= Px(kGap / 2);
+        }
+        if (group->heading) {
+            int headingHeight = textHeight(group->heading, width);
+            place(group->heading, left, y + (lineHeight - headingHeight) / 2, width - accessoryWidth, headingHeight);
+        }
+        y += lineHeight + Px(4);
+        if (group->description) {
+            int h = textHeight(group->description, width);
+            place(group->description, left, y, width, h);
+            y += h;
+        }
+        y += Px(8);
+        group->card = {left - Px(1), y, left + width + Px(1), y};
+        for (Row& row : group->rows) {
+            row.top = y;
+            int controlsWidth = 0, controlsHeight = 0;
+            for (HWND control : row.controls) {
+                controlsWidth += WidthOf(control) + Px(kGap);
+                controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : Px(34));
+            }
+            int textLeft = left + Px(kRowPadding);
+            int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
+            int titleH = textHeight(row.title, textWidth);
+            int descriptionH = row.description ? textHeight(row.description, textWidth) : 0;
+            int minimum = Px(row.kind == RowKind::Heading ? kHeadingRowHeight : kRowHeight);
+            int height = std::max({minimum, titleH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
+            int textTop = y + (height - titleH - descriptionH) / 2;
+            if (row.kind == RowKind::Heading) {
+                // a heading inside a card sits low, over the rows it names
+                textTop = y + height - titleH - Px(6);
+            }
+            place(row.title, textLeft, textTop, textWidth, titleH);
+            place(row.description, textLeft, textTop + titleH, textWidth, descriptionH);
+            int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
+            for (auto it = row.controls.rbegin(); it != row.controls.rend(); ++it) {
+                HWND control = *it;
+                int w = WidthOf(control);
+                right -= w;
+                int middle = y + height / 2;
+                if (IsClass(control, L"Edit")) {
+                    // the field's frame lies 8 pixels around its words (ui::FieldFrame)
+                    place(control, right + Px(8), middle - Px(10), w - Px(16), Px(20));
+                } else if (IsClass(control, L"ComboBox")) {
+                    // its list drops below it, the height is the list's
+                    place(control, right, middle - Px(15), w, Px(300));
+                } else if (ui::IsButton(control)) {
+                    place(control, right, middle - buttonHeight / 2, w, buttonHeight);
+                } else if (IsClass(control, L"Button")) {
+                    place(control, right, middle - Px(16), w, Px(32));
+                } else {
+                    int h = textHeight(control, w);
+                    place(control, right, middle - h / 2, w, h);
+                }
+                right -= Px(kGap);
+            }
+            y += height;
+        }
+        group->card.bottom = y;
+        y += group->rows.empty() ? 0 : Px(28);
+    }
+    EndDeferWindowPos(moves);
+
+    // the scroll bar for what lies below the window
+    contentHeight_ = y + scroll_ + Px(12) - top;
+    SCROLLINFO info = {sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
+    info.nMax = contentHeight_;
+    info.nPage = static_cast<UINT>(std::max(0, static_cast<int>(client.bottom) - top));
+    info.nPos = scroll_;
+    SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
+    int most = std::max(0, contentHeight_ - static_cast<int>(info.nPage));
+    if (scroll_ > most) {
+        Scroll(most);
+        return;
+    }
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void SectionView::Scroll(int to) {
+    RECT client;
+    GetClientRect(hwnd_, &client);
+    int page = client.bottom - (bar_.bottom > 0 ? bar_.bottom : 0);
+    to = std::clamp(to, 0, std::max(0, contentHeight_ - page));
+    if (to != scroll_) {
+        scroll_ = to;
+        LayoutChildren();
+        RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+}
+
+void SectionView::EnsureVisible(HWND control) {
+    RECT box, client;
+    GetWindowRect(control, &box);
+    MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&box), 2);
+    GetClientRect(hwnd_, &client);
+    int top = (bar_.bottom > 0 ? bar_.bottom : 0) + Px(12);
+    if (box.top < top) {
+        Scroll(scroll_ - (top - box.top) - Px(12));
+    } else if (box.bottom > client.bottom - Px(12)) {
+        Scroll(scroll_ + (box.bottom - client.bottom) + Px(24));
+    }
+}
+
+void SectionView::Paint(HDC dc, const RECT& area) {
+    look::Canvas canvas(dc, area, false, look::Color(look::Role::Layer));
+    int radius = Px(4);
+    for (auto& group : groups_) {
+        if (group->rows.empty() || group->card.bottom <= group->card.top) {
+            continue;
+        }
+        canvas.Fill(group->card, look::Argb(255, look::Color(look::Role::Card)), radius);
+        canvas.Stroke(group->card, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
+        // a line between the rows, in from the card's edges
+        for (size_t i = 1; i < group->rows.size(); i++) {
+            RECT line = {group->card.left + Px(kRowPadding), group->rows[i].top, group->card.right - Px(kRowPadding), group->rows[i].top + 1};
+            canvas.Fill(line, look::Argb(255, look::Color(look::Role::Divider)));
+        }
+    }
+    if (connections_) {
+        for (const RECT& card : connections_->Cards()) {
+            canvas.Fill(card, look::Argb(255, look::Color(look::Role::Card)), radius);
+            canvas.Stroke(card, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
+        }
+        for (HWND field : connections_->Fields()) {
+            ui::FieldFrame(canvas, field, hwnd_);
+        }
+    }
+    for (HWND field : fields_) {
+        ui::FieldFrame(canvas, field, hwnd_);
+    }
+    for (auto& group : groups_) {
+        for (HWND control : group->accessory) {
+            if (IsClass(control, L"Edit")) {
+                ui::FieldFrame(canvas, control, hwnd_);
+            }
+        }
+    }
+    if (bar_.bottom > bar_.top) {
+        // the InfoBar: the accent's tint with an edge, the information mark, the words, Discard and Restart
+        canvas.Fill(bar_, look::Argb(255, look::Color(look::Role::Note)), radius);
+        canvas.Stroke(bar_, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
+        int size = Px(16), middle = (bar_.top + bar_.bottom) / 2;
+        RECT mark = {bar_.left + Px(16), middle - size / 2, bar_.left + Px(16) + size, middle - size / 2 + size};
+        canvas.Ellipse(mark, look::Argb(255, look::Color(look::Role::Accent)));
+        canvas.Text(L"i", mark, look::TextOnAccent(look::Dark()), fonts_.semibold, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    // F6 brought the keyboard here: Windows 11's focus ring around the section's heading
+    if (GetFocus() == hwnd_ && look::ShowsFocus(hwnd_)) {
+        RECT title, subtitle, ring;
+        GetWindowRect(title_, &title);
+        GetWindowRect(subtitle_, &subtitle);
+        UnionRect(&ring, &title, &subtitle);
+        MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&ring), 2);
+        InflateRect(&ring, Px(8), Px(6));
+        canvas.FocusRing(ring, Px(4));
+    }
+}
+
+LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
+    // a field's words on the field's color; a label on the card it lies on, else on the layer or the bar
+    look::Role back = look::Role::Layer;
+    if (message == WM_CTLCOLOREDIT || IsClass(control, L"Edit")) {
+        back = look::Role::Field;
+    } else if (control == barText_) {
+        back = look::Role::Note;
+    } else {
+        RECT box;
+        GetWindowRect(control, &box);
+        MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&box), 2);
+        POINT middle = {(box.left + box.right) / 2, (box.top + box.bottom) / 2};
+        for (auto& group : groups_) {
+            if (!group->rows.empty() && PtInRect(&group->card, middle)) {
+                back = look::Role::Card;
+            }
+        }
+        if (bar_.bottom > bar_.top && PtInRect(&bar_, middle)) {
+            back = look::Role::Note;
+        }
+    }
+    auto ink = inks_.find(control);
+    look::Role role = ink != inks_.end() ? ink->second : GetDlgCtrlID(control) == IDC_COUNTERS ? look::Role::GrayText : look::Role::Text;
+    if (back == look::Role::Field && !IsWindowEnabled(control)) {
+        role = look::Role::GrayText;
+    }
+    SetTextColor(dc, look::Color(role));
+    SetBkColor(dc, look::Color(back));
+    return reinterpret_cast<LRESULT>(look::Brush(back));
 }
 
 LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -83,37 +542,133 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams));
     }
     auto* view = reinterpret_cast<SectionView*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!view) {
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
     switch (message) {
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
             PAINTSTRUCT paint;
             HDC dc = BeginPaint(hwnd, &paint);
-            RECT client;
-            GetClientRect(hwnd, &client);
-            {
-                look::Canvas canvas(dc, client, false, look::Color(look::Role::Layer));
-                // F6 brought the keyboard here: Windows 11's focus ring around the section's heading
-                if (view && GetFocus() == hwnd && look::ShowsFocus(hwnd)) {
-                    RECT title, subtitle, ring;
-                    GetWindowRect(view->title_, &title);
-                    GetWindowRect(view->subtitle_, &subtitle);
-                    UnionRect(&ring, &title, &subtitle);
-                    MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&ring), 2);
-                    InflateRect(&ring, view->Px(8), view->Px(6));
-                    canvas.FocusRing(ring, view->Px(4));
-                }
-            }
+            view->Paint(dc, paint.rcPaint);
             EndPaint(hwnd, &paint);
             return 0;
         }
-        case WM_CTLCOLORSTATIC: {
-            auto dc = reinterpret_cast<HDC>(wParam);
-            bool title = view && reinterpret_cast<HWND>(lParam) == view->title_;
-            SetTextColor(dc, look::Color(title ? look::Role::Text : look::Role::GrayText));
-            SetBkColor(dc, look::Color(look::Role::Layer));
-            return reinterpret_cast<LRESULT>(look::Brush(look::Role::Layer));
+        case WM_SIZE:
+            view->LayoutChildren();
+            return 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORBTN:
+            return view->ControlColor(message, reinterpret_cast<HDC>(wParam), reinterpret_cast<HWND>(lParam));
+        case WM_CTLCOLORLISTBOX:
+            SetTextColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Text));
+            SetBkColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Card));
+            return reinterpret_cast<LRESULT>(look::Brush(look::Role::Card));
+        case WM_DRAWITEM:
+            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
+                return TRUE;
+            }
+            break;
+        case WM_NOTIFY:
+            if (view->connections_) {
+                LRESULT result = 0;
+                if (view->connections_->Notify(reinterpret_cast<NMHDR*>(lParam), result)) {
+                    return result;
+                }
+            }
+            break;
+        case WM_COMMAND: {
+            int id = LOWORD(wParam), code = HIWORD(wParam);
+            auto control = reinterpret_cast<HWND>(lParam);
+            if (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
+                // the field's lower edge shows where the keyboard is
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            if (control && (code == EN_SETFOCUS || code == BN_SETFOCUS || code == CBN_SETFOCUS)) {
+                view->EnsureVisible(control);
+            }
+            if (id == IDC_RESTART && code == BN_CLICKED) {
+                RunCommand(gen::Command::RestartServer);
+            } else if (id == IDC_DISCARD && code == BN_CLICKED) {
+                DiscardChanges();
+            } else if (view->connections_ && view->connections_->Command(id, code)) {
+                return 0;
+            } else if (auto found = view->handlers_.find(id); found != view->handlers_.end()) {
+                // a copy: the handler may change the section, which may make its controls again
+                auto handler = found->second;
+                handler(code);
+            }
+            return 0;
         }
+        case WM_SECTION_REFRESH: {
+            view->refreshPosted_ = false;
+            for (auto& group : view->groups_) {
+                for (Row& row : group->rows) {
+                    if (row.refresh) {
+                        row.refresh();
+                    }
+                }
+                if (group->build) {
+                    std::string signature = group->signature ? group->signature() : std::string();
+                    if (signature != group->built || group->rows.empty()) {
+                        group->built = signature;
+                        bool focused = false;
+                        for (Row& row : group->rows) {
+                            for (HWND control : row.controls) {
+                                focused = focused || GetFocus() == control;
+                            }
+                        }
+                        view->DestroyRows(*group);
+                        group->build(*group);
+                        if (focused) {
+                            SetFocus(hwnd);
+                        }
+                    }
+                }
+            }
+            view->SetFonts(view->fonts_);
+            if (view->connections_) {
+                view->connections_->Refresh();
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        }
+        case WM_VSCROLL: {
+            SCROLLINFO info = {sizeof(info), SIF_ALL};
+            GetScrollInfo(hwnd, SB_VERT, &info);
+            int line = view->Px(40), to = view->scroll_;
+            switch (LOWORD(wParam)) {
+                case SB_LINEUP:
+                    to -= line;
+                    break;
+                case SB_LINEDOWN:
+                    to += line;
+                    break;
+                case SB_PAGEUP:
+                    to -= static_cast<int>(info.nPage);
+                    break;
+                case SB_PAGEDOWN:
+                    to += static_cast<int>(info.nPage);
+                    break;
+                case SB_THUMBTRACK:
+                case SB_THUMBPOSITION:
+                    to = info.nTrackPos;
+                    break;
+                case SB_TOP:
+                    to = 0;
+                    break;
+                case SB_BOTTOM:
+                    to = view->contentHeight_;
+                    break;
+            }
+            view->Scroll(to);
+            return 0;
+        }
+        case WM_MOUSEWHEEL:
+            view->Scroll(view->scroll_ - MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), view->Px(48), WHEEL_DELTA));
+            return 0;
         case WM_SETFOCUS:
         case WM_KILLFOCUS:
         case WM_UPDATEUISTATE:

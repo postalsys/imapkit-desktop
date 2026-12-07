@@ -34,6 +34,14 @@ enum class Role {
     Text,         // the words on them
     GrayText,     // quiet words: what a section is for, notes
     Accent,       // the marks of a selection, links
+    Card,         // a card of settings rows on the layer
+    CardStroke,   // its edge
+    Divider,      // the line between the rows of a card
+    Field,        // a text field
+    FieldStroke,  // its edge
+    FieldEdge,    // its lower edge
+    ErrorText,    // words that say what is wrong
+    Note,         // an InfoBar: the restart bar
     Count
 };
 
@@ -64,8 +72,8 @@ inline int Scale(int pixels, UINT dpi) {
     return MulDiv(pixels, static_cast<int>(dpi), 96);
 }
 
-// Segoe UI at `points` and `weight` for `dpi`
-HFONT MakeFont(int points, int weight, UINT dpi);
+// Segoe UI (or `face`) at `points` and `weight` for `dpi`
+HFONT MakeFont(double points, int weight, UINT dpi, const wchar_t* face = L"Segoe UI");
 
 // the coverage of a picture, 0 to 255 per pixel, `size` by `size`: an icon drawn in any ink (icons.cpp)
 struct AlphaMask {
@@ -112,6 +120,20 @@ private:
     RGBQUAD* bits_ = nullptr;
     int stride_ = 0;
 };
+
+// a button as WinUI draws it: the standard one (a face over what it lies on) or the accent one (the primary action)
+enum class ButtonKind { Standard, Accent };
+struct ControlState {
+    bool hot = false;
+    bool pressed = false;
+    bool disabled = false;
+    // the keyboard is on it and the focus is shown: a ring around it, `ring` pixels out
+    bool focus = false;
+};
+// a button's face in `face`, its words in `font`; the ring of the focus `ring` pixels around the face
+void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& state, const std::wstring& text, HFONT font, UINT dpi, int ring);
+// a toggle switch (WinUI's ToggleSwitch) in `box`: On or Off in `font` before a 40 by 20 track at the right
+void DrawSwitch(Canvas& canvas, RECT box, bool on, const ControlState& state, HFONT font, UINT dpi);
 
 // the width of `text` in `font`
 int TextWidth(HDC dc, HFONT font, const std::wstring& text);

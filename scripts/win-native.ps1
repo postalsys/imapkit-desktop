@@ -27,6 +27,43 @@ public static string[] AccessibleNames(IntPtr hwnd) {
     for (int i = 0; i < names.Length; i++) { names[i] = accessible.get_accName(i + 1); }
     return names;
 }
+// the names and descriptions of the items of a control (a list view's rows: their first column, then the others)
+public static string[] AccessibleItems(IntPtr hwnd) {
+    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+    object found;
+    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
+    var accessible = (Accessibility.IAccessible)found;
+    var items = new string[accessible.accChildCount];
+    for (int i = 0; i < items.Length; i++) {
+        try { items[i] = accessible.get_accName(i + 1) + " " + accessible.get_accDescription(i + 1); } catch (ArgumentException) { items[i] = ""; }
+    }
+    return items;
+}
+// the name of a control as screen readers get it (a field's comes from the label before it)
+public static string AccessibleName(IntPtr hwnd) {
+    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+    object found;
+    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return ""; }
+    return ((Accessibility.IAccessible)found).get_accName(0) ?? "";
+}
+public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr param);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+[DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+public static string ClassOf(IntPtr hwnd) {
+    var name = new System.Text.StringBuilder(64);
+    GetClassName(hwnd, name, 64);
+    return name.ToString();
+}
+// the windows under `parent` of a class (every class when it is empty), in order
+public static IntPtr[] Children(IntPtr parent, string cls) {
+    var found = new System.Collections.Generic.List<IntPtr>();
+    EnumChildWindows(parent, (child, param) => {
+        if (cls == "" || string.Equals(ClassOf(child), cls, StringComparison.OrdinalIgnoreCase)) { found.Add(child); }
+        return true;
+    }, IntPtr.Zero);
+    return found.ToArray();
+}
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr context);
 [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
@@ -78,9 +115,11 @@ public static void Press(ushort vk, ushort modifier) {
 '@
 
 $WM_SETTEXT = 0x000C; $WM_GETTEXT = 0x000D; $WM_CLOSE = 0x0010; $WM_KEYDOWN = 0x0100; $WM_KEYUP = 0x0101; $WM_COMMAND = 0x0111
+$BM_GETCHECK = 0x00F0
 $BM_CLICK = 0x00F5; $CB_SETCURSEL = 0x014E; $CBN_SELCHANGE = 1
 $LB_GETTEXT = 0x0189; $LB_GETCOUNT = 0x018B; $LB_GETITEMRECT = 0x0198
-$IDC_SECTIONS = 301; $IDC_STATE = 302; $IDC_SERVER = 304; $IDC_SECTION = 400; $IDC_TITLE = 401
+$IDC_SECTIONS = 301; $IDC_STATE = 302; $IDC_DETAIL = 303; $IDC_SERVER = 304; $IDC_SECTION = 400; $IDC_TITLE = 401
+$IDC_RESTART = 410; $IDC_DISCARD = 411; $IDC_BAR_TEXT = 412; $IDC_SESSIONS = 420; $IDC_LOG = 421
 # the menu ids of the sections, 2000 and their index in the table (host-win/src/main.cpp)
 $SECTION_BASE = 2000
 

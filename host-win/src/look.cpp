@@ -90,6 +90,14 @@ Colors SystemColors() {
     set(Role::Text, COLOR_WINDOWTEXT);
     set(Role::GrayText, COLOR_GRAYTEXT);
     set(Role::Accent, COLOR_HIGHLIGHT);
+    set(Role::Card, COLOR_WINDOW);
+    set(Role::CardStroke, COLOR_WINDOWTEXT);
+    set(Role::Divider, COLOR_GRAYTEXT);
+    set(Role::Field, COLOR_WINDOW);
+    set(Role::FieldStroke, COLOR_WINDOWTEXT);
+    set(Role::FieldEdge, COLOR_WINDOWTEXT);
+    set(Role::ErrorText, COLOR_WINDOWTEXT);
+    set(Role::Note, COLOR_INFOBK);
     return colors;
 }
 
@@ -103,6 +111,14 @@ Colors ThemeColors(bool dark) {
     set(Role::Text, dark ? dark::kText : light::kText);
     set(Role::GrayText, dark ? dark::kGrayText : light::kGrayText);
     set(Role::Accent, dark ? DarkLinkColor(accent.lighter) : LinkColor(accent.darker));
+    set(Role::Card, dark ? dark::kCard : light::kCard);
+    set(Role::CardStroke, dark ? dark::kCardStroke : light::kCardStroke);
+    set(Role::Divider, dark ? dark::kDivider : light::kDivider);
+    set(Role::Field, dark ? dark::kField : light::kField);
+    set(Role::FieldStroke, dark ? dark::kFieldStroke : light::kFieldStroke);
+    set(Role::FieldEdge, dark ? dark::kFieldEdge : light::kFieldEdge);
+    set(Role::ErrorText, dark ? kErrorDark : kErrorLight);
+    set(Role::Note, NoteTint(colors[Index(Role::Accent)], colors[Index(Role::Layer)], dark));
     return colors;
 }
 
@@ -285,10 +301,20 @@ void ThemeControl(HWND window) {
         _wcsicmp(name, WC_BUTTONW) == 0) {
         AllowDark(window);
         SetWindowTheme(window, explorer, nullptr);
+    } else if ((_wcsicmp(name, WC_EDITW) == 0 && (GetWindowLongPtrW(window, GWL_STYLE) & WS_BORDER)) || _wcsicmp(name, WC_COMBOBOXW) == 0) {
+        // (a field without a border lies in a frame its window draws, ui::FieldFrame, on the field's color)
+        // fields and drop-downs: the dark theme of the common file dialog's, the drop-down's list dark too
+        AllowDark(window);
+        SetWindowTheme(window, g_dark ? L"DarkMode_CFD" : nullptr, nullptr);
+        COMBOBOXINFO combo = {sizeof(combo)};
+        if (_wcsicmp(name, WC_COMBOBOXW) == 0 && GetComboBoxInfo(window, &combo) && combo.hwndList) {
+            AllowDark(combo.hwndList);
+            SetWindowTheme(combo.hwndList, explorer, nullptr);
+        }
     } else if (AppClass(name)) {
         AllowDark(window);
         if (GetWindowLongPtrW(window, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)) {
-            SetWindowTheme(window, explorer, nullptr);
+            SetWindowTheme(window, g_dark ? explorer : L"Explorer", nullptr);
         }
         if (!(GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD)) {
             DarkTitle(window);
@@ -561,9 +587,69 @@ void DecorateWindow(HWND window, int left, int top) {
     }
 }
 
-HFONT MakeFont(int points, int weight, UINT dpi) {
-    return CreateFontW(-MulDiv(points * 2, static_cast<int>(dpi), 144), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+HFONT MakeFont(double points, int weight, UINT dpi, const wchar_t* face) {
+    int height = -static_cast<int>(points * dpi / 72.0 + 0.5);
+    return CreateFontW(height, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_PITCH | FF_DONTCARE, face);
+}
+
+void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& state, const std::wstring& text, HFONT font, UINT dpi, int ring) {
+    bool dark = Dark();
+    int radius = Scale(4, dpi);
+    COLORREF ink;
+    if (kind == ButtonKind::Accent) {
+        COLORREF accent = state.disabled ? Color(Role::GrayText) : Color(Role::Accent);
+        int alpha = state.pressed ? fill::kAccentPressed : state.hot ? fill::kAccentHot : fill::kAccentRest;
+        canvas.Fill(face, Argb(alpha, accent), radius);
+        canvas.Stroke(face, fill::AccentStroke(dark), radius);
+        if (!state.pressed) {
+            canvas.BottomEdge(face, fill::AccentEdge(), radius);
+        }
+        ink = TextOnAccent(dark);
+    } else {
+        uint32_t back = state.pressed ? fill::ButtonPressed(dark) : (state.hot && !state.disabled) ? fill::ButtonHot(dark) : fill::Button(dark);
+        canvas.Fill(face, back, radius);
+        // WinUI's control edge: a faint line around, a stronger one at the bottom in light
+        canvas.Stroke(face, fill::ControlStroke(dark), radius);
+        if (!dark && !state.pressed) {
+            canvas.BottomEdge(face, fill::ButtonEdge(dark), radius);
+        }
+        ink = Color(state.disabled || state.pressed ? Role::GrayText : Role::Text);
+    }
+    canvas.Text(text, face, ink, font, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    if (state.focus) {
+        RECT around = face;
+        InflateRect(&around, ring, ring);
+        canvas.FocusRing(around, radius + ring);
+    }
+}
+
+void DrawSwitch(Canvas& canvas, RECT box, bool on, const ControlState& state, HFONT font, UINT dpi) {
+    bool dark = Dark();
+    int width = Scale(40, dpi), height = Scale(20, dpi);
+    int middle = (box.top + box.bottom) / 2;
+    RECT track = {box.right - Scale(3, dpi) - width, middle - height / 2, box.right - Scale(3, dpi), middle - height / 2 + height};
+    COLORREF accent = Color(Role::Accent), gray = Color(Role::GrayText);
+    if (on) {
+        COLORREF fill = state.disabled ? gray : accent;
+        canvas.Fill(track, Argb(state.hot && !state.disabled ? fill::kAccentHot : fill::kAccentRest, fill), height / 2);
+    } else {
+        canvas.Fill(track, state.hot && !state.disabled ? fill::ButtonHot(dark) : Argb(0, 0), height / 2);
+        canvas.Stroke(track, Argb(255, gray), height / 2);
+    }
+    // the knob, larger under the mouse
+    int knob = Scale(state.hot || state.pressed ? 14 : 12, dpi);
+    int inset = (height - knob) / 2;
+    int left = on ? track.right - inset - knob : track.left + inset;
+    RECT dot = {left, track.top + inset, left + knob, track.top + inset + knob};
+    canvas.Ellipse(dot, Argb(255, on ? TextOnAccent(dark) : gray));
+    RECT words = {box.left, box.top, track.left - Scale(10, dpi), box.bottom};
+    canvas.Text(on ? L"On" : L"Off", words, Color(state.disabled ? Role::GrayText : Role::Text), font, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    if (state.focus) {
+        RECT around = track;
+        InflateRect(&around, Scale(3, dpi), Scale(3, dpi));
+        canvas.FocusRing(around, height / 2 + Scale(3, dpi));
+    }
 }
 
 int TextWidth(HDC dc, HFONT font, const std::wstring& text) {

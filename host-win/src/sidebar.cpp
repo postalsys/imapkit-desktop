@@ -286,38 +286,17 @@ void Sidebar::DrawStatus(const DRAWITEMSTRUCT& item) {
 }
 
 void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
-    bool dark = look::Dark();
     look::Canvas canvas(item.hDC, item.rcItem, look::Glass(), look::Color(look::Role::Mica));
-    RECT rect = item.rcItem;
-    InflateRect(&rect, -Px(kRingSpace), -Px(kRingSpace));
-    bool disabled = (item.itemState & ODS_DISABLED) != 0;
-    bool pressed = (item.itemState & ODS_SELECTED) != 0;
-    bool hot = buttonHot_ && !disabled;
-    int radius = Px(4);
-    COLORREF ink;
-    if (shown_.server != ServerState::Running) {
-        // Start is what to do while the server does not listen: WinUI's accent button
-        COLORREF accent = disabled ? look::Color(look::Role::GrayText) : look::Color(look::Role::Accent);
-        canvas.Fill(rect, look::Argb(pressed ? look::fill::kAccentPressed : hot ? look::fill::kAccentHot : look::fill::kAccentRest, accent), radius);
-        canvas.Stroke(rect, look::fill::AccentStroke(dark), radius);
-        if (!pressed) {
-            canvas.BottomEdge(rect, look::fill::AccentEdge(), radius);
-        }
-        ink = look::TextOnAccent(dark);
-    } else {
-        uint32_t face = pressed ? look::fill::ButtonPressed(dark) : hot ? look::fill::ButtonHot(dark) : look::fill::Button(dark);
-        canvas.Fill(rect, face, radius);
-        // WinUI's control edge: a faint line around, a stronger one at the bottom in light
-        canvas.Stroke(rect, look::fill::ControlStroke(dark), radius);
-        if (!dark && !pressed) {
-            canvas.BottomEdge(rect, look::fill::ButtonEdge(dark), radius);
-        }
-        ink = look::Color(disabled || pressed ? look::Role::GrayText : look::Role::Text);
-    }
-    canvas.Text(GetWindowString(item.hwndItem), rect, ink, fonts_.text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && look::ShowsFocus(item.hwndItem) && !buttonPointer_) {
-        canvas.FocusRing(item.rcItem, radius + Px(kRingSpace));
-    }
+    RECT face = item.rcItem;
+    InflateRect(&face, -Px(kRingSpace), -Px(kRingSpace));
+    look::ControlState state;
+    state.disabled = (item.itemState & ODS_DISABLED) != 0;
+    state.pressed = (item.itemState & ODS_SELECTED) != 0;
+    state.hot = buttonHot_ && !state.disabled;
+    state.focus = (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && look::ShowsFocus(item.hwndItem) && !buttonPointer_;
+    // Start is what to do while the server does not listen: the accent button
+    auto kind = shown_.server != ServerState::Running ? look::ButtonKind::Accent : look::ButtonKind::Standard;
+    look::DrawButton(canvas, face, kind, state, GetWindowString(item.hwndItem), fonts_.text, fonts_.dpi, Px(kRingSpace));
 }
 
 LRESULT CALLBACK Sidebar::ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self) {
