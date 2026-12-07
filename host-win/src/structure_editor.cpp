@@ -895,6 +895,11 @@ struct StructureEditor::Impl {
         }
         if (fold) {
             folded.insert(part);
+            // a fold that hides the selected part selects the folded one (the inspector follows); unfolding leaves
+            // the selection where it is
+            if (selected > part && selected < model.parts[static_cast<size_t>(part)].end) {
+                selected = part;
+            }
         } else {
             folded.erase(part);
         }
@@ -1007,7 +1012,7 @@ struct StructureEditor::Impl {
             return;
         }
         std::wstring heading = (part->number.empty() ? std::wstring() : Widen(part->number) + L"  ") + Widen(part->type) +
-                               (part->details.empty() ? L"" : L", " + Widen(part->details));
+                               (part->details.empty() ? L"" : L" " + Widen(part->details));
         SetWindowTextW(title, heading.c_str());
         InvalidateRect(title, nullptr, FALSE);
         for (int i = 0; i < 4; i++) {
@@ -1244,7 +1249,7 @@ struct StructureEditor::Impl {
         int iconWidth = ui::ButtonWidth(close);
         // Close closes the inspector and the Problems list alike
         place(close, right - iconWidth + ring, y - ring, iconWidth, buttonHeight, lower);
-        place(title, left, y + Px(4), right - left - iconWidth - Px(8), Px(20), shown);
+        place(title, left, y + Px(2), right - left - iconWidth - Px(8), Px(24), shown);
         y += Px(30);
         const structure::Part* part = Selected();
         // the FETCH names in a row, each with Copy, on more rows when they do not fit
@@ -1480,7 +1485,7 @@ struct StructureEditor::Impl {
         }
     }
 
-    // the inspector's heading: the number dim, the type in its color, then the details
+    // the inspector's heading: the number, the type in its color, then the details
     void DrawTitle(const DRAWITEMSTRUCT& item) {
         RECT box = item.rcItem;
         look::Canvas canvas(item.hDC, box, false, look::Color(look::Role::Card));
@@ -1497,12 +1502,14 @@ struct StructureEditor::Impl {
             canvas.Text(text, at, color, font, single | (last ? DT_END_ELLIPSIS : 0));
             x += look::TextWidth(dc, font, text);
         };
+        // as on the Mac and Linux: the number semibold (14 pixels) in the text color, the type in its color, the details
+        // after a space in the regular weight and the secondary color
         if (!part->number.empty()) {
-            piece(Widen(part->number) + L"  ", Theme(gen::structure_colors::Nil), fonts.mono, false);
+            piece(Widen(part->number) + L"  ", look::Color(look::Role::Text), fonts.heading, false);
         }
-        piece(Widen(part->type), FamilyColor(part->family()), fonts.semibold, part->details.empty());
+        piece(Widen(part->type), FamilyColor(part->family()), fonts.heading, part->details.empty());
         if (!part->details.empty()) {
-            piece(L", " + Widen(part->details), look::Color(look::Role::GrayText), fonts.text, true);
+            piece(L" " + Widen(part->details), look::Color(look::Role::GrayText), fonts.body, true);
         }
     }
 
@@ -1873,7 +1880,6 @@ struct StructureEditor::Impl {
                 return true;
             }
             if (row.field == -1 && !part.children.empty() && onChevron) {
-                selected = row.part;
                 Fold(row.part, !folded.count(row.part));
                 return true;
             }
@@ -1886,7 +1892,6 @@ struct StructureEditor::Impl {
         if (list == wire && onChevron && static_cast<size_t>(index) < visual.size()) {
             const structure::WireLine& line = model.wireLines[static_cast<size_t>(visual[static_cast<size_t>(index)].line)];
             if (line.part >= 0 && line.opens && visual[static_cast<size_t>(index)].first && !model.parts[static_cast<size_t>(line.part)].children.empty()) {
-                selected = line.part;
                 Fold(line.part, !folded.count(line.part));
                 return true;
             }
