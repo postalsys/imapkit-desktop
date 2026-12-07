@@ -165,7 +165,16 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     /// The bars follow the layout: the picker over the list while the folders are not beside it, the way back and the
     /// place in the list over the reading pane in focus mode and in the narrow tier
+    /// whether the list got the keys since the section showed
+    private var listFocused = false
+
     private func layoutChanged() {
+        // the list has the keys when Messages shows (its selection in the accent color, not the sidebar's row); it is
+        // in the window only once the layout placed it
+        if !listFocused, layout.listShown, table.window != nil {
+            listFocused = true
+            table.window?.makeFirstResponder(table)
+        }
         picker.isHidden = layout.foldersInPane || !layout.listShown
         // with the picker the list's heading is the picker and the counts, the folder's name is in the picker
         folderTitle.isHidden = !picker.isHidden

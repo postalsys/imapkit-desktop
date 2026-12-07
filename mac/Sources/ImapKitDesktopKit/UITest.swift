@@ -368,6 +368,7 @@ final class UITest {
         await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
         check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
         check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line beside the list")
+        check(window.firstResponder === view.table, "the list has the keys with a message open (mac-light-messages-reading)")
         await shot(window, "mac-light-messages-reading")
 
         let remote = "Remote pictures"
@@ -469,6 +470,7 @@ final class UITest {
         await open(welcome)
         app.setPreferences(["appearance": "dark"])
         await wait("the window is dark") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        check(window.firstResponder === view.table, "the list has the keys with a message open (mac-dark-messages-reading)")
         await shot(window, "mac-dark-messages-reading")
         app.setPreferences(["appearance": "light"])
         await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
