@@ -38,14 +38,15 @@ final class SettingsWindowController: NSWindowController {
             note.topAnchor.constraint(equalTo: indented.topAnchor),
             note.bottomAnchor.constraint(equalTo: indented.bottomAnchor),
         ])
+        // the checkbox and its note in one cell, the note 4 points under the label
+        let asSentWithNote = NSStackView(views: [asSent, indented])
+        asSentWithNote.orientation = .vertical
+        asSentWithNote.alignment = .leading
+        asSentWithNote.spacing = 4
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: Words.appearance + ":"), appearance],
-            [NSGridCell.emptyContentView, asSent],
-            [NSGridCell.emptyContentView, indented],
+            [NSGridCell.emptyContentView, asSentWithNote],
         ])
-        grid.row(at: 2).topPadding = 4 - 10
-        grid.row(at: 2).rowAlignment = .none
-        grid.row(at: 2).yPlacement = .top
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
         grid.rowSpacing = 10

@@ -185,7 +185,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let index = selectedUids.first.flatMap { uid in rows.firstIndex { $0.uid == uid } }
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader) ? "\u{2039} \(folder)" : nil
         let place = layout.focus ? index.map { "\($0 + 1) of \(rows.count)" } : nil
-        reader.setNavigation(back: back, position: place, focus: layout.focus)
+        reader.setNavigation(back: back, position: place, focus: layout.focus,
+                             canStep: (up: (index ?? 0) > 0, down: index.map { $0 < rows.count - 1 } ?? false))
     }
 
     /// The folders in a popover under the picker, the account pop-up, the tree and the Outbox as in the pane

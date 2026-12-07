@@ -113,6 +113,10 @@ final class MessageReader: NSObject {
         avatar.widthAnchor.constraint(equalToConstant: 34).isActive = true
         // the lines take the header's width (headerWidth), they do not hug their text
         lines.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -72).isActive = true
+        // 16 points under the last line in every layout: a top-aligned stack does not hold its bottom inset by
+        // itself, the header would end right under the Date line wherever nothing makes it taller
+        header.bottomAnchor.constraint(greaterThanOrEqualTo: lines.bottomAnchor, constant: 16).isActive = true
+        header.bottomAnchor.constraint(greaterThanOrEqualTo: avatar.bottomAnchor, constant: 16).isActive = true
         avatar.heightAnchor.constraint(equalToConstant: 34).isActive = true
         header.setAccessibilityElement(true)
         header.setAccessibilityRole(.group)
@@ -288,8 +292,11 @@ final class MessageReader: NSObject {
 
     /// The line over the bar: `back` is the way back ("‹ Inbox"), `position` the place in the list ("3 of 12") with
     /// the steps up and down; nil hides them
-    func setNavigation(back: String?, position: String?, focus: Bool) {
+    func setNavigation(back: String?, position: String?, focus: Bool, canStep: (up: Bool, down: Bool)) {
         navigation.isHidden = back == nil
+        // no step past the first or the last message
+        upButton.isEnabled = canStep.up
+        downButton.isEnabled = canStep.down
         backButton.title = back ?? ""
         self.position.stringValue = position ?? ""
         for item in [self.position, upButton, downButton] as [NSView] { item.isHidden = position == nil }
@@ -437,6 +444,13 @@ final class MessageReader: NSObject {
             text.append(addressText)
         }
         fromLabel.attributedStringValue = text
+    }
+
+    /// The space between the header's last line and the line under the header, for the UI test
+    var headerGap: CGFloat {
+        guard let last = details.arrangedSubviews.last(where: { !$0.isHidden }), let header = details.superview?.superview else { return -1 }
+        let lastBottom = header.convert(last.bounds, from: last)
+        return header.isFlipped ? header.bounds.maxY - lastBottom.maxY : lastBottom.minY - header.bounds.minY
     }
 
     /// The width of the header's lines: the pane less the initials and the margins (InitialsView 34, gaps 14, 10, 14)

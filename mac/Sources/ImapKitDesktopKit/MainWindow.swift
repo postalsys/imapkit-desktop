@@ -30,6 +30,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         sidebarItem.minimumThickness = 220
         sidebarItem.maximumThickness = 220
         sidebarItem.canCollapse = true
+        // the window's width folds the sidebar below 920 points (MainSplitController), not AppKit's own threshold
+        sidebarItem.canCollapseFromWindowResize = false
         // the sidebar keeps its width, the section takes what the window gains or loses
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         split.addSplitViewItem(sidebarItem)
@@ -37,6 +39,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         contentItem.titlebarSeparatorStyle = .line
         split.addSplitViewItem(contentItem)
         split.splitView.autosaveName = "MainSplit"
+
         window.contentViewController = split
         // a toolbar of its own, so the title sits in the section's half and the sidebar reaches the top
         let toolbar = NSToolbar(identifier: "Main")
@@ -435,6 +438,8 @@ final class SectionContainerController: NSViewController {
     private let scroll = NSScrollView()
     private let subtitle = NSTextField(wrappingLabelWithString: "")
     private let body = NSStackView()
+    /// where the forms start: moved to the title's x when the sidebar is hidden (alignWithTitle)
+    private var stackLeading: NSLayoutConstraint!
     private var restartBar: RestartBar?
     /// the restart bar spans the forms' column on a settings section, the area on Connections, Messages and Client
     private var barOverForms: [NSLayoutConstraint] = []
@@ -459,6 +464,9 @@ final class SectionContainerController: NSViewController {
 
         let document = FlippedView()
         document.addSubview(stack)
+        stackLeading = stack.leadingAnchor.constraint(equalTo: document.leadingAnchor)
+        // below a window resize, so the offset never makes the section wider than the window gives it
+        stackLeading.priority = NSLayoutConstraint.Priority(490)
         scroll.documentView = document
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -469,7 +477,7 @@ final class SectionContainerController: NSViewController {
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stackLeading,
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
@@ -563,6 +571,30 @@ final class SectionContainerController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         updateInsets()
+        alignWithTitle()
+    }
+
+    /// The forms start at the title's x: with the sidebar hidden the title moves right of the window's buttons and
+    /// the sidebar button, and the line under it and the forms move with it
+    private func alignWithTitle() {
+        guard let window = view.window else { return }
+        // only while the sidebar is collapsed: shown, the title sits over the forms already, and an offset left from
+        // the hidden state would make the section too wide for the sidebar to come back
+        let collapsed = (window.contentViewController as? NSSplitViewController)?.splitViewItems.first?.isCollapsed ?? false
+        var offset: CGFloat = 0
+        if collapsed, let titlebar = window.standardWindowButton(.closeButton)?.superview, let title = Self.label(window.title, in: titlebar) {
+            // the stack's own inset (20) puts the line under the title at the stack's leading edge plus 20
+            offset = max(0, (view.convert(title.bounds, from: title).minX - 20).rounded())
+        }
+        if stackLeading.constant != offset { stackLeading.constant = offset }
+    }
+
+    private static func label(_ text: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.stringValue == text, !field.isHidden { return field }
+        for sub in view.subviews {
+            if let found = label(text, in: sub) { return found }
+        }
+        return nil
     }
 
     /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it; the
