@@ -288,6 +288,14 @@ impl Test {
             log().contains("C: a LOGIN testuser testpass")
         })
         .await;
+        self.check(
+            log().contains(" IMAP 1 ") && !log().contains("imap-1"),
+            "the log names the session as the list does",
+        );
+        self.check(
+            self.shows("Disconnect") && self.shows("Send raw data\u{2026}"),
+            "Disconnect and Send raw data are in the header bar",
+        );
         if let Some(selection) = descendants::<gtk::ColumnView>(main.window.upcast_ref())
             .into_iter()
             .next()
@@ -328,6 +336,7 @@ impl Test {
                 })
                 .unwrap_or_default()
         };
+        self.check(session() == words::CLIENT_EMPTY, "an empty session says how to start");
         let Some(connect) = button("Connect") else {
             self.check(false, "Client has Connect");
             return;
@@ -335,6 +344,7 @@ impl Test {
         connect.emit_clicked();
         self.wait("the server greets the client", || session().contains("S: * OK"))
             .await;
+        self.check(!session().contains(words::CLIENT_EMPTY), "the session lines replace it");
         let command = entries()
             .into_iter()
             .find(|entry| entry.placeholder_text().as_deref() == Some("Type an IMAP or SMTP command"));
@@ -456,22 +466,23 @@ impl Test {
         })
         .await;
 
-        // Structure: the parts with their section numbers, the header fields, the BODYSTRUCTURE
+        // Structure in the reading pane: the parts with their section numbers, the header fields, the BODYSTRUCTURE
         if let Some(view) = self.messages_view() {
             view.structure();
         }
-        let dialog = || {
-            descendants::<adw::Dialog>(self.app.main().window.upcast_ref())
-                .into_iter()
-                .find(|dialog| dialog.is_mapped())
-        };
-        self.wait("Structure opens its dialog", || {
-            dialog().is_some_and(|_| self.shows("text/html"))
+        self.wait("Structure shows in the reading pane", || {
+            self.messages_view()
+                .is_some_and(|view| view.mode.active_name().as_deref() == Some("structure"))
+                && self.shows("text/html")
         })
         .await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| view.copy_bodystructure.is_mapped()),
+            "Structure puts Copy BODYSTRUCTURE in the pane's bar",
+        );
         self.shot("linux-light-messages-structure").await;
-        let stack =
-            || dialog().and_then(|dialog| descendants::<adw::ViewStack>(dialog.upcast_ref()).into_iter().next());
+        let stack = || self.messages_view().map(|view| view.structure_pane.stack.clone());
         if let Some(stack) = stack() {
             stack.set_visible_child_name("headers");
         }
@@ -481,20 +492,33 @@ impl Test {
             stack.set_visible_child_name("bodystructure");
         }
         self.check(
-            descendants::<gtk::TextView>(self.app.main().window.upcast_ref())
-                .iter()
-                .any(|text| {
-                    let buffer = text.buffer();
-                    buffer
-                        .text(&buffer.start_iter(), &buffer.end_iter(), false)
-                        .contains("\"TEXT\" \"HTML\"")
-                }),
+            self.messages_view()
+                .is_some_and(|view| view.structure_pane.bodystructure.borrow().contains("\"TEXT\" \"HTML\"")),
             "Structure has the BODYSTRUCTURE a FETCH sends",
         );
-        if let Some(dialog) = dialog() {
-            dialog.close();
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("parts");
         }
-        self.wait("the dialog closes", || dialog().is_none()).await;
+
+        // Source in the reading pane, then back to the message
+        if let Some(view) = self.messages_view() {
+            view.source();
+        }
+        self.wait("Source shows the message as it is", || {
+            self.messages_view().is_some_and(|view| {
+                view.mode.active_name().as_deref() == Some("source") && view.source_web.loaded.get()
+            })
+        })
+        .await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| !view.copy_bodystructure.is_visible()),
+            "Source has no Copy BODYSTRUCTURE",
+        );
+        self.shot("linux-light-messages-source").await;
+        if let Some(view) = self.messages_view() {
+            view.mode.set_active_name(Some("message"));
+        }
 
         if let Some(view) = self.messages_view() {
             view.toggle_flag();

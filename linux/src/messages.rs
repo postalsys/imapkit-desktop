@@ -1,9 +1,10 @@
 //! Messages (docs/design.md, decision 13 of docs/cross-platform-plan.md): the account picker over the folders (with
-//! their unread counts, then the Outbox), the message list (newest first, searched by sender, subject and
-//! recipients) over the reading pane (the header, for the Outbox the SMTP envelope, the bar for blocked pictures,
-//! the attachments and the message in a locked-down web view, web.rs). New Mail, Import (also by dropping .eml
-//! files), Delete, Mark read or unread, Flag, Move to, Structure (structure.rs), Source and Save as .eml; folders made,
-//! renamed and deleted from the folder list. The folders collapse into an overlay on a narrow window.
+//! their unread counts, then the Outbox under SMTP), the message list (newest first, searched by sender, subject and
+//! recipients) over the reading pane. The pane switches between Message (the header, for the Outbox the SMTP
+//! envelope, the bar for blocked pictures, the attachments and the message in a locked-down web view, web.rs),
+//! Structure (structure.rs) and Source. New Mail, Import (also by dropping .eml files), Delete, Mark read or unread,
+//! Flag, Move to and Save as .eml; folders made, renamed and deleted from the folder list. The folders collapse into
+//! an overlay on a narrow window.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -15,9 +16,11 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::forms;
+use crate::generated::words;
 use crate::mail::{self, Folder, OUTBOX, Summary};
 use crate::sections::{Field, edit_dialog};
 use crate::sidecar::Reply;
+use crate::structure::StructurePane;
 use crate::web::DocumentView;
 use crate::window::SectionView;
 
@@ -58,12 +61,12 @@ pub fn list_date(iso: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The date of the reading pane, in full
+/// The date of the reading pane: the day, the month's short name in the locale's language, the year and the time
 fn full_date(iso: &str) -> String {
     glib::DateTime::from_iso8601(iso, None)
         .ok()
         .and_then(|time| time.to_local().ok())
-        .and_then(|time| time.format("%c").ok())
+        .and_then(|time| time.format("%-d %b %Y, %X").ok())
         .map(|text| text.to_string())
         .unwrap_or_default()
 }
@@ -115,6 +118,15 @@ pub struct MessagesView {
     /// the folder's messages as the sidecar sent them
     messages: RefCell<Vec<Value>>,
     reading: gtk::Stack,
+    /// Message, Structure or Source, at the top of the reading pane
+    pub mode: adw::ToggleGroup,
+    modes: gtk::Stack,
+    pub copy_bodystructure: gtk::Button,
+    pub structure_pane: StructurePane,
+    pub source_web: DocumentView,
+    /// the message (account, folder and UID) Structure and Source show
+    structure_of: RefCell<Option<(String, String, u64)>>,
+    source_of: RefCell<Option<(String, String, u64)>>,
     pub subject: gtk::Label,
     header: gtk::Grid,
     pub banner: adw::Banner,
@@ -148,6 +160,19 @@ impl MessagesView {
             .selection_mode(gtk::SelectionMode::Single)
             .build();
         folder_list.update_property(&[gtk::accessible::Property::Label("Folders")]);
+        // the Outbox holds what clients sent over SMTP, apart from the account's folders
+        folder_list.set_header_func(|row, _| {
+            if row.widget_name() != format!("folder-{OUTBOX}") {
+                row.set_header(None::<&gtk::Widget>);
+                return;
+            }
+            let heading = gtk::Label::builder()
+                .label("SMTP")
+                .xalign(0.0)
+                .css_classes(["sidebar-heading", "dim-label"])
+                .build();
+            row.set_header(Some(&heading));
+        });
         let folder_scroll = gtk::ScrolledWindow::builder()
             .child(&folder_list)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -270,8 +295,46 @@ impl MessagesView {
         list_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         list_pane.append(&list_stack);
 
-        // the reading pane: the message's toolbar and header, the pictures bar, the attachments, the web view
-        // the lines of the header are cut short after a few lines, so the pane keeps a small least height
+        // the reading pane: its bar (Message, Structure or Source, then what is done to the message), then the view
+        let mode = adw::ToggleGroup::builder()
+            .valign(gtk::Align::Center)
+            .can_shrink(false)
+            .build();
+        for (name, label) in [("message", "Message"), ("structure", "Structure"), ("source", "Source")] {
+            mode.add(adw::Toggle::builder().name(name).label(label).build());
+        }
+        mode.set_active_name(Some("message"));
+        mode.upcast_ref::<gtk::Widget>()
+            .update_property(&[gtk::accessible::Property::Label("View")]);
+        let copy_bodystructure = flat_icon("edit-copy-symbolic", "Copy BODYSTRUCTURE");
+        copy_bodystructure.set_visible(false);
+        let spacer = gtk::Box::builder().hexpand(true).build();
+        let flag_button = flat_icon("non-starred-symbolic", "Flag");
+        let read_button = flat_icon("mail-unread-symbolic", "Mark as unread");
+        let delete = flat_icon("user-trash-symbolic", "Delete");
+        let more = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("More")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        let pane_bar = gtk::Box::builder()
+            .spacing(4)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(16)
+            .margin_end(10)
+            .build();
+        pane_bar.append(&mode);
+        pane_bar.append(&spacer);
+        pane_bar.append(&copy_bodystructure);
+        pane_bar.append(&flag_button);
+        pane_bar.append(&read_button);
+        pane_bar.append(&delete);
+        pane_bar.append(&more);
+
+        // Message: the header, the pictures bar, the attachments, the web view; the lines of the header are cut
+        // short after a few lines, so the pane keeps a small least height
         let subject = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -283,31 +346,16 @@ impl MessagesView {
             .hexpand(true)
             .css_classes(["title-3"])
             .build();
-        let flag_button = flat_icon("non-starred-symbolic", "Flag");
-        let read_button = flat_icon("mail-unread-symbolic", "Mark as unread");
-        let delete = flat_icon("user-trash-symbolic", "Delete");
-        let more = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .tooltip_text("More")
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let top = gtk::Box::builder().spacing(4).build();
-        top.append(&subject);
-        top.append(&flag_button);
-        top.append(&read_button);
-        top.append(&delete);
-        top.append(&more);
         let header = gtk::Grid::builder().column_spacing(12).row_spacing(2).build();
         let header_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
-            .margin_top(12)
+            .margin_top(10)
             .margin_bottom(10)
             .margin_start(16)
-            .margin_end(10)
+            .margin_end(16)
             .build();
-        header_box.append(&top);
+        header_box.append(&subject);
         header_box.append(&header);
         let banner = adw::Banner::builder()
             .title("Pictures from the internet are blocked.")
@@ -322,12 +370,24 @@ impl MessagesView {
             .visible(false)
             .build();
         let web = DocumentView::new();
+        web.inset();
+        let message_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        message_view.append(&header_box);
+        message_view.append(&banner);
+        message_view.append(&attachments);
+        message_view.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        message_view.append(&web.view);
+        let structure_pane = StructurePane::new();
+        let source_web = DocumentView::new();
+        source_web.inset();
+        let modes = gtk::Stack::builder().vexpand(true).build();
+        modes.add_named(&message_view, Some("message"));
+        modes.add_named(&structure_pane.root, Some("structure"));
+        modes.add_named(&source_web.view, Some("source"));
         let message_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        message_pane.append(&header_box);
-        message_pane.append(&banner);
-        message_pane.append(&attachments);
+        message_pane.append(&pane_bar);
         message_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        message_pane.append(&web.view);
+        message_pane.append(&modes);
         let none = adw::StatusPage::builder()
             .icon_name("ic-mail-symbolic")
             .title("No message selected")
@@ -364,6 +424,11 @@ impl MessagesView {
         narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
         narrow.add_setter(&show_folders, "visible", Some(&true.to_value()));
         narrow.add_setter(&split, "show-sidebar", Some(&false.to_value()));
+        // and the reading pane's bar keeps its views whole: Flag and Mark as unread stay in the list's menu and on S
+        // and M
+        narrow.add_setter(&flag_button, "visible", Some(&false.to_value()));
+        narrow.add_setter(&read_button, "visible", Some(&false.to_value()));
+        narrow.add_setter(&pane_bar, "margin-start", Some(&10.to_value()));
         root.add_breakpoint(narrow);
         show_folders.set_active(true);
         show_folders
@@ -389,6 +454,13 @@ impl MessagesView {
             empty_outbox,
             messages: RefCell::default(),
             reading,
+            mode,
+            modes,
+            copy_bodystructure,
+            structure_pane,
+            source_web,
+            structure_of: RefCell::default(),
+            source_of: RefCell::default(),
             subject,
             header,
             banner,
@@ -536,6 +608,20 @@ impl MessagesView {
         self.search.connect_search_changed(move |_| {
             if let Some(view) = weak.upgrade() {
                 view.fill_list();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.mode.connect_active_name_notify(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.show_mode();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.copy_bodystructure.connect_clicked(move |button| {
+            let Some(view) = weak.upgrade() else { return };
+            button.clipboard().set_text(&view.structure_pane.bodystructure.borrow());
+            if let Some(app) = view.app() {
+                app.toast(words::COPIED);
             }
         });
         let weak = Rc::downgrade(self);
@@ -765,7 +851,6 @@ impl MessagesView {
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
             view.account_names.replace(names.clone());
             view.accounts.set_model(Some(&gtk::StringList::new(&labels)));
-            view.accounts.set_visible(names.len() > 1);
             {
                 let mut state = app.messages.borrow_mut();
                 state.account = names.get(index).cloned();
@@ -1024,6 +1109,7 @@ impl MessagesView {
         self.shown.replace(Some(message));
         self.reading.set_visible_child_name("message");
         self.show_document();
+        self.show_mode();
         self.update_buttons();
     }
 
@@ -1257,60 +1343,85 @@ impl MessagesView {
         });
     }
 
-    /// Structure: the message the way IMAP describes it (its parts with their section numbers, its header fields and
-    /// its BODYSTRUCTURE)
+    /// Structure: the reading pane shows the message the way IMAP describes it (its parts with their section
+    /// numbers, its header fields and its BODYSTRUCTURE)
     pub fn structure(&self) {
-        let (Some(path), Some(selected), Some(app)) = (self.path(), self.selected(), self.app()) else {
-            return;
-        };
-        let weak = Rc::downgrade(&app);
-        self.call(
-            "messageStructure",
-            json!({ "path": path, "uid": selected.uid }),
-            move |reply| {
-                let Some(app) = weak.upgrade() else { return };
-                match reply {
-                    Ok(structure) => {
-                        crate::structure::dialog(&selected.subject, &structure).present(Some(&app.main().window))
-                    }
-                    Err(error) => app.alert("Could not show the structure", Some(&error.message)),
-                }
-            },
-        );
+        self.mode.set_active_name(Some("structure"));
     }
 
-    /// Source: the message as it is, in a locked-down web view of its own
-    fn source(&self) {
-        let (Some(path), Some(selected), Some(app)) = (self.path(), self.selected(), self.app()) else {
-            return;
-        };
-        let weak = Rc::downgrade(&app);
-        self.call(
-            "messageSource",
-            json!({ "path": path, "uid": selected.uid }),
-            move |reply| {
-                let Some(app) = weak.upgrade() else { return };
-                let source = match reply {
-                    Ok(source) => source,
-                    Err(error) => {
-                        app.alert("Could not show the source", Some(&error.message));
-                        return;
+    /// Source: the reading pane shows the message as it is
+    pub fn source(&self) {
+        self.mode.set_active_name(Some("source"));
+    }
+
+    /// The message open: its account, folder and UID
+    fn shown_key(&self) -> Option<(String, String, u64)> {
+        let uid = self.shown.borrow().as_ref()?.get("uid")?.as_u64()?;
+        Some((self.account().unwrap_or_default(), self.path()?, uid))
+    }
+
+    /// Shows the view of the reading pane picked; Structure and Source load for the message open when they show
+    /// another one
+    fn show_mode(&self) {
+        let mode = self
+            .mode
+            .active_name()
+            .map_or_else(|| "message".to_string(), |name| name.to_string());
+        self.modes.set_visible_child_name(&mode);
+        self.copy_bodystructure.set_visible(mode == "structure");
+        let Some(key) = self.shown_key() else { return };
+        match mode.as_str() {
+            "structure" if self.structure_of.borrow().as_ref() != Some(&key) => self.load_structure(key),
+            "source" if self.source_of.borrow().as_ref() != Some(&key) => self.load_source(key),
+            _ => {}
+        }
+    }
+
+    fn load_structure(&self, key: (String, String, u64)) {
+        self.structure_of.replace(Some(key.clone()));
+        self.structure_pane.show(&Value::Null);
+        let me = self.me.clone();
+        let params = json!({ "path": key.1, "uid": key.2 });
+        self.call("messageStructure", params, move |reply| {
+            let Some(view) = me.upgrade() else { return };
+            if view.structure_of.borrow().as_ref() != Some(&key) {
+                return;
+            }
+            match reply {
+                Ok(structure) => view.structure_pane.show(&structure),
+                Err(error) => {
+                    view.structure_of.replace(None);
+                    if let Some(app) = view.app() {
+                        app.alert("Could not show the structure", Some(&error.message));
                     }
-                };
-                let web = DocumentView::new();
-                web.show(source.get("sourceHtml").and_then(Value::as_str).unwrap_or(""), false);
-                let view = adw::ToolbarView::new();
-                view.add_top_bar(&adw::HeaderBar::new());
-                view.set_content(Some(&web.view));
-                let dialog = adw::Dialog::builder()
-                    .title(format!("Source of \u{201c}{}\u{201d}", selected.subject))
-                    .content_width(760)
-                    .content_height(560)
-                    .child(&view)
-                    .build();
-                dialog.present(Some(&app.main().window));
-            },
-        );
+                }
+            }
+        });
+    }
+
+    /// The source in a locked-down web view of its own
+    fn load_source(&self, key: (String, String, u64)) {
+        self.source_of.replace(Some(key.clone()));
+        self.source_web.clear();
+        let me = self.me.clone();
+        let params = json!({ "path": key.1, "uid": key.2 });
+        self.call("messageSource", params, move |reply| {
+            let Some(view) = me.upgrade() else { return };
+            if view.source_of.borrow().as_ref() != Some(&key) {
+                return;
+            }
+            match reply {
+                Ok(source) => view
+                    .source_web
+                    .show(source.get("sourceHtml").and_then(Value::as_str).unwrap_or(""), false),
+                Err(error) => {
+                    view.source_of.replace(None);
+                    if let Some(app) = view.app() {
+                        app.alert("Could not show the source", Some(&error.message));
+                    }
+                }
+            }
+        });
     }
 
     // New Mail, Import
