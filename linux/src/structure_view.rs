@@ -106,7 +106,7 @@ fn ensure_style() {
 }
 
 /// The width of the track of a size bar in Outline
-const BAR: i32 = 40;
+const BAR: i32 = 36;
 
 /// The width of the Wire gutter's column of fold chevrons (12 px ones), between the numbers and the bars
 const WIRE_FOLD_COLUMN: i32 = 16;
@@ -161,6 +161,9 @@ pub struct StructureEditor {
     tight: adw::Breakpoint,
     /// the bar is short: "No problems" does not show
     short_bar: Cell<bool>,
+    /// the breakpoint of the short bar, and the width under which it applies (fit_bar sets it)
+    short: adw::Breakpoint,
+    short_from: Cell<i32>,
     /// set while the editor sets a selection itself, so the widgets' signals do not answer
     quiet: Cell<bool>,
     reader: RefCell<Option<PartReader>>,
@@ -709,7 +712,8 @@ impl StructureEditor {
             .width_request(280)
             .height_request(200)
             .build();
-        // a short bar (under 520 px): Hints shows its icon, so the modes keep their words, and "No problems" goes.
+        // a short bar (fit_bar sets the width): Hints shows its icon and the problem count its total, so the modes keep
+        // their words, and "No problems" goes.
         // A pane too narrow for the message's rows (fit_breakpoints sets the width): the measures go under the type.
         // The last breakpoint that matches applies, so the second repeats the setter of the first
         let short = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 519px").expect("a condition"));
@@ -756,6 +760,8 @@ impl StructureEditor {
             selected: Cell::new(None),
             narrow: Cell::new(0),
             tight: tight.clone(),
+            short: short.clone(),
+            short_from: Cell::new(0),
             short_bar: Cell::new(false),
             quiet: Cell::new(false),
             reader: RefCell::default(),
@@ -1076,6 +1082,7 @@ impl StructureEditor {
         self.hints.set_visible(mode == "wire");
         let parts_view = mode != "headers";
         self.more.set_visible(mode != "headers");
+        self.fit_bar();
         self.lower.set_visible(parts_view && self.lower_open.get());
         if mode == "outline" && self.visible_parts() == 0 && !self.parts.borrow().is_empty() {
             self.views.set_visible_child_name("no-match");
@@ -1113,14 +1120,58 @@ impl StructureEditor {
             let total = parts.iter().map(|part| part.problems.len()).sum::<usize>();
             count.set_label(&if short { total.to_string() } else { words.clone() });
         }
-        self.problems.set_tooltip_text(Some(&if short {
-            words.clone()
-        } else {
-            words::SHOW_PROBLEMS.to_string()
-        }));
+        // the split in the tooltip and the accessible name, whatever the bar shows
+        self.problems.set_tooltip_text(Some(&words));
         crate::a11y::name(&self.problems, &format!("{}, {words}", words::SHOW_PROBLEMS));
         self.problems.set_sensitive(worst.is_some());
         self.problems.set_visible(worst.is_some() || !self.short_bar.get());
+    }
+
+    /// Sets the width under which the bar is short: where the problem count's words and the Hints label no longer
+    /// fit beside the modes and the buttons, measured on copies of them
+    fn fit_bar(&self) {
+        let natural = |widget: &gtk::Widget| {
+            if widget.is_visible() {
+                widget.measure(gtk::Orientation::Horizontal, -1).1
+            } else {
+                0
+            }
+        };
+        let words = self.count_words.borrow().clone();
+        let count = gtk::Box::builder().spacing(6).build();
+        count.append(&gtk::Image::builder().pixel_size(14).build());
+        count.append(&gtk::Label::builder().label(&words).css_classes(["caption"]).build());
+        let count = gtk::Button::builder().child(&count).css_classes(["flat"]).build();
+        let hints = gtk::ToggleButton::builder()
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("ic-text-bullet-list-tree-symbolic")
+                    .label(words::SHOW_HINTS)
+                    .build(),
+            )
+            .css_classes(["flat"])
+            .build();
+        let buttons = [
+            self.mode.upcast_ref::<gtk::Widget>(),
+            self.copy.upcast_ref(),
+            self.more.upcast_ref(),
+        ]
+        .into_iter()
+        .map(natural)
+        .sum::<i32>();
+        let hints = if self.hints.is_visible() {
+            natural(hints.upcast_ref())
+        } else {
+            0
+        };
+        // the find button is as wide as Copy; the bar's margins (8, 6) and its spacing (4) between seven children
+        // and a few pixels to spare for rounding
+        let wide = buttons + natural(self.copy.upcast_ref()) + natural(count.upcast_ref()) + hints + 14 + 4 * 6 + 8;
+        if self.short_from.replace(wide) != wide
+            && let Ok(condition) = adw::BreakpointCondition::parse(&format!("max-width: {}px", wide - 1))
+        {
+            self.short.set_condition(Some(&condition));
+        }
     }
 
     fn set_short_bar(&self, short: bool) {
@@ -1285,7 +1336,7 @@ impl StructureEditor {
     }
 
     /// Sets the width under which the rows put their measures under the type: where the first line of the widest
-    /// row no longer fits (deep nesting, long types)
+    /// row no longer fits (deep nesting, long types), with a few pixels to spare for the list around the rows
     fn fit_breakpoints(&self) {
         let parts = self.parts.borrow();
         let columns = Columns::of(&parts);
@@ -1299,7 +1350,7 @@ impl StructureEditor {
             .max()
             .unwrap_or(0)
             .max(1);
-        if let Ok(condition) = adw::BreakpointCondition::parse(&format!("max-width: {}px", widest - 1)) {
+        if let Ok(condition) = adw::BreakpointCondition::parse(&format!("max-width: {}px", widest + 3)) {
             self.tight.set_condition(Some(&condition));
         }
     }
@@ -2307,7 +2358,7 @@ fn measures(part: &Part, columns: Columns) -> gtk::Box {
     measures
 }
 
-/// An envelope field's row: its label in the column of the names (the widest and 12 px), its value whole, wrapping,
+/// An envelope field's row: its label in the column of the names (about 80 px), its value whole, wrapping,
 /// NIL in the NIL color
 fn field_row(
     name: &str,
@@ -2318,7 +2369,7 @@ fn field_row(
 ) -> gtk::ListBoxRow {
     let content = gtk::Box::builder().height_request(22).build();
     let name_label = label(name, &["dim-label"]);
-    name_label.set_margin_end(12);
+    name_label.set_margin_end(8);
     name_label.set_valign(gtk::Align::Start);
     names.add_widget(&name_label);
     content.append(&name_label);

@@ -48,6 +48,15 @@ fn item_row(title: &str, subtitle: &str, suffixes: &[gtk::Widget]) -> adw::Actio
     row
 }
 
+/// Items joined with dots, a line breaking only between them, so no item leaves a word alone on a line
+fn whole_items(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| item.replace(' ', "\u{a0}"))
+        .collect::<Vec<_>>()
+        .join("  \u{b7}  ")
+}
+
 /// The row of an empty list, saying what the list is for
 fn note_row(text: &str) -> adw::ActionRow {
     adw::ActionRow::builder()
@@ -468,6 +477,19 @@ impl SectionContent {
     fn client_settings_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let copy_all = button(words::COPY_ALL);
         Self::header(form, &[copy_all.upcast_ref()]);
+        // the note under the heading at the group's whole width, not squeezed beside Copy all
+        if let Some(description) = form.description() {
+            form.set_description(None);
+            form.add(
+                &gtk::Label::builder()
+                    .label(description.as_str())
+                    .xalign(0.0)
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
+        }
         self.connect(&copy_all, |_, app| {
             let text = app
                 .overview
@@ -651,24 +673,22 @@ impl SectionContent {
                         .enumerate()
                         .map(|(index, user)| {
                             let name = user.get("username").and_then(Value::as_str).unwrap_or("").to_string();
-                            let mut detail = format!(
+                            let mut items = vec![format!(
                                 "Password {}",
                                 user.get("password").and_then(Value::as_str).unwrap_or("")
-                            );
+                            )];
                             if let Some(account) = content.accounts.borrow().get(&name) {
                                 let count = |key: &str| account.get(key).and_then(Value::as_u64).unwrap_or(0);
-                                detail += &format!(
-                                    "  \u{b7}  {}  \u{b7}  {}",
-                                    forms::plural(count("messages"), "message"),
-                                    forms::plural(count("sessions"), "session")
-                                );
+                                items.push(forms::plural(count("messages"), "message"));
+                                items.push(forms::plural(count("sessions"), "session"));
                             }
                             if index == 0 {
-                                detail += &format!("  \u{b7}  {}", words::DEFAULT_ACCOUNT);
+                                items.push(words::DEFAULT_ACCOUNT.to_string());
                             }
                             if !saved.contains(&name) {
-                                detail += &format!("  \u{b7}  {}", after_the_restart());
+                                items.push(after_the_restart());
                             }
+                            let detail = whole_items(&items);
                             let edit = icon_button("document-edit-symbolic", words::EDIT, &name);
                             let remove = icon_button("user-trash-symbolic", words::REMOVE, &name);
                             if users.len() < 2 {
