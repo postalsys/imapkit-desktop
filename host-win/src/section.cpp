@@ -469,7 +469,12 @@ void SectionView::LayoutChildren() {
     RECT client;
     GetClientRect(hwnd_, &client);
     int left = Px(kLeft);
-    int width = std::max(Px(240), std::min<int>(Px(kTextWidth), client.right - left - Px(kRight)));
+    // the scroll bar's width is always kept free, so the column ends at the same place whether the section scrolls
+    // or not (the client area shrinks by it while the bar is shown)
+    int scrollBar = GetSystemMetricsForDpi(SM_CXVSCROLL, fonts_.dpi);
+    bool barShown = (GetWindowLongPtrW(hwnd_, GWL_STYLE) & WS_VSCROLL) != 0;
+    int room = client.right + (barShown ? scrollBar : 0) - scrollBar;
+    int width = std::max(Px(240), std::min<int>(Px(kTextWidth), room - left - Px(kRight)));
     Placer placer = {BeginDeferWindowPos(64)};
     int top = LayoutRestartBar(placer, left, width);
 
