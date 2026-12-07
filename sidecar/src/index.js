@@ -36,9 +36,8 @@ const VERSION = require('../package.json').version;
 // mailbox changes are written at most this often, every write serializes all mailboxes
 const SAVE_INTERVAL = 3000;
 
-// the plugins ImapKit has, with their --help text, for the extension list of the GUI
+// the --help text of ImapKit's plugins, for the Extensions section
 const pluginHelp = readJson(path.join(path.dirname(require.resolve('imapkit/package.json')), 'dist', 'plugin-help.json'), {});
-const PLUGINS = Object.keys(pluginHelp).map(name => ({ name, help: pluginHelp[name].join(' ') }));
 // the quirk presets of ImapKit for Faults, with a title for people; "plugins" are extensions in the app
 const QUIRK_TITLES = {
     'james-fetchgroup': 'Apache James: FetchGroup sections',
@@ -296,7 +295,6 @@ const methods = {
         defaults: DEFAULT_CONFIG,
         preferences,
         counts: counts(),
-        plugins: PLUGINS,
         quirks: QUIRKS,
         status: server.status()
     }),
