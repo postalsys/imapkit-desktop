@@ -2,7 +2,8 @@
 // account pop-up over the folders (the account's mailboxes with their unread counts, then the Outbox of what clients
 // sent over SMTP), the message list (unread dot, flag, attachment, sender, subject, date, size; a search field over
 // it) and the reading pane (MessageReader). The actions run over the selection from the bar above the panes, the
-// list's context menu and the keyboard; Structure and Source show the message the way a client and the server see it.
+// list's context menu and the keyboard; Structure and Source switch the reading pane to the message the way a client
+// and the server see it.
 // The sidecar does the work (docs/protocol.md) and its store events refresh what changed.
 import AppKit
 import UniformTypeIdentifiers
@@ -95,7 +96,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         var users: [String]?
         app.state.observe { [weak self] in
             guard let self else { return }
-            self.reader.preview.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
+            self.reader.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
             // the test accounts changed in the settings: the pop-up follows
             let names = (self.app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String }
             if users != names {
@@ -916,30 +917,17 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
     }
 
+    /// The raw message in the reading pane
     func showSource() {
-        guard selectedUids.count == 1, let message = selectedMessages.first, let window = view.window else { return }
-        call("messageSource", ["path": place.path, "uid": message.uid]) { [weak self] reply in
-            guard let self else { return }
-            guard case .success(let value) = reply, let html = (value as? [String: Any])?["sourceHtml"] as? String else {
-                self.app.report(reply)
-                return
-            }
-            SourceSheet(title: message.subject.isEmpty ? "(no subject)" : message.subject, html: html, messagesAsSent: self.app.state.messagesAsSent)
-                .begin(on: window)
-        }
+        guard selectedUids.count == 1 else { return }
+        reader.setMode(.source)
     }
 
-    /// The message the way IMAP describes it: its parts with their section numbers, its header fields, its BODYSTRUCTURE
+    /// The message the way IMAP describes it in the reading pane: its parts with their section numbers, its header
+    /// fields, its BODYSTRUCTURE
     func showStructure() {
-        guard selectedUids.count == 1, let message = selectedMessages.first, let window = view.window else { return }
-        call("messageStructure", ["path": place.path, "uid": message.uid]) { [weak self] reply in
-            guard let self else { return }
-            guard case .success(let value) = reply, let structure = value as? [String: Any] else {
-                self.app.report(reply)
-                return
-            }
-            StructureSheet(title: message.subject.isEmpty ? "(no subject)" : message.subject, structure: structure).begin(on: window)
-        }
+        guard selectedUids.count == 1 else { return }
+        reader.setMode(.structure)
     }
 
     /// The keys of the list: Delete and Backspace delete, Shift-Command-U marks read or unread, Shift-Command-L flags

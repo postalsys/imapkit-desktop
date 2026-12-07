@@ -57,3 +57,17 @@ import Testing
     store.clearClosed()
     #expect(store.ordered.map(\.id) == ["imap-2"])
 }
+
+@Test func theLogNamesSessionsAsTheListDoes() {
+    #expect(sessionTitle("imap-3") == "IMAP 3")
+    #expect(sessionTitle("smtp-12") == "SMTP 12")
+    #expect(sessionTitle("app") == "app")
+    #expect(sessionTitle("oauth") == "oauth")
+}
+
+@Test func theCountersSayOneSession() {
+    let one = statsLine(["sessions": 1, "logins": 1, "commands": ["total": 1, "NO": 0, "BAD": 0]])
+    #expect(one.hasPrefix("1 session  \u{00B7}  1 login  \u{00B7}  1 command (0 NO, 0 BAD)"))
+    let two = statsLine(["sessions": 2, "logins": 0, "commands": ["total": 6]])
+    #expect(two.hasPrefix("2 sessions  \u{00B7}  0 logins  \u{00B7}  6 commands"))
+}

@@ -62,7 +62,7 @@ final class SectionContent: NSObject {
         case "script":
             let load = button("Load\u{2026}") { [weak self] in self?.loadScript() }
             let clear = button("Clear") { [weak self] in self?.app.edit("script", []) }
-            let reference = button("Rule reference") { NSWorkspace.shared.open(URL(string: "https://imapkit.com/docs/faults/scripted-faults")!) }
+            let reference = button(Words.ruleReference) { NSWorkspace.shared.open(URL(string: Words.ruleReferenceUrl)!) }
             let stack = NSStackView(views: [reference, clear, load])
             stack.spacing = 8
             return stack
@@ -89,7 +89,6 @@ final class SectionContent: NSObject {
 
     private func build(_ custom: String, into form: FormGroupView) {
         switch custom {
-        case "status": statusGroup(form)
         case "client_settings": clientSettingsGroup(form)
         case "extensions": extensionsGroup(form)
         case "accounts": accountsGroup(form)
@@ -100,44 +99,8 @@ final class SectionContent: NSObject {
         case "oauth_clients": oauthClientsGroup(form)
         case "oauth_tokens": oauthTokensGroup(form)
         case "rest_address": restAddressGroup(form)
+        case "rest_reference": restReferenceGroup(form)
         default: form.add(RowView(title: Words.comingSoon, description: nil, control: nil))
-        }
-    }
-
-    /// The server's state and where it listens, one row a service, with Start, Stop or Restart
-    private func statusGroup(_ form: FormGroupView) {
-        let button = NSButton(title: Words.start, target: nil, action: nil)
-        button.bezelStyle = .push
-        button.keyEquivalent = ""
-        let head = RowView(title: "", description: nil, control: button)
-        head.titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize + 2, weight: .semibold)
-        form.add(head)
-        button.onClick { [weak app] in
-            guard let app else { return }
-            app.run(app.state.server == .running ? .stopServer : .startServer)
-        }
-        var serviceRows: [NSView] = []
-        refreshers.append { [weak app, weak form] in
-            guard let app, let form else { return }
-            let state = app.state
-            // a failed start says why, the services below say where it listens
-            head.titleLabel.stringValue = state.server == .failed ? "\(state.server.label): \(state.detail)" : state.server.label
-            button.title = state.server == .running ? Words.stop : Words.start
-            button.isEnabled = state.server != .starting
-            let services = app.overview?["services"] as? [[String: Any]] ?? []
-            serviceRows.forEach { $0.removeFromSuperview() }
-            serviceRows = []
-            for service in services {
-                let detail = service["detail"] as? String ?? ""
-                let address = NSTextField(labelWithString: service["address"] as? String ?? "")
-                address.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-                address.isSelectable = true
-                address.textColor = state.server == .running ? .labelColor : .secondaryLabelColor
-                let row = RowView(title: service["name"] as? String ?? "", description: detail.isEmpty ? nil : detail, control: address)
-                form.add(row)
-                serviceRows.append(row)
-                if let line = form.box.arrangedSubviews.dropLast().last, line is SeparatorLine { serviceRows.append(line) }
-            }
         }
     }
 
@@ -284,9 +247,13 @@ final class SectionContent: NSObject {
                     self.setItems("users", users)
                 }
                 remove.isEnabled = users.count > 1
+                // a disabled button shows its tip too, it says why it can not be clicked
+                remove.toolTip = users.count > 1 ? nil : Words.lastAccount
                 edit.setAccessibilityLabel("\(Words.edit) \(name)")
                 remove.setAccessibilityLabel("\(Words.remove) \(name)")
-                return self.itemRow(name + (index == 0 ? "  (receives mail that names no account)" : ""), detail, buttons: [edit, remove])
+                // the first account gets the mail that names none, said last on its line
+                if index == 0 { detail += "  \u{00B7}  \(Words.defaultAccount)" }
+                return self.itemRow(name, detail, buttons: [edit, remove])
             }
         }
     }
@@ -320,13 +287,20 @@ final class SectionContent: NSObject {
             let selected = Set(self.app.state.value("quirks") as? [String] ?? [])
             return self.app.state.quirks.map { quirk in
                 let name = quirk["name"] as? String ?? ""
+                let title = quirk["title"] as? String ?? name
                 let toggle = NSSwitch()
                 toggle.state = selected.contains(name) ? .on : .off
-                toggle.setAccessibilityLabel(name)
+                toggle.setAccessibilityLabel(title)
                 toggle.identifier = NSUserInterfaceItemIdentifier(name)
                 toggle.target = self
                 toggle.action = #selector(self.toggleQuirk(_:))
-                return RowView(title: name, description: quirk["description"] as? String, control: toggle)
+                let row = RowView(title: title, description: "", control: toggle)
+                // the preset's name, as the quirks option of ImapKit takes it, leads its description
+                let size = NSFont.smallSystemFontSize
+                let text = NSMutableAttributedString(string: name, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
+                text.append(NSAttributedString(string: "  " + (quirk["description"] as? String ?? ""), attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor]))
+                row.descriptionLabel?.attributedStringValue = text
+                return row
             }
         }
     }
@@ -339,7 +313,7 @@ final class SectionContent: NSObject {
     }
 
     private func scriptGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "No script rules. Load a JSON file of rules that refuse or delay commands, cut responses short or drop connections.") { [weak self] in
+        listGroup(form, empty: Words.scriptEmpty) { [weak self] in
             guard let self else { return [] }
             return self.items("script").enumerated().map { index, rule in
                 let on = rule["on"] as? String ?? "command"
@@ -447,9 +421,10 @@ final class SectionContent: NSObject {
             }
             popup.isEnabled = running
             queue.isEnabled = running
-            head.descriptionLabel?.stringValue = ""
+            // the title grays out with its controls, as a row that depends on a switch does
+            head.titleLabel.textColor = running ? .labelColor : .tertiaryLabelColor
             if !running {
-                let note = RowView(title: "Start the server with the OAuth provider on to queue outcomes.", description: nil, control: nil)
+                let note = RowView(title: Words.oauthQueueOff, description: nil, control: nil)
                 note.titleLabel.textColor = .secondaryLabelColor
                 return [note]
             }
@@ -529,12 +504,41 @@ final class SectionContent: NSObject {
     private func restAddressGroup(_ form: FormGroupView) {
         listGroup(form, empty: "Enable the REST API and restart the server to get its address.") { [weak self] in
             guard let self else { return [] }
-            let services = self.app.overview?["services"] as? [[String: Any]] ?? []
-            guard let rest = services.first(where: { $0["id"] as? String == "rest" }), let address = rest["address"] as? String else { return [] }
+            guard let address = self.restAddress else { return [] }
             let copy = self.button(Words.copy) { copyToClipboard(address) }
-            let reference = self.button("API reference") { NSWorkspace.shared.open(URL(string: "https://imapkit.com/docs/rest-api/overview")!) }
-            return [self.itemRow(address, "Requests from other computers need the token.", buttons: [reference, copy])]
+            return [self.itemRow(address, "Requests from other computers need the token.", buttons: [copy])]
         }
+    }
+
+    /// The address the REST API listens on, nil while it does not
+    private var restAddress: String? {
+        let services = app.overview?["services"] as? [[String: Any]] ?? []
+        return services.first { $0["id"] as? String == "rest" }?["address"] as? String
+    }
+
+    /// The reference of the REST API on imapkit.com, and the OpenAPI document of the server while the REST API listens
+    private func restReferenceGroup(_ form: FormGroupView) {
+        let reference = LinkButton(Words.apiReference) { NSWorkspace.shared.open(URL(string: Words.apiReferenceUrl)!) }
+        reference.toolTip = Words.apiReferenceUrl
+        let openapi = LinkButton(Words.openapiDocument) { [weak self] in
+            guard let url = self?.openapiURL else { return }
+            NSWorkspace.shared.open(url)
+        }
+        let links = NSStackView(views: [reference, openapi])
+        links.spacing = 24
+        form.add(RowView(title: "", description: nil, control: nil, content: links))
+        refreshers.append { [weak self] in
+            guard let self else { return }
+            let url = self.openapiURL
+            openapi.isEnabled = url != nil
+            openapi.toolTip = url?.absoluteString ?? "Enable the REST API and restart the server to get it."
+        }
+    }
+
+    /// The OpenAPI document of the REST API, nil while it does not listen (the status has its URL only then)
+    private var openapiURL: URL? {
+        guard app.state.server == .running, let base = app.state.status["restUrl"] as? String, !base.isEmpty else { return nil }
+        return URL(string: (base.hasSuffix("/") ? base : base + "/") + "openapi.json")
     }
 
     // MARK: Extensions
@@ -584,12 +588,22 @@ final class SectionContent: NSObject {
         app.edit("plugins", names ?? (app.state.defaults["plugins"] as? [String] ?? []))
     }
 
-    /// The extensions in their groups, a switch each, with what loads them and what they conflict with
+    /// The extensions in their groups, each group a box of its own under its heading, a switch an extension, with
+    /// what loads it and what it conflicts with
     private func extensionsGroup(_ form: FormGroupView) {
-        var built: [NSView] = []
+        // the group of the table holds the search and the presets; the boxes are the extensions' groups
+        form.box.isHidden = true
+        let categories = NSStackView()
+        categories.orientation = .vertical
+        categories.alignment = .leading
+        categories.spacing = 26
+        form.addArrangedSubview(categories)
+        // the hidden box leaves the stack, the boxes start under the heading
+        form.setCustomSpacing(18, after: form.arrangedSubviews[0])
+        categories.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
         var requested: [String]?
-        refreshers.append { [weak self, weak form] in
-            guard let self, let form else { return }
+        refreshers.append { [weak self] in
+            guard let self else { return }
             let selection = self.plugins
             if requested != selection {
                 requested = selection
@@ -607,27 +621,22 @@ final class SectionContent: NSObject {
                     presets.lastItem?.representedObject = preset["extensions"]
                 }
             }
-            built.forEach { $0.removeFromSuperview() }
-            built = []
+            categories.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let filter = self.extensionsFilter
             for group in data["groups"] as? [[String: Any]] ?? [] {
                 let extensions = (group["extensions"] as? [[String: Any]] ?? []).filter { extensionInfo in
                     filter.isEmpty || ["label", "name", "summary", "help"].contains { (extensionInfo[$0] as? String ?? "").lowercased().contains(filter) }
                 }
                 guard !extensions.isEmpty else { continue }
-                let heading = RowView(title: group["title"] as? String ?? "", description: nil, control: nil)
-                heading.titleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-                heading.titleLabel.textColor = .secondaryLabelColor
-                form.add(heading)
-                built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
-                for extensionInfo in extensions {
-                    form.add(self.extensionRow(extensionInfo))
-                    built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
-                }
+                let box = FormGroupView(title: group["title"] as? String ?? "", description: nil)
+                extensions.forEach { box.add(self.extensionRow($0)) }
+                categories.addArrangedSubview(box)
+                box.widthAnchor.constraint(equalTo: categories.widthAnchor).isActive = true
             }
-            if built.isEmpty {
-                form.add(RowView(title: "No extension matches \u{201C}\(filter)\u{201D}.", description: nil, control: nil))
-                built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
+            if categories.arrangedSubviews.isEmpty {
+                let note = NSTextField(wrappingLabelWithString: "No extension matches \u{201C}\(filter)\u{201D}.")
+                note.textColor = .secondaryLabelColor
+                categories.addArrangedSubview(note)
             }
         }
     }
@@ -710,6 +719,32 @@ final class SectionContent: NSObject {
 func copyToClipboard(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)
+}
+
+/// A link in the accent color, as System Settings shows links in its groups; gray while it is disabled
+@MainActor
+final class LinkButton: NSButton {
+    convenience init(_ title: String, _ handler: @escaping () -> Void) {
+        self.init(title: title, target: nil, action: nil)
+        isBordered = false
+        onClick(handler)
+        update()
+    }
+
+    override var isEnabled: Bool {
+        didSet { update() }
+    }
+
+    private func update() {
+        attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: isEnabled ? NSColor.linkColor : NSColor.tertiaryLabelColor,
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+        ])
+    }
+
+    override func resetCursorRects() {
+        if isEnabled { addCursorRect(bounds, cursor: .pointingHand) }
+    }
 }
 
 /// The bar over every section while the settings differ from the running ones: Restart applies them, Discard drops them
