@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, pango};
+use gtk::{gio, glib, pango};
 
 use crate::app::APPEARANCE_SWITCHER;
 use crate::generated::{COMMANDS, SECTIONS, Section, SectionInfo, group_title, words};
@@ -64,7 +64,7 @@ impl StatusView {
         root.append(&dot);
         root.append(&text);
         root.append(&button);
-        root.update_property(&[gtk::accessible::Property::Label("Server")]);
+        crate::a11y::name(&root, "Server");
         StatusView {
             root,
             dot,
@@ -147,6 +147,7 @@ impl MainWindow {
             .primary(true)
             .tooltip_text("Main menu")
             .build();
+        crate::a11y::name(&menu_button, "Main menu");
         if let Some(popover) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
             popover.add_child(&appearance_switcher(), APPEARANCE_SWITCHER);
         }
@@ -158,7 +159,7 @@ impl MainWindow {
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
             .build();
-        list.update_property(&[gtk::accessible::Property::Label("Sections")]);
+        crate::a11y::name(&list, "Sections");
         let mut rows = Vec::new();
         for info in SECTIONS {
             let (row, count) = section_row(info);
@@ -257,6 +258,20 @@ impl MainWindow {
         });
         main.select(Section::Overview);
         main.split.set_show_content(false);
+        // F6 moves between the sidebar and the section (docs/design.md, Keyboard)
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Global);
+        let weak = Rc::downgrade(&main);
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("F6"),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                if let Some(main) = weak.upgrade() {
+                    main.switch_pane();
+                }
+                glib::Propagation::Stop
+            })),
+        ));
+        main.window.add_controller(keys);
         main
     }
 
@@ -305,6 +320,28 @@ impl MainWindow {
                 self.current.replace(Some(view));
             }
             None => self.toolbar.set_content(Some(&section_page(info))),
+        }
+    }
+
+    /// F6: the focus goes from the sidebar to the section, or from the section to the sidebar's selected section
+    pub fn switch_pane(&self) {
+        let in_sidebar = gtk::prelude::GtkWindowExt::focus(&self.window)
+            .is_some_and(|focus| focus.is_ancestor(&self.list) || focus == *self.list.upcast_ref::<gtk::Widget>());
+        if in_sidebar || self.split.is_collapsed() && !self.split.shows_content() {
+            self.split.set_show_content(true);
+            if !self.content.child_focus(gtk::DirectionType::TabForward) {
+                self.content.grab_focus();
+            }
+        } else {
+            self.split.set_show_content(false);
+            match self.list.selected_row() {
+                Some(row) => {
+                    row.grab_focus();
+                }
+                None => {
+                    self.list.grab_focus();
+                }
+            }
         }
     }
 
@@ -365,12 +402,11 @@ impl MainWindow {
                 Some(count) => {
                     row.count.set_label(&count);
                     row.count.set_visible(true);
-                    row.row
-                        .update_property(&[gtk::accessible::Property::Label(&format!("{title}, {count}"))]);
+                    crate::a11y::name(&row.row, &format!("{title}, {count}"));
                 }
                 None => {
                     row.count.set_visible(false);
-                    row.row.update_property(&[gtk::accessible::Property::Label(title)]);
+                    crate::a11y::name(&row.row, title);
                 }
             }
         }
@@ -403,7 +439,7 @@ fn restart_bar() -> (gtk::Revealer, gtk::Button, gtk::Button) {
     bar.append(&text);
     bar.append(&discard);
     bar.append(&restart);
-    bar.update_property(&[gtk::accessible::Property::Label(words::RESTART_BAR)]);
+    crate::a11y::name(&bar, words::RESTART_BAR);
     let revealer = gtk::Revealer::builder()
         .child(&bar)
         .transition_type(gtk::RevealerTransitionType::SlideDown)
@@ -430,7 +466,7 @@ fn section_row(info: &SectionInfo) -> (gtk::ListBoxRow, gtk::Label) {
     line.append(&title);
     line.append(&count);
     let row = gtk::ListBoxRow::builder().child(&line).name(info.name).build();
-    row.update_property(&[gtk::accessible::Property::Label(info.title)]);
+    crate::a11y::name(&row, info.title);
     (row, count)
 }
 
@@ -479,11 +515,7 @@ fn appearance_switcher() -> gtk::Box {
             .tooltip_text(info.label)
             .css_classes([value.as_str()])
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{} {}",
-            words::APPEARANCE,
-            info.label
-        ))]);
+        crate::a11y::name(&button, &format!("{} {}", words::APPEARANCE, info.label));
         match &first {
             Some(first) => button.set_group(Some(first)),
             None => first = Some(button.clone()),

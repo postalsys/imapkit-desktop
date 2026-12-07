@@ -17,6 +17,7 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     let mut general: Vec<(String, String)> = vec![
         (SHORTCUTS_LABEL.to_string(), SHORTCUTS_ACCEL.to_string()),
         ("Main menu".to_string(), "F10".to_string()),
+        ("Move between the sidebar and the section".to_string(), "F6".to_string()),
     ];
     for info in COMMANDS {
         let Some(key) = &info.key else { continue };
@@ -83,6 +84,7 @@ mod tests {
             ]
         );
         assert_eq!(row(2, 0), ("Keyboard shortcuts", "<Control>question"));
-        assert_eq!(row(2, 2), ("Quit", "<Control>q"));
+        assert_eq!(row(2, 2), ("Move between the sidebar and the section", "F6"));
+        assert_eq!(row(2, 3), ("Quit", "<Control>q"));
     }
 }

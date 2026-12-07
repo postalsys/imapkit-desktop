@@ -87,7 +87,7 @@ impl SettingRow {
             RowKind::OptionalPort => {
                 let spin = spin(row, 1.0, PORT_MAX);
                 let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
-                switch.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&switch, row.title);
                 spin.add_suffix(&switch);
                 (spin.clone().upcast(), Control::OptionalPort(spin, switch))
             }
@@ -101,7 +101,7 @@ impl SettingRow {
                     .xalign(1.0)
                     .valign(gtk::Align::Center)
                     .build();
-                entry.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&entry, row.title);
                 action.add_suffix(&entry);
                 if let Some(unit) = row.unit {
                     action.add_suffix(&unit_label(unit));
@@ -132,7 +132,7 @@ impl SettingRow {
                         .build()
                         .upcast()
                 };
-                entry.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&entry, row.title);
                 action.add_suffix(&entry);
                 action.set_activatable_widget(Some(&entry));
                 (action.upcast(), Control::TextField(entry))
@@ -153,7 +153,7 @@ impl SettingRow {
                     .model(&gtk::StringList::new(&labels))
                     .valign(gtk::Align::Center)
                     .build();
-                dropdown.update_property(&[gtk::accessible::Property::Label(row.title)]);
+                crate::a11y::name(&dropdown, row.title);
                 action.add_suffix(&dropdown);
                 action.set_activatable_widget(Some(&dropdown));
                 (action.upcast(), Control::Choice(dropdown))

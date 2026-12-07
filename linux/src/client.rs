@@ -182,20 +182,20 @@ pub struct ClientView {
 impl ClientView {
     pub fn new(app: &Rc<App>) -> Rc<ClientView> {
         let preset = gtk::DropDown::builder().valign(gtk::Align::Center).build();
-        preset.update_property(&[gtk::accessible::Property::Label("Preset")]);
+        crate::a11y::name(&preset, "Preset");
         let host = gtk::Entry::builder()
             .text("127.0.0.1")
             .placeholder_text("Host")
             .width_chars(14)
             .build();
-        host.update_property(&[gtk::accessible::Property::Label("Host")]);
+        crate::a11y::name(&host, "Host");
         let port = gtk::Entry::builder()
             .placeholder_text("Port")
             .width_chars(6)
             .max_width_chars(6)
             .input_purpose(gtk::InputPurpose::Digits)
             .build();
-        port.update_property(&[gtk::accessible::Property::Label("Port")]);
+        crate::a11y::name(&port, "Port");
         let tls = gtk::CheckButton::with_label("TLS");
         let connect = gtk::Button::builder()
             .label("Connect")
@@ -232,7 +232,7 @@ impl ClientView {
             .left_margin(10)
             .right_margin(10)
             .build();
-        session.update_property(&[gtk::accessible::Property::Label("Session")]);
+        crate::a11y::name(&session, "Session");
         let scroll = gtk::ScrolledWindow::builder()
             .child(&session)
             .vexpand(true)
@@ -245,7 +245,7 @@ impl ClientView {
             .hexpand(true)
             .css_classes(["monospace"])
             .build();
-        command.update_property(&[gtk::accessible::Property::Label("Command")]);
+        crate::a11y::name(&command, "Command");
         let send = gtk::Button::builder().label("Send").build();
         let bottom = gtk::Box::builder().spacing(6).build();
         bottom.append(&command);
@@ -553,7 +553,7 @@ fn icon(name: &str, words: &str) -> gtk::Button {
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
+    crate::a11y::name(&button, words.trim_end_matches('\u{2026}'));
     button
 }
 

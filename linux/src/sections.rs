@@ -35,7 +35,7 @@ fn icon_button(icon: &str, words: &str, item: &str) -> gtk::Button {
         .css_classes(["flat"])
         .build();
     let name = format!("{} {item}", words.trim_end_matches('\u{2026}'));
-    button.update_property(&[gtk::accessible::Property::Label(name.trim_end())]);
+    crate::a11y::name(&button, name.trim_end());
     button
 }
 
@@ -493,7 +493,7 @@ impl SectionContent {
             .placeholder_text(words::SEARCH)
             .hexpand(true)
             .build();
-        search.update_property(&[gtk::accessible::Property::Label("Search the extensions")]);
+        crate::a11y::name(&search, "Search the extensions");
         let presets_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let presets = gtk::MenuButton::builder()
             .label("Presets")
@@ -863,7 +863,7 @@ impl SectionContent {
     fn oauth_queue_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         self.reload_oauth();
         let outcomes = gtk::DropDown::builder().valign(gtk::Align::Center).build();
-        outcomes.update_property(&[gtk::accessible::Property::Label("Outcome of the next sign-in")]);
+        crate::a11y::name(&outcomes, "Outcome of the next sign-in");
         let queue = button("Queue");
         let head = adw::ActionRow::builder().title("Outcome").build();
         head.add_suffix(&outcomes);
@@ -1303,7 +1303,7 @@ fn build_extensions(content: &SectionContent, page: &adw::PreferencesPage, data:
                 .css_classes(["flat"])
                 .valign(gtk::Align::Center)
                 .build();
-            help.update_property(&[gtk::accessible::Property::Label(&format!("About {label}"))]);
+            crate::a11y::name(&help, &format!("About {label}"));
             let tip = text("help");
             help.set_tooltip_text(Some(if tip.is_empty() { &label } else { &tip }));
             let link = text("url");
@@ -1311,7 +1311,7 @@ fn build_extensions(content: &SectionContent, page: &adw::PreferencesPage, data:
                 help.connect_clicked(move |button| open_link(button, &link));
             }
             let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
-            switch.update_property(&[gtk::accessible::Property::Label(&label)]);
+            crate::a11y::name(&switch, &label);
             row.add_suffix(&help);
             row.add_suffix(&switch);
             row.set_activatable_widget(Some(&switch));
