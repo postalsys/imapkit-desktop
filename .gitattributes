@@ -1,0 +1,4 @@
+# the generated tables of the shells are compared byte for byte with what scripts/gen-shells.mjs writes
+host-win/src/generated/** text eol=lf
+mac/Sources/ImapKitDesktopKit/Generated/** text eol=lf
+linux/src/generated/** text eol=lf
