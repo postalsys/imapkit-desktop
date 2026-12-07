@@ -4,6 +4,8 @@
 // cancelled, links open in the default browser (http, https and mailto only) and no window opens
 #include "preview.h"
 
+#include <algorithm>
+
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -237,7 +239,8 @@ void Preview::Configure() {
 
     ApplyLook();
     controller_->put_Bounds(bounds_);
-    controller_->put_IsVisible(IsWindowVisible(parent_) ? TRUE : FALSE);
+    // what the view asked for before the controller was there (an empty reading pane keeps it hidden)
+    controller_->put_IsVisible(visible_ && IsWindowVisible(parent_) ? TRUE : FALSE);
     if (hasPending_) {
         hasPending_ = false;
         // moved out first: Show() would clear what it is given
@@ -293,14 +296,16 @@ void Preview::Clear() {
 }
 
 void Preview::SetVisible(bool visible) {
+    visible_ = visible;
     if (controller_) {
         controller_->put_IsVisible(visible ? TRUE : FALSE);
     }
 }
 
 void Preview::Resize(const RECT& bounds) {
-    bounds_ = bounds;
+    // never upside down: WebView2 draws a sliver for a rectangle whose bottom is above its top
+    bounds_ = {bounds.left, bounds.top, std::max(bounds.left, bounds.right), std::max(bounds.top, bounds.bottom)};
     if (controller_) {
-        controller_->put_Bounds(bounds);
+        controller_->put_Bounds(bounds_);
     }
 }

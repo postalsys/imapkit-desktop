@@ -36,6 +36,7 @@ private:
 
     HWND parent_ = nullptr;
     RECT bounds_ = {};
+    bool visible_ = true;
     // a document given before the WebView2 was ready
     std::wstring pending_;
     bool hasPending_ = false;
