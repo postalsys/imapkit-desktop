@@ -6,13 +6,19 @@
 //                              npm package of the sidecar
 //
 //   node scripts/notices.mjs <staging folder> <Node.js version, e.g. v24.22.1> <CMake build folder>
+//
+// The Mac app (scripts/mac-build.sh) has no compiled-in libraries, only Node.js and the npm packages; it gets
+// THIRD-PARTY-NOTICES.txt in the bundle's Resources, which Help > Third-party notices opens, with LF line ends:
+//
+//   node scripts/notices.mjs --mac <Resources folder> <Node.js version> <the LICENSE of that Node.js release>
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [staging, nodeVersion, buildDir] = process.argv.slice(2);
+const mac = process.argv[2] === '--mac';
+const [staging, nodeVersion, buildDir] = process.argv.slice(mac ? 3 : 2);
 if (!staging || !nodeVersion || !buildDir) {
     console.error('usage: node scripts/notices.mjs <staging folder> <Node.js version> <build folder>');
     process.exit(1);
@@ -36,6 +42,10 @@ function section(title, text) {
 
 // the license of Node.js at the bundled version, it covers V8, OpenSSL, ICU, libuv and the rest of node.exe
 async function nodeLicense() {
+    if (mac) {
+        // fetch-node.sh keeps the LICENSE of the release it checked next to the binary
+        return read(buildDir);
+    }
     const cache = path.join(buildDir, `node-${nodeVersion}-LICENSE.txt`);
     if (!fs.existsSync(cache)) {
         const res = await fetch(`https://raw.githubusercontent.com/nodejs/node/${nodeVersion}/LICENSE`);
@@ -98,11 +108,23 @@ function webview2Dir() {
     return path.join(buildDir, name);
 }
 
-const webview2 = webview2Dir();
 const npm = packages(path.join(staging, 'sidecar', 'node_modules'))
     .map(packageNotice)
     .sort((a, b) => a.name.localeCompare(b.name));
 
+if (mac) {
+    let notices =
+        'ImapKit Desktop includes the following third-party software. Their licenses are reproduced here as they require.\n\n' +
+        section(`Node.js ${nodeVersion} (Resources/node/node), with the libraries built into it`, await nodeLicense());
+    for (const entry of npm) {
+        notices += section(`${entry.title}, in Resources/sidecar/node_modules`, entry.text);
+    }
+    fs.writeFileSync(path.join(staging, 'THIRD-PARTY-NOTICES.txt'), notices);
+    console.log(`THIRD-PARTY-NOTICES.txt with Node.js and ${npm.length} npm packages`);
+    process.exit(0);
+}
+
+const webview2 = webview2Dir();
 let notices =
     'ImapKit Desktop includes the following third-party software. Their licenses are reproduced here as they require.\n\n' +
     section(`Node.js ${nodeVersion} (node\\node.exe), with the libraries built into it`, await nodeLicense()) +

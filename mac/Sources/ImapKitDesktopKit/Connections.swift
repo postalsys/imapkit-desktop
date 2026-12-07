@@ -170,7 +170,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
     private func build() {
         counters.textColor = .secondaryLabelColor
         counters.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        counters.setAccessibilityLabel("IMAP counters")
+        counters.setAccessibilityName("IMAP counters")
 
         for (id, title, width) in Self.columns {
             let column = NSTableColumn(identifier: .init(id))
@@ -184,7 +184,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         table.allowsMultipleSelection = false
         table.dataSource = self
         table.delegate = self
-        table.setAccessibilityLabel("Sessions")
+        table.setAccessibilityName("Sessions")
         let tableScroll = NSScrollView()
         tableScroll.documentView = table
         tableScroll.hasVerticalScroller = true
@@ -206,6 +206,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         scope.target = self
         scope.action = #selector(scopeChanged)
         filter.placeholderString = "Filter"
+        filter.setAccessibilityName("Filter the log")
         filter.sendsSearchStringImmediately = true
         filter.target = self
         filter.action = #selector(filterChanged)
@@ -230,7 +231,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         logView.isRichText = true
         logView.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
         logView.textContainerInset = NSSize(width: 6, height: 6)
-        logView.setAccessibilityLabel("Protocol log")
+        logView.setAccessibilityName("Protocol log")
         let logScroll = NSTextView.scrollableTextView()
         logScroll.documentView = logView
         logView.isVerticallyResizable = true

@@ -172,7 +172,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         button.showsBorderOnlyWhileMouseInside = true
         button.imagePosition = .imageOnly
         button.toolTip = title
-        button.setAccessibilityLabel(title)
+        button.setAccessibilityName(title)
         button.onClick(handler)
         button.widthAnchor.constraint(equalToConstant: 32).isActive = true
         button.heightAnchor.constraint(equalToConstant: 26).isActive = true
@@ -208,7 +208,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private func buildFolderPane() -> NSView {
         accountPopup.target = self
         accountPopup.action = #selector(accountChanged)
-        accountPopup.setAccessibilityLabel("Test account")
+        accountPopup.setAccessibilityName("Test account")
         accountPopup.toolTip = "Each test account has mailboxes of its own"
         let column = NSTableColumn(identifier: .init("folder"))
         folders.addTableColumn(column)
@@ -220,7 +220,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         folders.indentationPerLevel = 12
         folders.dataSource = self
         folders.delegate = self
-        folders.setAccessibilityLabel("Folders")
+        folders.setAccessibilityName("Folders")
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -260,12 +260,12 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         search.sendsSearchStringImmediately = true
         search.target = self
         search.action = #selector(searchChanged)
-        search.setAccessibilityLabel("Search messages")
+        search.setAccessibilityName("Search messages")
         sortButton.pullsDown = true
         sortButton.isBordered = false
         sortButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         sortButton.contentTintColor = .secondaryLabelColor
-        sortButton.setAccessibilityLabel("Sort messages")
+        sortButton.setAccessibilityName("Sort messages")
         sortButton.menu?.delegate = self
         sortButton.menu?.autoenablesItems = false
         sortButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -281,7 +281,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.dataSource = self
         table.delegate = self
-        table.setAccessibilityLabel("Messages")
+        table.setAccessibilityName("Messages")
         table.registerForDraggedTypes([.fileURL])
         table.onKey = { [weak self] event in self?.key(event) ?? false }
         let menu = NSMenu()
@@ -569,7 +569,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        cell.setAccessibilityLabel(count > 0 ? "\(title), \(count) unread" : title)
+        cell.setAccessibilityName(count > 0 ? "\(title), \(count) unread" : title)
         return cell
     }
 
@@ -797,10 +797,10 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let markRead = selected.isEmpty || selected.contains { !$0.seen }
         actionButtons["read"]?.image = Icons.image(markRead ? "mail_read" : "mail_unread")
         actionButtons["read"]?.toolTip = markRead ? "Mark as read" : "Mark as unread"
-        actionButtons["read"]?.setAccessibilityLabel(actionButtons["read"]?.toolTip)
+        actionButtons["read"]?.setAccessibilityName(actionButtons["read"]?.toolTip)
         let flag = selected.isEmpty || selected.contains { !$0.flagged }
         actionButtons["flag"]?.toolTip = flag ? "Flag" : "Unflag"
-        actionButtons["flag"]?.setAccessibilityLabel(actionButtons["flag"]?.toolTip)
+        actionButtons["flag"]?.setAccessibilityName(actionButtons["flag"]?.toolTip)
         actionButtons["move"]?.toolTip = isOutbox ? "Deliver to a mailbox" : "Move to"
         actionButtons["compose"]?.toolTip = "New message in \(composeTarget.name)"
         actionButtons["import"]?.toolTip = "Import .eml files into \(isOutbox ? "the Outbox" : currentMailbox?.name ?? "the folder") (or drop them on the list)"
@@ -1034,7 +1034,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         alert.addButton(withTitle: Words.cancel)
         let field = NSTextField(string: value)
         field.placeholderString = label
-        field.setAccessibilityLabel(label)
+        field.setAccessibilityName(label)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
@@ -1159,13 +1159,13 @@ final class MessageRowView: NSTableCellView {
         subject.stringValue = message.subject.isEmpty ? "(no subject)" : message.subject
         size.stringValue = sizeText(message.size)
         clip.isHidden = !message.hasAttachments
-        clip.setAccessibilityLabel(message.hasAttachments ? "Has attachments" : nil)
+        clip.setAccessibilityName(message.hasAttachments ? "Has attachments" : nil)
         let read = message.seen ? "Mark as unread" : "Mark as read"
         dot.toolTip = read
-        dot.setAccessibilityLabel(read)
+        dot.setAccessibilityName(read)
         flag.toolTip = message.flagged ? "Unflag" : "Flag"
-        flag.setAccessibilityLabel(flag.toolTip)
-        setAccessibilityLabel([message.seen ? nil : "Unread", message.flagged ? "Flagged" : nil, message.sender, message.subject, date.stringValue]
+        flag.setAccessibilityName(flag.toolTip)
+        setAccessibilityName([message.seen ? nil : "Unread", message.flagged ? "Flagged" : nil, message.sender, message.subject, date.stringValue]
             .compactMap { $0 }.joined(separator: ", "))
         updateColors()
     }

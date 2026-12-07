@@ -55,12 +55,12 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     private func build() {
         preset.target = self
         preset.action = #selector(applyPreset)
-        preset.setAccessibilityLabel("Preset")
+        preset.setAccessibilityName("Preset")
         host.placeholderString = "Host"
-        host.setAccessibilityLabel("Host")
+        host.setAccessibilityName("Host")
         host.widthAnchor.constraint(equalToConstant: 180).isActive = true
         port.placeholderString = "Port"
-        port.setAccessibilityLabel("Port")
+        port.setAccessibilityName("Port")
         port.widthAnchor.constraint(equalToConstant: 70).isActive = true
         connect.bezelStyle = .push
         connect.keyEquivalent = ""
@@ -82,7 +82,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         session.isEditable = false
         session.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         session.textContainerInset = NSSize(width: 6, height: 6)
-        session.setAccessibilityLabel("Session")
+        session.setAccessibilityName("Session")
         let scroll = NSTextView.scrollableTextView()
         scroll.documentView = session
         session.isVerticallyResizable = true
@@ -93,7 +93,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         command.delegate = self
         command.target = self
         command.action = #selector(sendLine)
-        command.setAccessibilityLabel("Command")
+        command.setAccessibilityName("Command")
         send.bezelStyle = .push
         send.keyEquivalent = "\r"
         send.onClick { [weak self] in self?.sendLine() }
