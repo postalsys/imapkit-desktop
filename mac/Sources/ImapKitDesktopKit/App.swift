@@ -1,0 +1,439 @@
+// The application: starts the sidecar, builds the menus from the command table (Generated/UI.swift), opens the main
+// window and handles every command in one exhaustive switch. Closing the window leaves the app (and the server)
+// running in the Dock until Quit, as Mac apps do.
+import AppKit
+import UniformTypeIdentifiers
+
+/// A preference's value as the command table writes it (true, false, or the string)
+func preferenceText(_ value: Any?) -> String {
+    switch value {
+    case let flag as Bool: flag ? "true" : "false"
+    case let text as String: text
+    default: ""
+    }
+}
+
+/// Where the app keeps its settings and mailboxes: --data-dir, or Application Support
+func dataDirectory() -> URL {
+    let arguments = CommandLine.arguments
+    if let index = arguments.firstIndex(of: "--data-dir"), index + 1 < arguments.count {
+        return URL(fileURLWithPath: arguments[index + 1])
+    }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return support.appendingPathComponent("ImapKit Desktop", isDirectory: true)
+}
+
+@MainActor
+public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    public let state = AppState()
+    public private(set) var sidecar: Sidecar!
+    public private(set) var mainWindow: MainWindowController!
+    private var settingsWindow: SettingsWindowController?
+    private var sessions = Set<String>()
+    private var quitting = false
+    /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
+    public var onReady: (() -> Void)?
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = buildMenu()
+        mainWindow = MainWindowController(app: self)
+        state.observe { [weak self] in self?.applyAppearance() }
+        startSidecar()
+        mainWindow.showWindow(nil)
+    }
+
+    private func startSidecar() {
+        let resources = Bundle.main.resourceURL!
+        let data = dataDirectory()
+        try? FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        sidecar = Sidecar(
+            node: resources.appendingPathComponent("node/node"),
+            script: resources.appendingPathComponent("sidecar/src/index.js"),
+            dataDir: data
+        )
+        sidecar.onEvent = { [weak self] event, data in self?.event(event, data) }
+        sidecar.onExit = { [weak self] status in self?.sidecarEnded(status) }
+        do {
+            try sidecar.start()
+        } catch {
+            fatal("Could not start the sidecar: \(error)")
+            return
+        }
+        state.starting()
+        Task {
+            do {
+                let hello = try await sidecar.call("hello") as? [String: Any] ?? [:]
+                state.hello(hello)
+                refreshCounts()
+                onReady?()
+            } catch {
+                fatal("The sidecar did not answer: \(error)")
+            }
+        }
+    }
+
+    private func event(_ name: String, _ data: [String: Any]) {
+        switch name {
+        case "status":
+            state.apply(status: data)
+        case "session":
+            guard let id = data["id"] as? String else { return }
+            if data["type"] as? String == "close" {
+                sessions.remove(id)
+            } else {
+                sessions.insert(id)
+            }
+            state.apply(openSessions: sessions.count)
+        case "store":
+            refreshCounts()
+        default:
+            break
+        }
+    }
+
+    private func refreshCounts() {
+        sidecar.send("outboxStatus") { [weak self] reply in
+            if case .success(let value) = reply, let outbox = value as? [String: Any] {
+                self?.state.apply(outboxUnread: outbox["unseen"] as? Int ?? 0)
+            }
+        }
+        sidecar.send("sessions") { [weak self] reply in
+            guard let self, case .success(let value) = reply, let list = value as? [[String: Any]] else { return }
+            self.sessions = Set(list.compactMap { $0["id"] as? String })
+            self.state.apply(openSessions: self.sessions.count)
+        }
+    }
+
+    private func sidecarEnded(_ status: Int32) {
+        if quitting {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        } else {
+            fatal("The sidecar ended with code \(status).")
+        }
+    }
+
+    private func fatal(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = Words.appName
+        alert.informativeText = message
+        alert.alertStyle = .critical
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Appearance
+
+    private func applyAppearance() {
+        switch state.appearance {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    public func setPreferences(_ changes: [String: Any]) {
+        sidecar.send("setPreferences", changes) { [weak self] reply in
+            if case .success(let value) = reply, let preferences = value as? [String: Any] {
+                self?.state.apply(preferences: preferences)
+            }
+        }
+    }
+
+    // MARK: - Server
+
+    public func startServer() {
+        state.starting()
+        sidecar.send("start") { [weak self] reply in self?.serverReply(reply) }
+    }
+
+    public func stopServer() {
+        sidecar.send("stop") { [weak self] reply in self?.serverReply(reply) }
+    }
+
+    private func serverReply(_ reply: Sidecar.Reply) {
+        switch reply {
+        case .success(let value):
+            if let status = value as? [String: Any] { state.apply(status: status) }
+        case .failure(let error):
+            state.apply(status: ["running": false, "error": error.message])
+        }
+    }
+
+    // MARK: - Menus
+
+    private func item(_ command: CommandInfo) -> NSMenuItem {
+        let item = NSMenuItem(title: command.label, action: #selector(runCommand(_:)), keyEquivalent: "")
+        item.representedObject = command.id
+        if let key = command.key {
+            item.keyEquivalent = keyEquivalent(key)
+            var modifiers: NSEvent.ModifierFlags = key.primary ? [.command] : []
+            if key.shift { modifiers.insert(.shift) }
+            item.keyEquivalentModifierMask = modifiers
+        }
+        return item
+    }
+
+    private func buildMenu() -> NSMenu {
+        let main = NSMenu()
+        func submenu(_ title: String, _ menu: NSMenu) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            main.addItem(item)
+        }
+        func add(_ menu: NSMenu, _ commands: [CommandInfo]) {
+            for command in commands {
+                if command.separatorBefore && !menu.items.isEmpty { menu.addItem(.separator()) }
+                menu.addItem(item(command))
+            }
+        }
+        let byMenu = { (menu: Menu) in commands.filter { $0.menu == menu } }
+
+        // the application menu in the Mac's order: About, Check for Updates, Settings, the system's items, Quit
+        let app = NSMenu(title: Words.appName)
+        let appCommands = byMenu(.app)
+        func appItem(_ id: Command) -> NSMenuItem? { appCommands.first { $0.id == id }.map(item) }
+        [appItem(.about), appItem(.checkUpdates)].compactMap { $0 }.forEach(app.addItem)
+        app.addItem(.separator())
+        appItem(.settings).map(app.addItem)
+        app.addItem(.separator())
+        let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        services.submenu = NSMenu()
+        NSApp.servicesMenu = services.submenu
+        app.addItem(services)
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide \(Words.appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        appItem(.quit).map(app.addItem)
+        submenu(Words.appName, app)
+
+        let file = NSMenu(title: "File")
+        add(file, byMenu(.file))
+        file.addItem(.separator())
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        submenu("File", file)
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        submenu("Edit", edit)
+
+        // View: the sections with their keys, then the commands of the table
+        let view = NSMenu(title: "View")
+        for section in sections {
+            let item = NSMenuItem(title: section.title, action: #selector(showSection(_:)), keyEquivalent: "")
+            item.representedObject = section.id
+            if let key = section.key {
+                item.keyEquivalent = keyEquivalent(key)
+                item.keyEquivalentModifierMask = [.command]
+            }
+            view.addItem(item)
+        }
+        add(view, byMenu(.view))
+        view.addItem(.separator())
+        let sidebar = view.addItem(withTitle: "Show Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        submenu("View", view)
+
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(withTitle: Words.appName, action: #selector(showMainWindow(_:)), keyEquivalent: "0")
+        window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
+        submenu("Window", window)
+
+        let help = NSMenu(title: "Help")
+        add(help, byMenu(.help))
+        NSApp.helpMenu = help
+        submenu("Help", help)
+        return main
+    }
+
+    private func keyEquivalent(_ key: Key) -> String {
+        switch key.name {
+        case "period": "."
+        case "comma": ","
+        case let name where name.count > 1 && name.hasPrefix("F"):
+            Int(name.dropFirst()).flatMap { UnicodeScalar(NSF1FunctionKey + $0 - 1) }.map { String(Character($0)) } ?? ""
+        default: key.name.lowercased()
+        }
+    }
+
+    @objc private func showSection(_ sender: NSMenuItem) {
+        guard let section = sender.representedObject as? Section else { return }
+        showMainWindow(nil)
+        mainWindow.select(section)
+    }
+
+    @objc public func showMainWindow(_ sender: Any?) {
+        mainWindow.showWindow(sender)
+        mainWindow.window?.makeKeyAndOrderFront(sender)
+    }
+
+    @objc private func runCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? Command else { return }
+        run(command)
+    }
+
+    /// Every command of the Mac, in one switch: a command added to the table fails the build until it is handled here
+    public func run(_ command: Command) {
+        switch command {
+        case .startServer, .restartServer: startServer()
+        case .stopServer: stopServer()
+        case .importMailboxes: importMailboxes()
+        case .exportMailboxes: exportMailboxes()
+        case .resetMailboxes: resetMailboxes()
+        case .settings: showSettings()
+        case .quit: NSApp.terminate(nil)
+        case .messagesAsSent: setPreferences(["messagesAsSent": !state.messagesAsSent])
+        case .checkUpdates: checkUpdates()
+        case .thirdPartyNotices: openNotices()
+        case .about: about()
+        }
+    }
+
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let command = item.representedObject as? Command, let info = commands.first(where: { $0.id == command }) else { return true }
+        if let preference = info.checkPreference, let value = info.checkValue {
+            item.state = preferenceText(state.preferences[preference]) == value ? .on : .off
+        }
+        // Start, Restart and Stop show for the state they need; the menu shows only the one that applies
+        switch info.needs {
+        case "stopped":
+            item.isHidden = state.server == .running
+            return state.server != .starting
+        case "running":
+            item.isHidden = state.server != .running
+            return state.server == .running
+        default:
+            return true
+        }
+    }
+
+    // MARK: - File and Help
+
+    private func importMailboxes() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Replace every mailbox with the ones in the file? Connected clients are disconnected."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        sidecar.send("importStorage", ["file": url.path]) { [weak self] reply in self?.report(reply) }
+    }
+
+    private func exportMailboxes() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "mailboxes.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        sidecar.send("exportStorage", ["file": url.path]) { [weak self] reply in self?.report(reply) }
+    }
+
+    private func resetMailboxes() {
+        let alert = NSAlert()
+        alert.messageText = "Reset mailboxes?"
+        alert.informativeText = "Every message and folder is removed and the default mailboxes come back."
+        alert.addButton(withTitle: "Reset")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        sidecar.send("reset") { [weak self] reply in self?.report(reply) }
+    }
+
+    private func report(_ reply: Sidecar.Reply) {
+        guard case .failure(let error) = reply else { return }
+        let alert = NSAlert()
+        alert.messageText = Words.appName
+        alert.informativeText = error.message
+        alert.runModal()
+    }
+
+    private func checkUpdates() {
+        sidecar.send("checkUpdate") { reply in
+            let alert = NSAlert()
+            alert.messageText = Words.appName
+            switch reply {
+            case .success(let value):
+                let update = value as? [String: Any] ?? [:]
+                if update["newer"] as? Bool == true, let latest = update["latest"] as? String {
+                    alert.informativeText = "ImapKit Desktop \(latest) is available, you have \(update["current"] as? String ?? "")."
+                    alert.addButton(withTitle: "Download")
+                    alert.addButton(withTitle: "Later")
+                    if alert.runModal() == .alertFirstButtonReturn, let link = (update["download"] ?? update["url"]) as? String, let url = URL(string: link) {
+                        NSWorkspace.shared.open(url)
+                    }
+                    return
+                }
+                alert.informativeText = "\(update["current"] as? String ?? "This") is the latest version."
+            case .failure(let error):
+                alert.informativeText = "Could not check for updates: \(error.message)"
+            }
+            alert.runModal()
+        }
+    }
+
+    private func openNotices() {
+        if let url = Bundle.main.url(forResource: "THIRD-PARTY-NOTICES", withExtension: "txt") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func about() {
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: Words.appName,
+            .credits: NSAttributedString(string: "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."),
+        ])
+    }
+
+    private func showSettings() {
+        if settingsWindow == nil {
+            settingsWindow = SettingsWindowController(app: self)
+        }
+        settingsWindow?.showWindow(nil)
+        settingsWindow?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: - Application
+
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { showMainWindow(nil) }
+        return true
+    }
+
+    /// Quitting closes the sidecar's input, which stops the servers and saves the mailboxes, and waits for it
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let sidecar, !quitting else { return .terminateNow }
+        quitting = true
+        sidecar.close()
+        Task {
+            if await !sidecar.waitForExit(timeout: 10) {
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
+    public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+}
+
+/// Runs the app, the entry point of the app's executable
+@MainActor
+public func runApp() {
+    let app = NSApplication.shared
+    let controller = AppController()
+    app.delegate = controller
+    app.setActivationPolicy(.regular)
+    withExtendedLifetime(controller) { app.run() }
+}

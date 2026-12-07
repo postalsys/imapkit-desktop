@@ -1,0 +1,404 @@
+// The main window: the sidebar (the server's state with Start or Stop, then the sections in their groups) and the
+// selected section (docs/design.md).
+import AppKit
+
+@MainActor
+public final class MainWindowController: NSWindowController, NSWindowDelegate {
+    private unowned let app: AppController
+    private let split = NSSplitViewController()
+    let sidebar: SidebarViewController
+    private let content = SectionContainerController()
+
+    init(app: AppController) {
+        self.app = app
+        sidebar = SidebarViewController(app: app)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.title = Words.appName
+        window.minSize = NSSize(width: 760, height: 480)
+        window.setFrameAutosaveName("MainWindow")
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .automatic
+        super.init(window: window)
+        window.delegate = self
+
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 210
+        sidebarItem.maximumThickness = 300
+        sidebarItem.canCollapse = true
+        split.addSplitViewItem(sidebarItem)
+        let contentItem = NSSplitViewItem(viewController: content)
+        contentItem.titlebarSeparatorStyle = .line
+        split.addSplitViewItem(contentItem)
+        split.splitView.autosaveName = "MainSplit"
+        window.contentViewController = split
+        // a toolbar of its own, so the title sits in the section's half and the sidebar reaches the top
+        let toolbar = NSToolbar(identifier: "Main")
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        // the split view controller sized the window to fit its minimum; the first start opens it at its full size
+        if !window.setFrameUsingName("MainWindow") {
+            window.setContentSize(NSSize(width: 1040, height: 700))
+            window.center()
+        }
+        sidebar.onSelect = { [weak self] section in self?.show(section) }
+        select(.overview)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Shows a section and selects it in the sidebar
+    public func select(_ section: Section) {
+        sidebar.select(section)
+        show(section)
+    }
+
+    public var selectedSection: Section { content.section }
+
+    private func show(_ section: Section) {
+        guard let info = sections.first(where: { $0.id == section }) else { return }
+        content.show(info, app: app)
+        window?.title = info.title
+        window?.subtitle = ""
+    }
+}
+
+/// The sidebar: the server's state and the sections
+@MainActor
+final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    private unowned let app: AppController
+    private let outline = NSOutlineView()
+    let status = ServerStatusView()
+    var onSelect: ((Section) -> Void)?
+    private var selecting = false
+
+    // the rows: each group, then its sections
+    private let groups: [(Group, [SectionInfo])] = Group.allCases.map { group in (group, sections.filter { $0.group == group }) }
+
+    init(app: AppController) {
+        self.app = app
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let column = NSTableColumn(identifier: .init("section"))
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        outline.headerView = nil
+        outline.style = .sourceList
+        outline.floatsGroupRows = false
+        outline.rowSizeStyle = .default
+        outline.dataSource = self
+        outline.delegate = self
+        outline.setAccessibilityLabel("Sections")
+
+        let scroll = NSScrollView()
+        scroll.documentView = outline
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.automaticallyAdjustsContentInsets = true
+
+        status.onAction = { [weak self] in
+            guard let self else { return }
+            self.app.run(self.app.state.server == .running ? .stopServer : .startServer)
+        }
+
+        let stack = NSStackView(views: [status, scroll])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            status.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 10),
+            status.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
+            scroll.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
+        ])
+        view = stack
+        outline.reloadData()
+        outline.expandItem(nil, expandChildren: true)
+        app.state.observe { [weak self] in self?.refresh() }
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // the status sits under the title bar, where the sidebar's material starts
+        if let window = view.window, let stack = view as? NSStackView {
+            let top = window.frame.height - window.contentLayoutRect.maxY
+            if stack.edgeInsets.top != top + 4 { stack.edgeInsets.top = top + 4 }
+        }
+    }
+
+    private func refresh() {
+        status.update(app.state)
+        // the counts of Connections and Messages
+        for section in [Section.connections, .messages] {
+            if let info = sections.first(where: { $0.id == section }) {
+                let row = outline.row(forItem: info.id as AnyObject)
+                if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
+            }
+        }
+    }
+
+    func select(_ section: Section) {
+        let row = outline.row(forItem: section as AnyObject)
+        guard row >= 0, outline.selectedRow != row else { return }
+        selecting = true
+        outline.selectRowIndexes([row], byExtendingSelection: false)
+        selecting = false
+    }
+
+    // MARK: outline
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if item == nil { return groups.count }
+        if let group = item as? Group { return groups.first { $0.0 == group }?.1.count ?? 0 }
+        return 0
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if item == nil { return groups[index].0 }
+        let group = item as! Group
+        return groups.first { $0.0 == group }!.1[index].id
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Group }
+    func outlineView(_ outlineView: NSOutlineView, isGroupItem item: Any) -> Bool { item is Group }
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is Section }
+    func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { false }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        if let group = item as? Group {
+            let cell = NSTableCellView()
+            let label = NSTextField(labelWithString: groupTitles[group] ?? "")
+            cell.textField = label
+            cell.addSubview(label)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            return cell
+        }
+        guard let section = item as? Section, let info = sections.first(where: { $0.id == section }) else { return nil }
+        let cell = NSTableCellView()
+        let image = NSImageView(image: Icons.image(info.icon))
+        image.contentTintColor = .controlAccentColor
+        let label = NSTextField(labelWithString: info.title)
+        label.lineBreakMode = .byTruncatingTail
+        let badge = NSTextField(labelWithString: badgeText(section))
+        badge.textColor = .secondaryLabelColor
+        badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        cell.imageView = image
+        cell.textField = label
+        for view in [image, label, badge] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            cell.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+            image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            image.widthAnchor.constraint(equalToConstant: 18),
+            image.heightAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 7),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            badge.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 6),
+            badge.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
+            badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        cell.setAccessibilityLabel(badge.stringValue.isEmpty ? info.title : "\(info.title), \(badge.stringValue)")
+        return cell
+    }
+
+    /// The number after Connections (open sessions) and Messages (unread mail in the Outbox), nothing for zero
+    private func badgeText(_ section: Section) -> String {
+        let count = switch section {
+        case .connections: app.state.openSessions
+        case .messages: app.state.outboxUnread
+        default: 0
+        }
+        return count > 0 ? "\(count)" : ""
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !selecting, let section = outline.item(atRow: outline.selectedRow) as? Section else { return }
+        onSelect?(section)
+    }
+}
+
+/// The server's state at the top of the sidebar: a dot, Running or Stopped, and Start or Stop
+@MainActor
+final class ServerStatusView: NSView {
+    private let dot = DotView()
+    private let label = NSTextField(labelWithString: "")
+    private let detail = NSTextField(labelWithString: "")
+    let button = NSButton(title: Words.start, target: nil, action: nil)
+    var onAction: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detail.textColor = .secondaryLabelColor
+        detail.lineBreakMode = .byTruncatingTail
+        button.bezelStyle = .push
+        button.controlSize = .small
+        button.target = self
+        button.action = #selector(act)
+        for view in [dot, label, detail, button] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        NSLayoutConstraint.activate([
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            dot.widthAnchor.constraint(equalToConstant: 9),
+            dot.heightAnchor.constraint(equalToConstant: 9),
+            dot.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            detail.leadingAnchor.constraint(equalTo: label.leadingAnchor),
+            detail.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 1),
+            detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            button.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
+            button.leadingAnchor.constraint(greaterThanOrEqualTo: detail.trailingAnchor, constant: 8),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func act() { onAction?() }
+
+    func update(_ state: AppState) {
+        label.stringValue = state.server.label
+        let color: NSColor
+        switch state.server {
+        case .running: color = .systemGreen
+        case .starting: color = .systemYellow
+        case .failed: color = .systemRed
+        case .notStarted, .stopped: color = .tertiaryLabelColor
+        }
+        dot.color = color
+        if case .failed(let error) = state.server {
+            detail.stringValue = error
+        } else if state.server == .running, let port = state.status["imapPort"] as? Int {
+            detail.stringValue = "IMAP \(state.status["host"] as? String ?? "127.0.0.1"):\(port)"
+        } else {
+            detail.stringValue = ""
+        }
+        detail.isHidden = detail.stringValue.isEmpty
+        button.title = state.server == .running ? Words.stop : Words.start
+        button.isEnabled = state.server != .starting
+        setAccessibilityLabel("Server, \(label.stringValue)")
+    }
+}
+
+/// A round dot in a color that follows the appearance
+@MainActor
+final class DotView: NSView {
+    var color: NSColor = .tertiaryLabelColor {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.cornerRadius = bounds.width / 2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = color.cgColor
+        }
+    }
+}
+
+/// The selected section: the line that says what it is for, and its content. Its title is the window's title, in the
+/// toolbar, as System Settings shows its panes
+@MainActor
+final class SectionContainerController: NSViewController {
+    private(set) var section: Section = .overview
+    private let scroll = NSScrollView()
+    private let subtitle = NSTextField(wrappingLabelWithString: "")
+    private let body = NSStackView()
+
+    override func loadView() {
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.font = .systemFont(ofSize: NSFont.systemFontSize)
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 18
+
+        let stack = NSStackView(views: [subtitle, body])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.setCustomSpacing(22, after: subtitle)
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 28, right: 28)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let document = FlippedView()
+        document.addSubview(stack)
+        scroll.documentView = document
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        document.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
+            body.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -28),
+        ])
+        // the content starts under the toolbar, where the window's title is
+        let container = NSView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        view = container
+    }
+
+    func show(_ info: SectionInfo, app: AppController) {
+        section = info.id
+        subtitle.stringValue = info.subtitle
+        body.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let note = NSTextField(wrappingLabelWithString: Words.comingSoon)
+        note.textColor = .tertiaryLabelColor
+        body.addArrangedSubview(note)
+        scroll.contentView.scroll(to: .zero)
+    }
+}
+
+/// A view whose origin is at the top, for scrolled content
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
