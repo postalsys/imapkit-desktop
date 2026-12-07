@@ -34,6 +34,14 @@ struct SessionInfo {
     var title: String { "\(kind.uppercased()) \(number)" }
 }
 
+/// What the list and the log call a session: IMAP 3 for imap-3, as the list's Session column; the app's and the OAuth
+/// provider's own lines keep their names
+func sessionTitle(_ id: String) -> String {
+    let parts = id.split(separator: "-")
+    guard parts.count == 2, let number = Int(parts[1]) else { return id }
+    return "\(parts[0].uppercased()) \(number)"
+}
+
 /// A line of the protocol log
 struct LogLine {
     let session: String
@@ -196,7 +204,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         let clearClosed = NSButton(title: "Clear closed", target: nil, action: nil)
         clearClosed.bezelStyle = .push
         clearClosed.onClick { [weak self] in self?.store.clearClosed() }
-        let sessionButtons = NSStackView(views: [counters, NSView(), clearClosed, inject, disconnect])
+        // the counters have a line of their own, the session's buttons go under the list, so neither is cut off
+        let sessionButtons = NSStackView(views: [NSView(), clearClosed, inject, disconnect])
         counters.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         counters.lineBreakMode = .byTruncatingTail
         sessionButtons.spacing = 8
@@ -236,15 +245,17 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         logView.isVerticallyResizable = true
         logView.autoresizingMask = [.width]
 
-        let top = NSStackView(views: [sessionButtons, tableScroll])
+        let top = NSStackView(views: [counters, tableScroll, sessionButtons])
         top.orientation = .vertical
         top.spacing = 8
         top.alignment = .leading
+        top.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
         let bottom = NSStackView(views: [logButtons, logScroll])
         bottom.orientation = .vertical
         bottom.spacing = 8
         bottom.alignment = .leading
-        for (stack, views) in [(top, [sessionButtons, tableScroll]), (bottom, [logButtons, logScroll])] {
+        bottom.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)
+        for (stack, views) in [(top, [counters, tableScroll, sessionButtons]), (bottom, [logButtons, logScroll])] {
             for item in views { item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         }
         let split = NSSplitView()
@@ -259,13 +270,9 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
             split.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             split.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             split.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
-            top.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
-            {
-                // the sessions start at about 200 points, the log takes the rest and every change of the window's size
-                let height = top.heightAnchor.constraint(equalToConstant: 200)
-                height.priority = .defaultLow
-                return height
-            }(),
+            // the counters, six sessions and the buttons at least; the log takes the rest and every change of the window's
+            // size
+            top.heightAnchor.constraint(greaterThanOrEqualToConstant: 260),
             bottom.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
         ])
         split.setHoldingPriority(.defaultHigh, forSubviewAt: 0)
@@ -328,7 +335,7 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         for line in lines {
             let who = line.direction == "in" ? "C:" : line.direction == "out" ? "S:" : "  "
             let color: NSColor = line.direction == "in" ? .systemBlue : line.direction == "out" ? .labelColor : .secondaryLabelColor
-            let prefix = formatter.string(from: line.time) + (showSession ? " \(line.session.padding(toLength: 8, withPad: " ", startingAt: 0))" : "") + " \(who) "
+            let prefix = formatter.string(from: line.time) + (showSession ? " \(sessionTitle(line.session).padding(toLength: 8, withPad: " ", startingAt: 0))" : "") + " \(who) "
             let paragraph = hangingIndent(prefix, font: font)
             text.append(NSAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
             text.append(NSAttributedString(string: line.text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
@@ -417,10 +424,14 @@ func statsLine(_ stats: [String: Any]) -> String {
     formatter.countStyle = .binary
     formatter.allowsNonnumericFormatting = false
     let size = { (value: Any?) -> String in formatter.string(fromByteCount: Int64(value as? Int ?? 0)) }
+    func count(_ value: Any?, _ word: String) -> String {
+        let number = value as? Int ?? 0
+        return "\(number) \(word)\(number == 1 ? "" : "s")"
+    }
     var parts = [
-        "\(stats["sessions"] as? Int ?? 0) sessions",
-        "\(stats["logins"] as? Int ?? 0) logins",
-        "\(commands["total"] as? Int ?? 0) commands (\(commands["NO"] as? Int ?? 0) NO, \(commands["BAD"] as? Int ?? 0) BAD)",
+        count(stats["sessions"], "session"),
+        count(stats["logins"], "login"),
+        "\(count(commands["total"], "command")) (\(commands["NO"] as? Int ?? 0) NO, \(commands["BAD"] as? Int ?? 0) BAD)",
     ]
     if let p95 = latency["p95"] as? Double {
         parts.append(String(format: "p95 %.2f ms", p95))

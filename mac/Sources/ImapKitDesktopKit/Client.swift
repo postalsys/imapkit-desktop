@@ -63,7 +63,6 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         port.setAccessibilityLabel("Port")
         port.widthAnchor.constraint(equalToConstant: 70).isActive = true
         connect.bezelStyle = .push
-        connect.keyEquivalent = ""
         connect.onClick { [weak self] in self?.toggleConnection() }
         state.textColor = .secondaryLabelColor
         state.lineBreakMode = .byTruncatingTail
@@ -74,7 +73,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         clear.bezelStyle = .push
         clear.onClick { [weak self] in
             self?.transcript = []
-            self?.session.string = ""
+            self?.showEmpty()
         }
         let top = NSStackView(views: [preset, host, port, tls, connect, NSView(), save, clear])
         top.spacing = 8
@@ -95,7 +94,6 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         command.action = #selector(sendLine)
         command.setAccessibilityLabel("Command")
         send.bezelStyle = .push
-        send.keyEquivalent = "\r"
         send.onClick { [weak self] in self?.sendLine() }
         let bottom = NSStackView(views: [command, send])
         bottom.spacing = 8
@@ -116,6 +114,13 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
             bottom.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
         updateControls()
+        showEmpty()
+    }
+
+    /// An empty session says what to do, in a quiet line
+    private func showEmpty() {
+        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        session.textStorage?.setAttributedString(NSAttributedString(string: Words.clientEmpty, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]))
     }
 
     @objc private func applyPreset() {
@@ -192,10 +197,14 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         for control in [preset, host, port, tls] as [NSControl] { control.isEnabled = !connected }
         command.isEnabled = connected
         send.isEnabled = connected
+        // Return connects while there is no connection and sends once there is one: the default button is blue
+        connect.keyEquivalent = connected ? "" : "\r"
+        send.keyEquivalent = connected ? "\r" : ""
     }
 
     /// A line of the session: sent (C:), data (S:), info or error notes
     private func append(_ kind: String, _ text: String) {
+        if transcript.isEmpty { session.string = "" }
         transcript.append((kind, text))
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let (marker, color): (String, NSColor) = switch kind {
