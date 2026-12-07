@@ -319,7 +319,8 @@ private:
         }));
         group.signature = [] {
             const json& overview = TheState().overview;
-            return overview.is_object() ? overview.value("clientSettings", json()).dump() : std::string();
+            return overview.is_object() ? overview.value("clientSettings", json()).dump() + overview.value("accounts", json()).dump() + JsonString(overview, "account")
+                                        : std::string();
         };
         group.build = [this](Group& g) {
             const json& overview = TheState().overview;
@@ -327,7 +328,12 @@ private:
             for (const json& part : settings) {
                 // a group that only comes with the restart says so, dimmed
                 bool comes = part.value("pending", json(false)) == json(true);
-                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", {});
+                std::vector<HWND> pick;
+                const json accounts = overview.is_object() ? overview.value("accounts", json::array()) : json::array();
+                if (JsonString(part, "id") == "account" && accounts.size() > 1) {
+                    pick.push_back(AccountPicker(accounts, JsonString(overview, "account")));
+                }
+                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", pick);
                 for (const json& row : part.value("rows", json::array())) {
                     std::wstring value = JsonText(row, "value");
                     HWND text = Value(value);
@@ -351,6 +357,34 @@ private:
                 }
             }
         };
+    }
+
+    // the Account group's picker: whose user name and password show, and go into Copy all
+    HWND AccountPicker(const json& accounts, const std::string& shown) {
+        std::vector<std::string> users;
+        for (const json& user : accounts) {
+            users.push_back(user.is_string() ? user.get<std::string>() : std::string());
+        }
+        auto picker = std::make_shared<HWND>(nullptr);
+        HWND choice = ui::Choice(view_.hwnd(), view_.Handle([users, picker](int code) {
+            if (code != CBN_SELCHANGE) {
+                return;
+            }
+            auto index = SendMessageW(*picker, CB_GETCURSEL, 0, 0);
+            if (index >= 0 && static_cast<size_t>(index) < users.size()) {
+                SetOverviewAccount(users[static_cast<size_t>(index)]);
+            }
+        }));
+        for (size_t i = 0; i < users.size(); i++) {
+            SendMessageW(choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Widen(users[i]).c_str()));
+            if (users[i] == shown) {
+                SendMessageW(choice, CB_SETCURSEL, i, 0);
+            }
+        }
+        *picker = choice;
+        SetWindowTextW(choice, L"Account");
+        view_.SetWidth(choice, 220);
+        return choice;
     }
 
     // ---- Extensions ----

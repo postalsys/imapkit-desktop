@@ -62,6 +62,15 @@ function ListText([IntPtr]$list, [int]$row) {
     [void][Native.Win]::SendMessage($list, $LB_GETTEXT, [IntPtr]$row, $buffer)
     $buffer.ToString()
 }
+# the items of a drop-down (CB_GETCOUNT, CB_GETLBTEXT)
+function ComboItems([IntPtr]$combo) {
+    $count = [int][Native.Win]::SendMessage($combo, 0x0146, [IntPtr]::Zero, [IntPtr]::Zero)
+    @(0..($count - 1) | Where-Object { $count -gt 0 } | ForEach-Object {
+        $buffer = New-Object System.Text.StringBuilder 256
+        [void][Native.Win]::SendMessage($combo, 0x0148, [IntPtr]$_, $buffer)
+        $buffer.ToString()
+    })
+}
 function StateText { TextOf ([Native.Win]::GetDlgItem($script:main, $IDC_STATE)) }
 function SectionTitle { TextOf ([Native.Win]::GetDlgItem([Native.Win]::GetDlgItem($script:main, $IDC_SECTION), $IDC_TITLE)) }
 # a click in the middle of a row of the sidebar, as a user clicks it
@@ -170,6 +179,23 @@ function AccountsSteps {
     Check ([bool](WaitFor { HasText 'alice@example.com' } 5)) 'the list shows it'
     MouseAway
     [void](Shot 'win-light-accounts-changed')
+    # two accounts: the Overview's Account group gets a picker of whose user name and password show
+    [void](ClickRow 'Overview')
+    $picker = WaitFor { @([Native.Win]::Children((Section), 'ComboBox') | Where-Object { (ComboItems $_) -contains 'alice@example.com' })[0] } 10
+    Check ([bool]$picker) "the Overview has an account picker ($((ComboItems $picker) -join ', '))"
+    if ($picker) {
+        $index = [array]::IndexOf(@(ComboItems $picker), 'alice@example.com')
+        [void][Native.Win]::SendMessage($picker, $CB_SETCURSEL, [IntPtr]$index, [IntPtr]::Zero)
+        $wParam = [IntPtr](([Native.Win]::GetDlgCtrlID($picker) -band 0xFFFF) -bor ($CBN_SELCHANGE -shl 16))
+        [void][Native.Win]::PostMessage((Section), $WM_COMMAND, $wParam, $picker)
+        Check ([bool](WaitFor { HasText 'alice@example.com' } 10)) 'picking alice shows her user name'
+        # the Account group at the end of the page: scrolled to
+        [void][Native.Win]::SendMessage((Section), 0x0115, [IntPtr]7, [IntPtr]::Zero)
+        MouseAway
+        [void](Shot 'win-light-overview-accounts')
+    }
+    [void](ClickRow 'Accounts')
+    [void](WaitFor { HasText 'alice@example.com' } 5)
     ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
     Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'alice@example.com') } 10)) 'Discard drops the account'
 }
@@ -248,10 +274,26 @@ function Deliver([string]$subject, [string]$html, [switch]$Login, [string[]]$Bcc
 
 # Messages: the welcome message, remote pictures, a flag, Delete to the Trash, the Outbox's envelope, the source, a new
 # folder and a new message
+# a View menu command by its words (in a submenu when $submenu is given), as a click on it does
+function ViewCommand([string]$words, [string]$submenu = '') {
+    $menu = [Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 1)
+    if ($submenu) {
+        $menu = [Native.Win]::GetSubMenu($menu, [array]::IndexOf(@(MenuItems $menu | ForEach-Object { $_.Text }), $submenu))
+    }
+    $id = [Native.Win]::GetMenuItemID($menu, [array]::IndexOf(@(MenuItems $menu | ForEach-Object { $_.Text }), $words))
+    [void][Native.Win]::PostMessage($script:main, $WM_COMMAND, [IntPtr][int]$id, [IntPtr]::Zero)
+}
+# the window at the size of a picture (96 DPI pixels)
+function WindowSize([int]$width, [int]$height) {
+    [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 20, 20, ($width * $Dpi / 96), ($height * $Dpi / 96), 0x0040)
+}
+
 function MessagesSteps {
     Say '-- Messages'
+    # wide: the folders, the list and the reading pane side by side
+    WindowSize 1440 900
     [void](ClickRow 'Messages')
-    $item = { param($id) [Native.Win]::GetDlgItem((Section), $id) }
+    $item = { param($id) [Native.Win]::ItemOf((Section), $id) }
     $rowsOf = { param($id) $box = & $item $id; $count = [int][Native.Win]::SendMessage($box, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero); if ($count -le 0) { return @() }; @(0..($count - 1) | ForEach-Object { ListText $box $_ }) }
     $rowOf = { param($id, $words) $all = @(& $rowsOf $id); for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i].StartsWith($words)) { return $i } }; return -1 }
     $clickRow = { param($id, $words)
@@ -320,7 +362,7 @@ function MessagesSteps {
     [void](Shot 'win-light-messages-outbox')
     # Structure in the reading pane: the parts, the header fields, the BODYSTRUCTURE as a FETCH sends it
     $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
-    ClickWindow (& $item 478)
+    ClickWindow (& $item 458)
     Check ([bool](WaitFor { (& $visible 454) -and (@([Native.Win]::AccessibleItems((& $item 454))) | Where-Object { $_.Contains('text/html') }) } 10)) "Show structure lists the parts with text/html ($(@([Native.Win]::AccessibleItems((& $item 454))) -join '; '))"
     Check (-not (& $visible 480)) 'the header of the message hides while the structure shows'
     MouseAway
@@ -331,7 +373,7 @@ function MessagesSteps {
     Check ([bool](WaitFor { (& $visible 456) -and (TextOf (& $item 456)).Contains('"TEXT" "HTML"') } 5)) "BODYSTRUCTURE shows the list a FETCH sends ($(TextOf (& $item 456)))"
     # Source in the pane too, from the bar
     $loads = PreviewLoads
-    ClickWindow (& $item 477)
+    ClickWindow (& $item 459)
     Check ([bool](WaitFor { -not (& $visible 456) -and -not (& $visible 480) -and (& $visible 459) } 5)) 'Show source switches the pane to the source'
     MouseAway
     WaitPreview $loads
@@ -368,7 +410,51 @@ function MessagesSteps {
     } else {
         Check $false 'New message opens a form'
     }
+    $loads = PreviewLoads
     & $open $welcome
+    MouseAway
+    WaitPreview $loads
+    Check ((& $visible 461) -and -not (& $visible 466)) 'a wide window shows the folders as a pane, no picker'
+    [void](Shot 'win-light-messages-wide')
+
+    # focus mode: the reading pane takes the whole width, back and the steps in its bar
+    ClickWindow (& $item 479)
+    Check ([bool](WaitFor { -not (& $visible 462) -and (& $visible 467) -and (& $visible 487) } 5)) "Focus on message gives the reading pane the width ($(TextOf (& $item 487)))"
+    MouseAway
+    [void](Shot 'win-light-messages-focus')
+    ClickWindow (& $item 467)
+    Check ([bool](WaitFor { (& $visible 462) -and -not (& $visible 467) } 5)) 'back leaves focus mode'
+
+    # Reading pane Bottom: the list over the message
+    ViewCommand 'Bottom' 'Reading pane'
+    Check ([bool](WaitFor { $list = New-Object Native.Win+RECT; $reader = New-Object Native.Win+RECT; [void][Native.Win]::GetWindowRect((& $item 462), [ref]$list); [void][Native.Win]::GetWindowRect((& $item 481), [ref]$reader); $reader.Top -gt $list.Bottom } 5)) 'Reading pane Bottom puts the message under the list'
+    MouseAway
+    [void](Shot 'win-light-messages-bottom')
+    ViewCommand 'Right' 'Reading pane'
+    [void](WaitFor { $list = New-Object Native.Win+RECT; $reader = New-Object Native.Win+RECT; [void][Native.Win]::GetWindowRect((& $item 462), [ref]$list); [void][Native.Win]::GetWindowRect((& $item 481), [ref]$reader); $reader.Left -ge $list.Right } 5)
+
+    # the default window: the folders folded into the picker over the list, its flyout
+    WindowSize 1040 700
+    Check ([bool](WaitFor { (& $visible 466) -and -not (& $visible 461) } 5)) "a default window folds the folders into the picker ($(TextOf (& $item 466)))"
+    MouseAway
+    [void](Shot 'win-light-messages')
+    ClickWindow (& $item 466)
+    Check ([bool](WaitFor { & $visible 461 } 5)) 'the picker opens the folders'
+    MouseAway
+    [void](Shot 'win-light-messages-picker')
+    [void](& $clickRow 461 'Inbox')
+    Check ([bool](WaitFor { -not (& $visible 461) } 5)) 'choosing a folder closes the flyout'
+
+    # one pane: the list, and a message with back
+    WindowSize 760 600
+    Check ([bool](WaitFor { (& $visible 462) -and -not (& $visible 481) } 5)) 'a narrow window shows the list alone'
+    [void](& $clickRow 462 $welcome)
+    Check ([bool](WaitFor { -not (& $visible 462) -and (& $visible 467) -and (& $visible 481) } 5)) 'a click opens the message in its place, with back'
+    MouseAway
+    [void](Shot 'win-light-narrow-messages-reading')
+    ClickWindow (& $item 467)
+    Check ([bool](WaitFor { & $visible 462 } 5)) 'back shows the list again'
+    WindowSize 1080 760
 }
 
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
@@ -384,7 +470,7 @@ function Settle {
     # RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN
     [void][Native.Win]::RedrawWindow($script:main, [IntPtr]::Zero, [IntPtr]::Zero, 0x0181)
     try { [void]$script:process.WaitForInputIdle(3000) } catch { }
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds 300
 }
 # the documents the reading pane's preview finished loading
 function PreviewLoads { [int][Native.Win]::GetProp((Section), 'ImapKitDesktopPreviewLoads') }
@@ -488,6 +574,8 @@ foreach ($appearance in 'light', 'dark') {
                 Check $false "the sidebar has a row $($section.Title)"
                 continue
             }
+            # a click the remote desktop drops now and then (the pointer still moving): clicked once more
+            if (-not (WaitFor { (SectionTitle) -eq $section.Title } 2)) { [void](ClickRow $section.Title) }
             Check ([bool](WaitFor { (SectionTitle) -eq $section.Title } 5)) "a click on $($section.Title) shows it ($(SectionTitle))"
             MouseAway
             $bitmap = Shot "win-$appearance-$($section.Id)"
@@ -520,7 +608,7 @@ foreach ($appearance in 'light', 'dark') {
 
         if ($appearance -eq 'light') {
             # a narrow window: every section still lays out
-            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (800 * $Dpi / 96), (600 * $Dpi / 96), 0x0040)
+            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (760 * $Dpi / 96), (600 * $Dpi / 96), 0x0040)
             foreach ($section in $sections) {
                 [void](ClickRow $section.Title)
                 [void](WaitFor { (SectionTitle) -eq $section.Title } 5)

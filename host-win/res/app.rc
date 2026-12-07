@@ -25,6 +25,10 @@ info RCDATA "info.svg"
 checkmark RCDATA "checkmark.svg"
 // Windows only: the chevron of a drop-down
 chevron_down RCDATA "chevron_down.svg"
+chevron_up RCDATA "chevron_up.svg"
+// Windows only: focus on the message, and back from it
+expand RCDATA "expand.svg"
+collapse RCDATA "collapse.svg"
 text_bullet_list_tree RCDATA "../../shell/icons/text_bullet_list_tree.svg"
 plug_connected RCDATA "../../shell/icons/plug_connected.svg"
 mail RCDATA "../../shell/icons/mail.svg"

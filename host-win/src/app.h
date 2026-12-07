@@ -179,6 +179,9 @@ struct AppState {
     json overview;
     // where the REST API listens (status.restUrl), empty while it does not
     std::wstring restUrl;
+    // the account whose user name and password the Overview shows (its picker), empty for the first one; kept while
+    // the app runs
+    std::string overviewAccount;
     bool Changed() const { return draft != config; }
     // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
     int openSessions = 0;
@@ -195,6 +198,8 @@ const AppState& TheState();
 // a setting changed in a form: the draft keeps it until Restart
 void EditSetting(const std::string& key, const json& value);
 void DiscardChanges();
+// the Overview's account picker chose `user`
+void SetOverviewAccount(const std::string& user);
 void RunCommand(gen::Command command);
 // a failed request in a message box
 void ReportError(const std::string& error);
@@ -243,6 +248,8 @@ HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind
 HWND Switch(HWND parent, const std::wstring& name, int id);
 // WinUI's check box with its words after it, and the width it needs
 HWND CheckBox(HWND parent, const std::wstring& text, int id);
+// a control's tooltip
+void Tip(HWND control, const std::wstring& text);
 int CheckBoxWidth(HWND box);
 // a text field without a frame, its window draws the frame around it (FieldFrame)
 HWND Field(HWND parent, int id, DWORD style = 0);
@@ -311,6 +318,13 @@ enum ControlId {
     IDC_MSG_SAVE = 476,      // Save as .eml
     IDC_MSG_SOURCE = 477,    // Show source
     IDC_MSG_STRUCTURE = 478,  // Show structure
+    IDC_MSG_PICKER = 466,    // the folders folded: "testuser · Inbox" over the list
+    IDC_MSG_BACK = 467,      // the reading pane's bar: back to the list (one pane, focus mode)
+    IDC_MSG_PREV = 468,      // focus mode: the message before, and after
+    IDC_MSG_NEXT = 469,
+    IDC_MSG_FOCUS = 479,     // focus on the message, or back from it
+    IDC_MSG_POSITION = 487,  // focus mode: "3 of 12"
+    IDC_MSG_WRAP = 488,      // Source: Wrap lines
     IDC_MSG_FROM = 480,      // the reading pane: the sender
     IDC_MSG_SUBJECT = 481,   // the subject
     IDC_MSG_DETAILS = 482,   // To, Cc, Date and the SMTP envelope
@@ -540,6 +554,14 @@ public:
     virtual bool OnNote(HWND /*label*/) const { return false; }
     // its labels in the quiet color
     virtual bool Quiet(HWND /*label*/) const { return false; }
+    // its toolbar on the section's title row, right of the title (`row`); the width it needs
+    virtual void LayoutTitleRow(const RECT& /*row*/) {}
+    // the mouse over the section window outside its controls (dividers to drag): true when handled
+    virtual bool Mouse(UINT /*message*/, POINT /*at*/) { return false; }
+    // WM_MEASUREITEM of its owner-drawn controls
+    virtual bool MeasureItem(MEASUREITEMSTRUCT& /*item*/) { return false; }
+    // a key the section window gets (Esc, the arrows in focus mode): true when handled
+    virtual bool Key(UINT /*key*/) { return false; }
 };
 
 class ConnectionsView : public FullView {
@@ -553,6 +575,8 @@ public:
     bool Command(int id, int code) override;
     bool Notify(NMHDR* header, LRESULT& result) override;
     // the cards the list and the log lie on, and the fields
+    // the IMAP counters on the title row
+    void LayoutTitleRow(const RECT& row) override;
     std::vector<RECT> Cards() const override;
     std::vector<HWND> Fields() const override;
 
@@ -565,8 +589,10 @@ private:
 
 // a store event of the sidecar: the open Messages section refreshes what changed
 void MessagesStoreEvent(const json& data);
-// the preference that shows messages as sent changed
+// the preference that shows messages as sent changed, or the layout's (readingPane, showFolders)
 void MessagesLookChanged();
+// View > Focus on message: the selected message in focus mode
+void MessagesFocus();
 
 class MessagesView : public FullView {
 public:
@@ -582,6 +608,13 @@ public:
     void Paint(look::Canvas& canvas) override;
     bool OnNote(HWND label) const override;
     bool Quiet(HWND label) const override;
+    // New message and Import on the title row
+    void LayoutTitleRow(const RECT& row) override;
+    // the dividers between the panes, dragged
+    bool Mouse(UINT message, POINT at) override;
+    // Esc, the arrows of focus mode, Ctrl+[
+    bool Key(UINT key) override;
+    bool MeasureItem(MEASUREITEMSTRUCT& item) override;
     // WM_DRAWITEM and WM_MEASUREITEM of its lists, true when handled
     bool DrawItem(const DRAWITEMSTRUCT& item);
 
@@ -590,6 +623,7 @@ public:
 private:
     friend void MessagesStoreEvent(const json& data);
     friend void MessagesLookChanged();
+    friend void MessagesFocus();
     std::unique_ptr<Impl> impl_;
 };
 
@@ -600,8 +634,13 @@ HWND MakePartsList(HWND parent, int id, UINT dpi);
 HWND MakeHeadersList(HWND parent, int id, UINT dpi);
 // both lists from the sidecar's messageStructure
 void FillStructure(HWND parts, HWND headers, const json& structure);
-// their last columns take the rest of `width`
-void SizeStructureColumns(HWND parts, HWND headers, int width);
+// the columns for the width: the Details (mode 1, under 560 pixels) and also the Encoding (mode 2, under 480) on the
+// second line of a row, the last column the rest; never wider than the pane
+void SizeStructureColumns(HWND parts, HWND headers, int width, int mode);
+int PartsMode(int width, UINT dpi);
+int PartsRowHeight(int mode, UINT dpi);
+// a row of the Parts list: its columns, and in modes 1 and 2 the dim second line
+void DrawPart(const DRAWITEMSTRUCT& item, int mode, HFONT font);
 
 // ---- Client (client.cpp) ----
 

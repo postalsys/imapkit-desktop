@@ -910,4 +910,24 @@ void ThemeList(HWND list) {
     ListView_SetTextColor(list, Color(Role::Text));
 }
 
+bool ListCustomDraw(HWND list, NMLVCUSTOMDRAW* draw, LRESULT& result) {
+    // the themes draw a line down between the columns, also under the last row: painted over before and after the
+    // rows, as File Explorer's lists have none
+    if (draw->nmcd.dwDrawStage != CDDS_PREPAINT && draw->nmcd.dwDrawStage != CDDS_POSTPAINT) {
+        return false;
+    }
+    RECT area = draw->nmcd.rc, edge;
+    int count = ListView_GetItemCount(list);
+    if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT && count > 0 && ListView_GetItemRect(list, count - 1, &edge, LVIR_BOUNDS)) {
+        area.top = std::max(area.top, edge.bottom);
+    } else {
+        GetWindowRect(ListView_GetHeader(list), &edge);
+        MapWindowPoints(nullptr, list, reinterpret_cast<POINT*>(&edge), 2);
+        area.top = std::max(area.top, edge.bottom);
+    }
+    FillRect(draw->nmcd.hdc, &area, Brush(Role::Card));
+    result = draw->nmcd.dwDrawStage == CDDS_PREPAINT ? CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT : CDRF_DODEFAULT;
+    return true;
+}
+
 }  // namespace look

@@ -142,6 +142,8 @@ int TextWidth(HDC dc, HFONT font, const std::wstring& text);
 // a list view in the app's look: its theme for the mode, its rows on the card's color (also done for every list view
 // when the look changes)
 void ThemeList(HWND list);
+// a list view's custom draw before and after its rows: no column lines down the card; true when handled
+bool ListCustomDraw(HWND list, NMLVCUSTOMDRAW* draw, LRESULT& result);
 // the height `text` takes in `font` in `window` when it wraps at `width`
 int TextHeight(HWND window, HFONT font, const std::wstring& text, int width);
 // whether `window` shows where the keyboard is: its focus cues are on (the keyboard was used)

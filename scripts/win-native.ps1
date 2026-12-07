@@ -52,6 +52,17 @@ public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
 [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr hwnd);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd, string name);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
+[DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr menu, int position);
+// a control by its id among all the windows in `parent`, also those in a panel of it
+public static IntPtr ItemOf(IntPtr parent, int id) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(parent, (child, param) => {
+        if (GetDlgCtrlID(child) == id) { found = child; return false; }
+        return true;
+    }, IntPtr.Zero);
+    return found;
+}
 [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
 public static string ClassOf(IntPtr hwnd) {
     var name = new System.Text.StringBuilder(64);

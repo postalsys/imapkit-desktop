@@ -78,8 +78,12 @@ void SetTip(HWND button, const std::wstring& text) {
     info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
     info.hwnd = GetParent(button);
     info.uId = reinterpret_cast<UINT_PTR>(button);
-    info.lpszText = const_cast<wchar_t*>(text.c_str());
+    // TTM_GETTOOLINFOW copies the tool's present words into lpszText: a buffer of its own, never the new words' string
+    // (a longer old tip would run past it)
+    wchar_t present[1024] = L"";
+    info.lpszText = present;
     if (!SendMessageW(tip, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&info))) {
+        info.lpszText = const_cast<wchar_t*>(text.c_str());
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
     } else {
         info.lpszText = const_cast<wchar_t*>(text.c_str());
@@ -334,6 +338,10 @@ HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind
     SetPropW(button, kKind, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(kind) + 1));
     SetWindowSubclass(button, TrackProc, 0, 0);
     return button;
+}
+
+void Tip(HWND control, const std::wstring& text) {
+    SetTip(control, text);
 }
 
 HWND CheckBox(HWND parent, const std::wstring& text, int id) {
