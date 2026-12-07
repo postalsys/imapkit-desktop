@@ -149,6 +149,13 @@ HWND Choice(HWND parent, int id) {
     return Make(parent, L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, id);
 }
 
+void SetButtonKind(HWND button, look::ButtonKind kind) {
+    if (GetPropW(button, kKind) != reinterpret_cast<HANDLE>(static_cast<INT_PTR>(kind) + 1)) {
+        SetPropW(button, kKind, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(kind) + 1));
+        InvalidateRect(button, nullptr, FALSE);
+    }
+}
+
 bool IsButton(HWND control) {
     return GetPropW(control, kKind) != nullptr;
 }

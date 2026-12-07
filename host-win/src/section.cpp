@@ -93,14 +93,14 @@ void SectionView::SetFonts(const Fonts& fonts) {
             }
         }
     }
-    if (connections_) {
-        connections_->SetFonts(fonts_);
+    if (full_) {
+        full_->SetFonts(fonts_);
     }
     LayoutChildren();
 }
 
 void SectionView::Clear() {
-    connections_.reset();
+    full_.reset();
     for (auto& group : groups_) {
         DestroyRows(*group);
         for (HWND window : {group->heading, group->description}) {
@@ -162,7 +162,9 @@ void SectionView::Show(gen::Section section) {
         }
     }
     if (section == gen::Section::Connections) {
-        connections_ = std::make_unique<ConnectionsView>(hwnd_, fonts_);
+        full_ = std::make_unique<ConnectionsView>(hwnd_, fonts_);
+    } else if (section == gen::Section::Client) {
+        full_ = std::make_unique<ClientView>(hwnd_, fonts_);
     } else if (!BuildSection(*this, section)) {
         body_ = ui::Label(hwnd_, gen::words::ComingSoon, IDC_BODY);
         SetInk(body_, look::Role::GrayText);
@@ -313,17 +315,17 @@ void SectionView::LayoutChildren() {
         bar_ = {};
     }
 
-    // Connections fills the section under its title
-    int y = top + Px(20) - (connections_ ? 0 : scroll_);
+    // Connections and Client fill the section under its title
+    int y = top + Px(20) - (full_ ? 0 : scroll_);
     int titleHeight = textHeight(title_, width);
     place(title_, left, y, width, titleHeight);
     y += titleHeight + Px(4);
     int subtitleHeight = textHeight(subtitle_, width);
     place(subtitle_, left, y, width, subtitleHeight);
     y += subtitleHeight + Px(24);
-    if (connections_) {
+    if (full_) {
         EndDeferWindowPos(moves);
-        connections_->Layout({left, y, client.right - Px(kRight) + Px(8), client.bottom - Px(16)});
+        full_->Layout({left, y, client.right - Px(kRight) + Px(8), client.bottom - Px(16)});
         contentHeight_ = 0;
         SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -335,11 +337,22 @@ void SectionView::LayoutChildren() {
 
     int buttonHeight = ui::ButtonHeight(fonts_.dpi);
     for (auto& group : groups_) {
-        // the heading and the buttons beside it on one line
-        int accessoryWidth = 0, lineHeight = group->heading ? textHeight(group->heading, width) : 0;
+        // the heading and the buttons beside it on one line; the buttons under it when the window is too narrow for both
+        int accessoryWidth = 0, accessoryHeight = 0;
         for (HWND control : group->accessory) {
             accessoryWidth += WidthOf(control) + Px(kGap / 2);
-            lineHeight = std::max(lineHeight, IsClass(control, L"Edit") ? Px(32) : buttonHeight);
+            accessoryHeight = std::max(accessoryHeight, IsClass(control, L"Edit") ? Px(32) : buttonHeight);
+        }
+        int headingHeight = group->heading ? textHeight(group->heading, width) : 0;
+        int headingWidth = group->heading ? WidthOf(group->heading) : 0;
+        bool below = accessoryWidth > 0 && headingWidth + Px(16) + accessoryWidth > width;
+        int lineHeight = below ? headingHeight : std::max(headingHeight, accessoryHeight);
+        if (group->heading) {
+            place(group->heading, left, y + (lineHeight - headingHeight) / 2, below ? width : width - accessoryWidth, headingHeight);
+        }
+        if (below) {
+            y += lineHeight + Px(8);
+            lineHeight = accessoryHeight;
         }
         int x = left + width + ui::RingSpace(fonts_.dpi);
         for (auto it = group->accessory.rbegin(); it != group->accessory.rend(); ++it) {
@@ -349,10 +362,6 @@ void SectionView::LayoutChildren() {
             int h = field ? Px(20) : IsClass(*it, L"ComboBox") ? Px(300) : buttonHeight;
             place(*it, field ? x + Px(8) : x, y + (lineHeight - (field ? h : std::min(h, buttonHeight))) / 2, field ? w - Px(16) : w, h);
             x -= Px(kGap / 2);
-        }
-        if (group->heading) {
-            int headingHeight = textHeight(group->heading, width);
-            place(group->heading, left, y + (lineHeight - headingHeight) / 2, width - accessoryWidth, headingHeight);
         }
         y += lineHeight + Px(4);
         if (group->description) {
@@ -466,12 +475,12 @@ void SectionView::Paint(HDC dc, const RECT& area) {
             canvas.Fill(line, look::Argb(255, look::Color(look::Role::Divider)));
         }
     }
-    if (connections_) {
-        for (const RECT& card : connections_->Cards()) {
+    if (full_) {
+        for (const RECT& card : full_->Cards()) {
             canvas.Fill(card, look::Argb(255, look::Color(look::Role::Card)), radius);
             canvas.Stroke(card, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
         }
-        for (HWND field : connections_->Fields()) {
+        for (HWND field : full_->Fields()) {
             ui::FieldFrame(canvas, field, hwnd_);
         }
     }
@@ -528,7 +537,7 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
         }
     }
     auto ink = inks_.find(control);
-    look::Role role = ink != inks_.end() ? ink->second : GetDlgCtrlID(control) == IDC_COUNTERS ? look::Role::GrayText : look::Role::Text;
+    look::Role role = ink != inks_.end() ? ink->second : (GetDlgCtrlID(control) == IDC_COUNTERS || GetDlgCtrlID(control) == IDC_CLIENT_STATE) ? look::Role::GrayText : look::Role::Text;
     if (back == look::Role::Field && !IsWindowEnabled(control)) {
         role = look::Role::GrayText;
     }
@@ -572,9 +581,9 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             }
             break;
         case WM_NOTIFY:
-            if (view->connections_) {
+            if (view->full_) {
                 LRESULT result = 0;
-                if (view->connections_->Notify(reinterpret_cast<NMHDR*>(lParam), result)) {
+                if (view->full_->Notify(reinterpret_cast<NMHDR*>(lParam), result)) {
                     return result;
                 }
             }
@@ -593,7 +602,7 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                 RunCommand(gen::Command::RestartServer);
             } else if (id == IDC_DISCARD && code == BN_CLICKED) {
                 DiscardChanges();
-            } else if (view->connections_ && view->connections_->Command(id, code)) {
+            } else if (view->full_ && view->full_->Command(id, code)) {
                 return 0;
             } else if (auto found = view->handlers_.find(id); found != view->handlers_.end()) {
                 // a copy: the handler may change the section, which may make its controls again
@@ -629,8 +638,8 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
                 }
             }
             view->SetFonts(view->fonts_);
-            if (view->connections_) {
-                view->connections_->Refresh();
+            if (view->full_) {
+                view->full_->Refresh();
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;

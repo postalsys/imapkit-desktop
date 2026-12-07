@@ -5,14 +5,16 @@
 # log.txt; result.txt says passed, or FAILED and why. The sections, their titles and the words come from
 # shell/generated/ui.json.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win]
+#   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win] [-Dpi 144]
 #
 # Needs a desktop (a logged in, unlocked session, or a CI runner) at 100 percent scaling for pictures of the same size
 # on every run, Node.js and the sidecar's dependencies (scripts\win-build.cmd). The control ids are those of
 # host-win/src/app.h. The data of the user (%APPDATA%\ImapKitDesktop) is never touched.
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\build\ImapKitDesktop.exe'),
-    [string]$Out = (Join-Path $PSScriptRoot '..\build\ui-e2e-win')
+    [string]$Out = (Join-Path $PSScriptRoot '..\build\ui-e2e-win'),
+    # the scaling the desktop runs at, in DPI (96 is 100 percent, 144 150 percent); the window's sizes follow it
+    [int]$Dpi = 96
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -195,6 +197,32 @@ function ConnectionsSteps {
     }
 }
 
+# Client: the IMAP server's preset, Connect, the greeting, a command and its answer, STARTTLS, Disconnect
+function ClientSteps {
+    Say '-- Client'
+    [void](ClickRow 'Client')
+    $item = { param($id) [Native.Win]::GetDlgItem((Section), $id) }
+    $session = { TextOf (& $item 442) }
+    $state = { TextOf (& $item 443) }
+    Check ([bool](WaitFor { (TextOf (& $item 447)) -eq "$script:imap" } 10)) "the IMAP preset fills host and port ($(TextOf (& $item 447)))"
+    ClickWindow (& $item 444)
+    Check ([bool](WaitFor { (& $session).Contains('S: * OK') } 10)) 'the server greets the client'
+    $command = & $item 441
+    SetText $command 'a CAPABILITY'
+    ClickWindow (& $item 445)
+    Check ([bool](WaitFor { (& $session).Contains('C: a CAPABILITY') -and (& $session).Contains('S: a OK') } 10)) 'the command and its answer show'
+    # Enter sends too
+    SetText $command 'b STARTTLS'
+    [void][Native.Win]::SetForegroundWindow($script:main)
+    ClickWindow $command
+    [Native.Win]::Press(0x0D, 0)
+    Check ([bool](WaitFor { (& $state).EndsWith('with TLS') } 10)) "STARTTLS upgrades the connection ($(& $state))"
+    MouseAway
+    [void](Shot 'win-light-client-session')
+    ClickWindow (& $item 444)
+    Check ([bool](WaitFor { (& $state) -eq 'Not connected' } 10)) 'Disconnect closes it'
+}
+
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
 function MouseAway {
     $rect = New-Object Native.Win+RECT
@@ -255,10 +283,11 @@ foreach ($appearance in 'light', 'dark') {
         $script:main = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } }
         if (-not $script:main) { throw 'the window did not show' }
         # the same place and size on every run, in front
-        [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, 1080, 760, 0x0040)
+        [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (1080 * $Dpi / 96), (760 * $Dpi / 96), 0x0040)
         [void][Native.Win]::SetForegroundWindow($script:main)
-        $dpi = [Native.Win]::GetDpiForWindow($script:main)
-        Check ($dpi -eq 96) "the window is at 100 percent scaling (DPI $dpi)"
+        # (PowerShell's names ignore case: not $dpi, which is the parameter)
+        $windowDpi = [Native.Win]::GetDpiForWindow($script:main)
+        Check ($windowDpi -eq $Dpi) "the window is at the scaling of the run (DPI $windowDpi, expected $Dpi)"
 
         $list = [Native.Win]::GetDlgItem($script:main, $IDC_SECTIONS)
         $rows = @(0..([int][Native.Win]::SendMessage($list, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) - 1) | ForEach-Object { ListText $list $_ })
@@ -272,6 +301,7 @@ foreach ($appearance in 'light', 'dark') {
             ExtensionsSteps
             AccountsSteps
             ConnectionsSteps
+            ClientSteps
         }
         $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections
@@ -295,6 +325,18 @@ foreach ($appearance in 'light', 'dark') {
                 $dark = ($pixel.R + $pixel.G + $pixel.B) / 3 -lt 128
                 Check ($dark -eq ($appearance -eq 'dark')) "the window is $appearance (the layer is $($pixel.R),$($pixel.G),$($pixel.B))"
             }
+        }
+
+        if ($appearance -eq 'light') {
+            # a narrow window: every section still lays out
+            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (800 * $Dpi / 96), (600 * $Dpi / 96), 0x0040)
+            foreach ($section in $sections) {
+                [void](ClickRow $section.Title)
+                [void](WaitFor { (SectionTitle) -eq $section.Title } 5)
+                MouseAway
+                [void](Shot "win-light-narrow-$($section.Id)")
+            }
+            [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 40, 40, (1080 * $Dpi / 96), (760 * $Dpi / 96), 0x0040)
         }
 
         Say '-- the menus'
