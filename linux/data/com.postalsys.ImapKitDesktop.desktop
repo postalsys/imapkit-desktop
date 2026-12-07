@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ImapKit Desktop
+GenericName=Mock Mail Server
+Comment=A mock IMAP and SMTP server for testing email clients
+Keywords=imap;smtp;mail;email;server;test;mock;
+Exec=imapkit-desktop
+Icon=com.postalsys.ImapKitDesktop
+Terminal=false
+Categories=Development;Network;GTK;
+StartupNotify=true
+StartupWMClass=com.postalsys.ImapKitDesktop
