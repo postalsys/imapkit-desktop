@@ -341,6 +341,8 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     v.session = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0,
                                 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIENT_SESSION)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(v.session, EM_SETTEXTMODE, TM_RICHTEXT, 0);
+    // past the default 32K characters a rich edit cuts what it is given
+    SendMessageW(v.session, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     SendMessageW(v.session, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(v.Px(8), v.Px(8)));
     v.command = ui::Field(parent, IDC_CLIENT_COMMAND);
     SendMessageW(v.command, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Type an IMAP or SMTP command"));

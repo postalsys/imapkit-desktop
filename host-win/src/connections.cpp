@@ -443,6 +443,8 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
     v.log = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,
                             parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LOG)), instance, nullptr);
     SendMessageW(v.log, EM_SETTEXTMODE, TM_RICHTEXT, 0);
+    // past the default 32K characters a rich edit cuts what it is given
+    SendMessageW(v.log, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
     // a few pixels between the words and the card's edge
     SendMessageW(v.log, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(v.Px(8), v.Px(8)));
     SetFonts(fonts);
@@ -498,16 +500,25 @@ std::vector<HWND> ConnectionsView::Fields() const {
     return {impl_->filter};
 }
 
+void ConnectionsView::LayoutTitleRow(const RECT& row) {
+    // at the right of the title, as wide as it needs, cut short with an ellipsis when the window is narrow
+    Impl& v = *impl_;
+    HDC dc = GetDC(v.counters);
+    int words = look::TextWidth(dc, v.fonts.text, GetWindowString(v.counters)) + v.Px(4);
+    ReleaseDC(v.counters, dc);
+    int width = std::min<int>(std::max(words, v.Px(200)), row.right - row.left);
+    MoveWindow(v.counters, row.right - width, (row.top + row.bottom) / 2 - v.Px(9), width, v.Px(18), TRUE);
+    SetWindowLongPtrW(v.counters, GWL_STYLE, (GetWindowLongPtrW(v.counters, GWL_STYLE) & ~SS_TYPEMASK) | SS_RIGHT);
+}
+
 void ConnectionsView::Layout(const RECT& area) {
     Impl& v = *impl_;
     int buttonHeight = ui::ButtonHeight(v.fonts.dpi), ring = ui::RingSpace(v.fonts.dpi);
     int width = area.right - area.left;
     HDWP moves = BeginDeferWindowPos(16);
     auto place = [&](HWND window, int x, int y, int w, int h) { moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE); };
-    // the counters, then the heading of the sessions with their buttons
-    int y = area.top - v.Px(12);
-    place(v.counters, area.left, y, width, v.Px(18));
-    y += v.Px(26);
+    // the heading of the sessions with their buttons (the counters are on the title row)
+    int y = area.top;
     int right = area.right + ring;
     for (auto it = v.sessionButtons.rbegin(); it != v.sessionButtons.rend(); ++it) {
         int w = ui::ButtonWidth(*it);
@@ -663,33 +674,7 @@ bool ConnectionsView::Notify(NMHDR* header, LRESULT& result) {
     if (header->hwndFrom == v.list && header->code == NM_CUSTOMDRAW) {
         // closed sessions grayed
         auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(header);
-        if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-            // the themes draw a line down between the columns: painted over under the header before the rows, as File
-            // Explorer's lists have none
-            {
-                RECT area = draw->nmcd.rc, bar;
-                GetWindowRect(ListView_GetHeader(v.list), &bar);
-                MapWindowPoints(nullptr, v.list, reinterpret_cast<POINT*>(&bar), 2);
-                area.top = std::max(area.top, bar.bottom);
-                FillRect(draw->nmcd.hdc, &area, look::Brush(look::Role::Card));
-            }
-            result = CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
-            return true;
-        }
-        if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
-            // the light theme draws its column lines on down the empty part too: painted over under the last row
-            RECT area = draw->nmcd.rc, last;
-            int count = ListView_GetItemCount(v.list);
-            if (count > 0 && ListView_GetItemRect(v.list, count - 1, &last, LVIR_BOUNDS)) {
-                area.top = std::max(area.top, last.bottom);
-            } else {
-                RECT bar;
-                GetWindowRect(ListView_GetHeader(v.list), &bar);
-                MapWindowPoints(nullptr, v.list, reinterpret_cast<POINT*>(&bar), 2);
-                area.top = std::max(area.top, bar.bottom);
-            }
-            FillRect(draw->nmcd.hdc, &area, look::Brush(look::Role::Card));
-            result = CDRF_DODEFAULT;
+        if (look::ListCustomDraw(v.list, draw, result)) {
             return true;
         }
         if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {

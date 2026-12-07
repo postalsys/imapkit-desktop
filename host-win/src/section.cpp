@@ -6,6 +6,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <climits>
 
 namespace {
 
@@ -23,6 +24,7 @@ constexpr int kRowPadding = 16;   // the words and controls of a row from the ca
 constexpr int kRowHeight = 52;
 constexpr int kHeadingRowHeight = 36;
 constexpr int kGap = 10;
+constexpr int kFullMargin = 16;  // Connections, Messages and Client: their content from the layer's edges
 constexpr int kTitleMinimum = 120;  // a row's title keeps this much width, its labels and drop-downs give it up          // between the controls of a row
 constexpr int kBarHeight = 52;
 
@@ -294,9 +296,11 @@ void SectionView::Layout(const RECT& area) {
 // the moves of one layout, done together
 struct SectionView::Placer {
     HDWP moves = nullptr;
+    // content scrolled up under the restart bar goes out of sight (its controls would draw over the bar)
+    int clipTop = INT_MIN;
     void Place(HWND window, int x, int y, int w, int h) {
         if (window) {
-            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+            moves = DeferWindowPos(moves, window, nullptr, x, y < clipTop ? -10000 : y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 };
@@ -479,22 +483,37 @@ void SectionView::LayoutChildren() {
     Placer placer = {BeginDeferWindowPos(64)};
     int top = LayoutRestartBar(placer, left, width);
 
-    // Connections and Client fill the section under its title
-    int y = top + Px(20) - (full_ ? 0 : scroll_);
+    if (full_) {
+        // Connections, Messages and Client fill the section: the title with the view's toolbar on its row, no line
+        // under it, 16 pixel margins
+        int margin = Px(kFullMargin);
+        int y = top + Px(12);
+        int titleHeight = TextHeightOf(title_, client.right);
+        HDC dc = GetDC(title_);
+        int titleWidth = look::TextWidth(dc, fonts_.title, GetWindowString(title_)) + Px(4);
+        ReleaseDC(title_, dc);
+        placer.Place(title_, margin, y, titleWidth, titleHeight);
+        ShowWindow(subtitle_, SW_HIDE);
+        EndDeferWindowPos(placer.moves);
+        full_->LayoutTitleRow({margin + titleWidth + Px(24), y, client.right - margin, y + titleHeight});
+        y += titleHeight + Px(12);
+        full_->Layout({margin, y, client.right - margin, client.bottom - margin});
+        contentHeight_ = 0;
+        SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    ShowWindow(subtitle_, SW_SHOWNA);
+    if (top > 0) {
+        placer.clipTop = top + Px(4);
+    }
+    int y = top + Px(20) - scroll_;
     int titleHeight = TextHeightOf(title_, width);
     placer.Place(title_, left, y, width, titleHeight);
     y += titleHeight + Px(4);
     int subtitleHeight = TextHeightOf(subtitle_, width);
     placer.Place(subtitle_, left, y, width, subtitleHeight);
     y += subtitleHeight + Px(24);
-    if (full_) {
-        EndDeferWindowPos(placer.moves);
-        full_->Layout({left, y, client.right - Px(kRight) + Px(8), client.bottom - Px(16)});
-        contentHeight_ = 0;
-        SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
-        InvalidateRect(hwnd_, nullptr, FALSE);
-        return;
-    }
 
     for (auto& group : groups_) {
         y = LayoutGroupHeading(placer, *group, left, width, y);
@@ -609,7 +628,11 @@ void SectionView::Paint(HDC dc, const RECT& area) {
         }
     }
     if (bar_.bottom > bar_.top) {
-        // the InfoBar: the accent's tint with an edge, the information mark, the words, Discard and Restart
+        // the InfoBar over what scrolled under it: the layer from the top to under the bar, then the bar (the
+        // accent's tint with an edge, the information mark, the words, Discard and Restart)
+        RECT client;
+        GetClientRect(hwnd_, &client);
+        canvas.Fill({0, 0, client.right, bar_.bottom + Px(4)}, look::Argb(255, look::Color(look::Role::Layer)));
         canvas.Fill(bar_, look::Argb(255, look::Color(look::Role::Note)), radius);
         canvas.Stroke(bar_, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
         int size = Px(16), middle = (bar_.top + bar_.bottom) / 2;
@@ -824,8 +847,38 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             InvalidateRect(hwnd, nullptr, FALSE);
             break;
         case WM_LBUTTONDOWN:
-            SetFocus(hwnd);
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK: {
+            POINT at = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            if (view->full_ && view->full_->Mouse(message, at)) {
+                return 0;
+            }
+            if (message == WM_LBUTTONDOWN) {
+                SetFocus(hwnd);
+            }
             return 0;
+        }
+        case WM_SETCURSOR:
+            if (view->full_ && LOWORD(lParam) == HTCLIENT && reinterpret_cast<HWND>(wParam) == hwnd) {
+                POINT at;
+                GetCursorPos(&at);
+                ScreenToClient(hwnd, &at);
+                if (view->full_->Mouse(WM_SETCURSOR, at)) {
+                    return TRUE;
+                }
+            }
+            break;
+        case WM_MEASUREITEM:
+            if (view->full_ && view->full_->MeasureItem(*reinterpret_cast<MEASUREITEMSTRUCT*>(lParam))) {
+                return TRUE;
+            }
+            break;
+        case WM_KEYDOWN:
+            if (view->full_ && view->full_->Key(static_cast<UINT>(wParam))) {
+                return 0;
+            }
+            break;
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }

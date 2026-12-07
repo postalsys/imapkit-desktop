@@ -39,8 +39,8 @@ HWND MakeList(HWND parent, int id, const wchar_t* name) {
 
 HWND MakePartsList(HWND parent, int id, UINT dpi) {
     HWND list = MakeList(parent, id, L"Parts");
-    // the tree as indented rows: a part sits under its multipart (the indent is a step of the small images' width)
-    ListView_SetImageList(list, ImageList_Create(look::Scale(16, dpi), 1, ILC_COLOR32, 0, 1), LVSIL_SMALL);
+    // drawn here (DrawPart): one line of columns, or in a narrow pane a second, dim line with the details
+    SetWindowLongPtrW(list, GWL_STYLE, GetWindowLongPtrW(list, GWL_STYLE) | LVS_OWNERDRAWFIXED);
     AddColumn(list, 0, L"Part", look::Scale(64, dpi));
     AddColumn(list, 1, L"Type", look::Scale(120, dpi));
     AddColumn(list, 2, L"Encoding", look::Scale(100, dpi));
@@ -71,10 +71,9 @@ void FillStructure(HWND parts, HWND headers, const json& structure) {
             section = L"Body";
         }
         LVITEMW item = {};
-        item.mask = LVIF_TEXT | LVIF_INDENT | LVIF_IMAGE;
+        item.mask = LVIF_TEXT | LVIF_INDENT;
         item.iItem = row;
         item.iIndent = part.value("depth", 0);
-        item.iImage = I_IMAGENONE;
         item.pszText = section.data();
         ListView_InsertItem(parts, &item);
         SetCell(parts, row, 1, JsonText(part, "type"));
@@ -101,15 +100,76 @@ void FillStructure(HWND parts, HWND headers, const json& structure) {
     SendMessageW(headers, WM_SETREDRAW, TRUE, 0);
 }
 
-void SizeStructureColumns(HWND parts, HWND headers, int width) {
-    // the last column takes the rest of the width
-    int fixed = 0;
-    for (int column = 0; column < 5; column++) {
-        fixed += ListView_GetColumnWidth(parts, column);
-    }
+void SizeStructureColumns(HWND parts, HWND headers, int width, int mode) {
+    // never wider than the pane: the Details, then the Encoding go to the second line in a narrow one, and the last
+    // column takes the rest
     int scroll = GetSystemMetrics(SM_CXVSCROLL);
     UINT dpi = GetDpiForWindow(parts);
-    ListView_SetColumnWidth(parts, 5, std::max<int>(look::Scale(160, dpi), width - fixed - scroll));
+    int room = std::max(0, width - scroll);
+    int part = look::Scale(64, dpi), encoding = mode < 2 ? look::Scale(100, dpi) : 0, size = look::Scale(64, dpi), lines = look::Scale(52, dpi);
+    int type = mode == 0 ? look::Scale(130, dpi) : std::max(look::Scale(80, dpi), room - part - encoding - size - lines);
+    int details = mode == 0 ? std::max(look::Scale(120, dpi), room - part - type - encoding - size - lines) : 0;
+    int widths[] = {part, type, encoding, size, lines, details};
+    for (int column = 0; column < 6; column++) {
+        ListView_SetColumnWidth(parts, column, widths[column]);
+    }
     ListView_SetColumnWidth(headers, 1, std::max<int>(look::Scale(200, dpi), width - ListView_GetColumnWidth(headers, 0) - scroll));
+}
+
+int PartsMode(int width, UINT dpi) {
+    return width < look::Scale(480, dpi) ? 2 : width < look::Scale(560, dpi) ? 1 : 0;
+}
+
+int PartsRowHeight(int mode, UINT dpi) {
+    return look::Scale(mode == 0 ? 28 : 46, dpi);
+}
+
+void DrawPart(const DRAWITEMSTRUCT& item, int mode, HFONT font) {
+    HWND list = item.hwndItem;
+    UINT dpi = GetDpiForWindow(list);
+    RECT row = item.rcItem;
+    bool dark = look::Dark();
+    look::Canvas canvas(item.hDC, row, false, look::Color(look::Role::Card));
+    if (item.itemState & ODS_SELECTED) {
+        RECT pill = {row.left + look::Scale(2, dpi), row.top + look::Scale(1, dpi), row.right - look::Scale(2, dpi), row.bottom - look::Scale(1, dpi)};
+        canvas.Fill(pill, look::fill::Selected(dark), look::Scale(4, dpi));
+    }
+    auto cell = [&](int column) {
+        wchar_t text[512] = L"";
+        ListView_GetItemText(list, static_cast<int>(item.itemID), column, text, static_cast<int>(std::size(text)));
+        return std::wstring(text);
+    };
+    LVITEMW data = {};
+    data.mask = LVIF_INDENT;
+    data.iItem = static_cast<int>(item.itemID);
+    ListView_GetItem(list, &data);
+    int line = mode == 0 ? row.bottom - row.top : (row.bottom - row.top) / 2;
+    int pad = look::Scale(6, dpi), x = row.left;
+    COLORREF ink = look::Color(look::Role::Text), quiet = look::Color(look::Role::GrayText);
+    for (int column = 0; column < 5; column++) {
+        int width = ListView_GetColumnWidth(list, column);
+        if (width <= 0) {
+            continue;
+        }
+        // the part's section number indented under its multipart
+        int indent = column == 0 ? data.iIndent * look::Scale(12, dpi) : 0;
+        UINT align = column >= 3 ? DT_RIGHT : DT_LEFT;
+        RECT box = {x + pad + indent, row.top, x + width - pad, row.top + line};
+        canvas.Text(cell(column), box, ink, font, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        x += width;
+    }
+    std::wstring details = cell(5);
+    if (mode == 0) {
+        RECT box = {x + pad, row.top, row.right - pad, row.bottom};
+        canvas.Text(details, box, quiet, font, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        return;
+    }
+    // the second line: the encoding (in the narrowest pane) and the details, dim
+    std::wstring second = mode == 2 ? cell(2) : L"";
+    if (!details.empty()) {
+        second += (second.empty() ? L"" : L"  \u00B7  ") + details;
+    }
+    RECT box = {row.left + pad + data.iIndent * look::Scale(12, dpi), row.top + line - look::Scale(3, dpi), row.right - pad, row.bottom - look::Scale(3, dpi)};
+    canvas.Text(second, box, quiet, font, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
 

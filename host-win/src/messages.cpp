@@ -27,8 +27,19 @@ constexpr UINT kStoreDelay = 120;
 constexpr int kToolbar = 44;
 constexpr int kFolderRow = 32;
 constexpr int kMessageRow = 60;
-constexpr int kFolderWidth = 210;
-constexpr int kListWidth = 320;
+// the panes by the content width (docs/design.md, Messages): three panes from 1000 pixels, the folders folded into a
+// picker from 700, one pane at a time under that, 16 pixels of hysteresis between them
+constexpr int kWideFrom = 1000;
+constexpr int kMiddleFrom = 700;
+constexpr int kHysteresis = 16;
+constexpr int kFolderWidth = 200, kFolderMin = 160, kFolderMax = 280;
+constexpr int kListWidth = 320, kListMin = 260, kListMax = 480;
+constexpr int kMiddleListWidth = 300;
+constexpr int kReaderMin = 420;
+// the folders' flyout over the list in the folded layouts
+constexpr int kFlyoutWidth = 280;
+// a divider takes the mouse this far on each side of its line
+constexpr int kDividerGrip = 4;
 
 struct Mailbox {
     std::string path;
@@ -70,10 +81,103 @@ struct Place {
     long long uid = -1;
     SortKey sort = SortKey::Date;
     bool ascending = false;
+    // the panes' sizes as the dividers left them (96 DPI pixels), and the list's height over a reading pane at the bottom
+    int folderWidth = kFolderWidth;
+    int listWidth = kListWidth;
+    int listHeight = 0;
+    // Source: its lines wrap
+    bool wrapSource = true;
 };
 Place g_place;
 
 MessagesView* g_view = nullptr;
+
+// the source as the reading pane shows it: each line numbered in a dim gutter, a dim mark where a line really ends
+// (so a wrapped line shows as one), wrapped or not. The sidecar's document is a <pre> of the escaped source
+std::wstring SourceDocument(const std::wstring& html, bool wrap) {
+    size_t open = html.find(L"<pre");
+    size_t start = open == std::wstring::npos ? std::wstring::npos : html.find(L'>', open);
+    size_t end = start == std::wstring::npos ? std::wstring::npos : html.find(L"</pre>", start);
+    if (end == std::wstring::npos) {
+        return html;
+    }
+    std::wstring body = html.substr(start + 1, end - start - 1), lines;
+    for (size_t at = 0; at <= body.size();) {
+        size_t stop = body.find(L'\n', at);
+        std::wstring line = body.substr(at, stop == std::wstring::npos ? std::wstring::npos : stop - at);
+        if (!line.empty() && line.back() == L'\r') {
+            line.pop_back();
+        }
+        if (stop == std::wstring::npos && line.empty()) {
+            break;
+        }
+        lines += L"<span class=\"l\">" + line + L"</span>";
+        if (stop == std::wstring::npos) {
+            break;
+        }
+        at = stop + 1;
+    }
+    std::wstring style =
+        L"<style>.src{counter-reset:n;margin:0;font-family:\"Cascadia Mono\",Consolas,monospace;font-size:12px;white-space:" + std::wstring(wrap ? L"pre-wrap" : L"pre") +
+        L";word-break:break-all}.l{display:block;position:relative;padding-left:5.5em;min-height:1.2em}"
+        L".l::before{counter-increment:n;content:counter(n);position:absolute;left:0;width:4em;text-align:right;opacity:.45;user-select:none}"
+        L".l::after{content:\"\\21B5\";opacity:.3;padding-left:.3em;user-select:none}</style>";
+    return html.substr(0, open) + style + L"<pre class=\"src\">" + lines + L"</pre>" + html.substr(end + 6);
+}
+
+const wchar_t* kFolderPanelClass = L"ImapKitDesktopFolders";
+// the folder panel is a flyout over the list (a card with an edge), not a pane
+const wchar_t* kFlyoutProp = L"ImapKitDesktopFlyout";
+
+// the window the account and the folders lie in: a pane, or a flyout over the list in the folded layouts. What its
+// controls tell goes to the section, as if they were its own
+LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+        case WM_COMMAND:
+        case WM_DRAWITEM:
+        case WM_MEASUREITEM:
+        case WM_NOTIFY:
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORBTN:
+            return SendMessageW(GetParent(hwnd), message, wParam, lParam);
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT paint;
+            HDC dc = BeginPaint(hwnd, &paint);
+            RECT client;
+            GetClientRect(hwnd, &client);
+            {
+                look::Canvas canvas(dc, client, false, look::Color(look::Role::Card));
+                if (GetPropW(hwnd, kFlyoutProp)) {
+                    UINT dpi = GetDpiForWindow(hwnd);
+                    canvas.Fill(client, look::Argb(255, look::Color(look::Role::Layer)));
+                    canvas.Fill(client, look::Argb(255, look::Color(look::Role::Card)), look::Scale(8, dpi));
+                    canvas.Stroke(client, look::Argb(255, look::Color(look::Role::CardStroke)), look::Scale(8, dpi));
+                }
+            }
+            EndPaint(hwnd, &paint);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+HWND MakeFolderPanel(HWND parent) {
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    WNDCLASSW wc = {};
+    if (!GetClassInfoW(instance, kFolderPanelClass, &wc)) {
+        wc.lpfnWndProc = FolderPanelProc;
+        wc.hInstance = instance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.lpszClassName = kFolderPanelClass;
+        RegisterClassW(&wc);
+    }
+    return CreateWindowExW(WS_EX_CONTROLPARENT, kFolderPanelClass, L"Folders", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr, instance,
+                           nullptr);
+}
 
 std::wstring Lower(std::wstring text) {
     std::transform(text.begin(), text.end(), text.begin(), towlower);
@@ -173,7 +277,25 @@ struct MessagesView::Impl {
     HWND parent = nullptr;
     Fonts fonts;
     HWND account = nullptr, folders = nullptr, title = nullptr, search = nullptr, sort = nullptr, list = nullptr;
-    std::vector<HWND> tools;
+    // the section's toolbar on its title row (New message, Import), and the message actions in the reading pane's bar
+    std::vector<HWND> tools, actions;
+    // the account and the folders lie in this panel: a pane, or a flyout under the picker
+    HWND folderPanel = nullptr, picker = nullptr;
+    // the reading pane's bar: back (one pane, focus mode), the position and the steps of focus mode, focus on the
+    // message; Source's Wrap lines
+    HWND back = nullptr, position = nullptr, stepBack = nullptr, stepOn = nullptr, focusButton = nullptr, wrap = nullptr;
+
+    // the layout: the tier by the content width, the folders' flyout, focus mode, the reading pane of one pane
+    enum class Tier { Wide, Middle, Narrow };
+    Tier tier = Tier::Wide;
+    bool flyout = false;
+    bool focus = false;
+    bool narrowReader = false;
+    RECT area = {};
+    RECT flyoutRect = {};
+    // a divider being dragged: 1 the folders', 2 the list's, 3 the one over a reading pane at the bottom
+    int dragging = 0;
+    int dragFrom = 0, dragValue = 0;
     HWND from = nullptr, address = nullptr, subject = nullptr, details = nullptr, empty = nullptr, remoteText = nullptr, pictures = nullptr, saveAll = nullptr;
     std::vector<HWND> attachments;
     // the reading pane's switcher (Message, Structure, Source), Structure's own (Parts, Headers, BODYSTRUCTURE)
@@ -186,6 +308,9 @@ struct MessagesView::Impl {
     bool copyWords = true;
     // the structure and the source of the open message, once loaded (their uid, -1 before)
     long long structureUid = -1, sourceUid = -1;
+    // the structure shown, kept to fill the Parts list again when its rows change height; the list's mode (PartsMode)
+    json structureData;
+    int partsMode = -1;
     std::wstring sourceHtml;
     Preview preview;
     RECT card = {}, folderPane = {}, listPane = {}, readerPane = {}, header = {}, remoteBar = {}, avatar = {};
@@ -223,6 +348,158 @@ struct MessagesView::Impl {
 
     int Px(int pixels) const { return look::Scale(pixels, fonts.dpi); }
     bool IsOutbox() const { return g_place.path == kOutbox; }
+
+    // ---- the layout ----
+
+    // where the reading pane goes: right, bottom or off (View > Reading pane)
+    std::string ReadingPane() const {
+        std::string pane = JsonString(TheState().preferences, "readingPane");
+        return pane == "bottom" || pane == "off" ? pane : "right";
+    }
+
+    // whether the folders are a pane: wide enough, and View > Show folders on
+    bool FolderPane() const { return tier == Tier::Wide && TheState().preferences.value("showFolders", true) && !focus; }
+
+    // whether the reading pane shows now
+    bool ReaderShown() const {
+        if (focus) {
+            return true;
+        }
+        if (tier == Tier::Narrow) {
+            return narrowReader;
+        }
+        return ReadingPane() != "off";
+    }
+
+    // the tier for a content width, with the hysteresis: a layout changes past the line, and back only 16 pixels before it
+    void UpdateTier(int width) {
+        int wide = Px(kWideFrom), middle = Px(kMiddleFrom), slack = Px(kHysteresis);
+        switch (tier) {
+            case Tier::Wide:
+                tier = width >= wide - slack ? Tier::Wide : width >= middle ? Tier::Middle : Tier::Narrow;
+                break;
+            case Tier::Middle:
+                tier = width >= wide ? Tier::Wide : width >= middle - slack ? Tier::Middle : Tier::Narrow;
+                break;
+            case Tier::Narrow:
+                tier = width >= wide ? Tier::Wide : width >= middle ? Tier::Middle : Tier::Narrow;
+                break;
+        }
+        if (tier != Tier::Narrow) {
+            narrowReader = false;
+        }
+        if (FolderPane()) {
+            flyout = false;
+        }
+    }
+
+    // the picker's words: the account and the folder, "testuser · Inbox"
+    void UpdatePicker() {
+        const Mailbox* mailbox = Current();
+        std::wstring name = IsOutbox() ? L"Outbox" : mailbox ? mailbox->name : Widen(g_place.path);
+        std::wstring text = Widen(g_place.account) + L"  \u00B7  " + name + L"  \u25BE";
+        if (GetWindowString(picker) != text) {
+            SetWindowTextW(picker, text.c_str());
+            InvalidateRect(picker, nullptr, FALSE);
+        }
+        // the back button names where it goes
+        std::wstring backText = L"\u2039  " + name;
+        if (GetWindowString(back) != backText) {
+            SetWindowTextW(back, backText.c_str());
+        }
+    }
+
+    void Relayout() {
+        if (g_view && area.right > area.left) {
+            g_view->Layout(area);
+            InvalidateRect(parent, nullptr, FALSE);
+        }
+    }
+
+    void OpenFlyout(bool open) {
+        flyout = open;
+        Relayout();
+        if (open) {
+            SetFocus(folders);
+        }
+    }
+
+    // focus mode: the reading pane takes the whole width, with the steps through the list in its bar
+    void EnterFocus() {
+        if (SelectedUids().size() != 1 && shownUid < 0) {
+            return;
+        }
+        focus = true;
+        flyout = false;
+        if (shownUid < 0 || (SelectedUids().size() == 1 && SelectedUids()[0] != shownUid)) {
+            Open(SelectedUids()[0]);
+        }
+        Relayout();
+        SetFocus(parent);
+    }
+
+    void LeaveFocus() {
+        focus = false;
+        narrowReader = false;
+        if (!ReaderShown()) {
+            ShowNothing(0);
+        }
+        Relayout();
+        SetFocus(list);
+    }
+
+    // a message opened from the list (Enter, a double click, a click in one pane): where the reading pane is not
+    // shown, in focus mode or as the one pane
+    void OpenReader() {
+        if (SelectedUids().size() != 1) {
+            return;
+        }
+        if (tier == Tier::Narrow) {
+            narrowReader = true;
+            if (shownUid != SelectedUids()[0]) {
+                Open(SelectedUids()[0]);
+            }
+            Relayout();
+        } else {
+            EnterFocus();
+        }
+    }
+
+    // focus mode's steps: the message before or after in the list
+    void Step(int by) {
+        int index = -1;
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (rows[i].uid == shownUid) {
+                index = static_cast<int>(i);
+            }
+        }
+        int to = index + by;
+        if (index < 0 || to < 0 || to >= static_cast<int>(rows.size())) {
+            return;
+        }
+        SendMessageW(list, LB_SETSEL, FALSE, -1);
+        SendMessageW(list, LB_SETSEL, TRUE, to);
+        SendMessageW(list, LB_SETCARETINDEX, to, FALSE);
+        g_place.uid = rows[static_cast<size_t>(to)].uid;
+        Open(rows[static_cast<size_t>(to)].uid);
+        UpdateTools();
+    }
+
+    // "3 of 12" in focus mode
+    void UpdatePosition() {
+        int index = -1;
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (rows[i].uid == shownUid) {
+                index = static_cast<int>(i);
+            }
+        }
+        std::wstring text = index < 0 ? L"" : std::to_wstring(index + 1) + L" of " + std::to_wstring(rows.size());
+        if (GetWindowString(position) != text) {
+            SetWindowTextW(position, text.c_str());
+        }
+        EnableWindow(stepBack, index > 0);
+        EnableWindow(stepOn, index >= 0 && index + 1 < static_cast<int>(rows.size()));
+    }
 
     const Mailbox* Current() const {
         for (const Mailbox& mailbox : mailboxes) {
@@ -265,7 +542,11 @@ struct MessagesView::Impl {
             // the account chosen earlier stays while it exists, else the first one, which gets unaddressed mail
             auto chosen = std::find(v.accounts.begin(), v.accounts.end(), g_place.account);
             if (chosen == v.accounts.end() && !v.accounts.empty()) {
-                g_place = Place{v.accounts[0], "INBOX", -1, g_place.sort, g_place.ascending};
+                Place place = g_place;
+            place.account = v.accounts[0];
+            place.path = "INBOX";
+            place.uid = -1;
+            g_place = place;
                 chosen = v.accounts.begin();
             }
             SendMessageW(v.account, CB_SETCURSEL, chosen - v.accounts.begin(), 0);
@@ -280,7 +561,9 @@ struct MessagesView::Impl {
         if (index < 0 || static_cast<size_t>(index) >= accounts.size() || accounts[static_cast<size_t>(index)] == g_place.account) {
             return;
         }
-        g_place = Place{accounts[static_cast<size_t>(index)], "INBOX", -1, g_place.sort, g_place.ascending};
+        g_place.account = accounts[static_cast<size_t>(index)];
+        g_place.path = "INBOX";
+        g_place.uid = -1;
         SetWindowTextW(search, L"");
         all.clear();
         listLoaded = false;
@@ -334,6 +617,7 @@ struct MessagesView::Impl {
 
     // the folder list: the mailboxes, then the Outbox under its heading; each row's words what screen readers read
     void FillFolders() {
+        UpdatePicker();
         folderRows.clear();
         SendMessageW(folders, WM_SETREDRAW, FALSE, 0);
         SendMessageW(folders, LB_RESETCONTENT, 0, 0);
@@ -369,6 +653,10 @@ struct MessagesView::Impl {
             return;
         }
         OpenFolder(row == -1 ? kOutbox : mailboxes[static_cast<size_t>(row)].path);
+        if (flyout && GetKeyState(VK_LBUTTON) >= 0) {
+            OpenFlyout(false);
+            SetFocus(list);
+        }
     }
 
     void OpenFolder(const std::string& path) {
@@ -382,6 +670,7 @@ struct MessagesView::Impl {
         ApplyRows({});
         ShowNothing(0);
         FillFolders();
+        UpdatePicker();
         LoadMessages();
     }
 
@@ -567,9 +856,12 @@ struct MessagesView::Impl {
         std::vector<long long> selected = SelectedUids();
         if (selected.size() == 1) {
             g_place.uid = selected[0];
-            if (shownUid != selected[0] || shownPath != g_place.path) {
+            // where no reading pane shows (Off, one pane), a message opens with Enter or a double click
+            if (ReaderShown() && (shownUid != selected[0] || shownPath != g_place.path)) {
                 Open(selected[0]);
             }
+        } else if (focus || narrowReader) {
+            // focus mode and the one pane keep their message
         } else {
             g_place.uid = -1;
             ShowNothing(static_cast<int>(selected.size()));
@@ -937,6 +1229,10 @@ struct MessagesView::Impl {
     // ---- the reading pane ----
 
     void ShowNothing(int count) {
+        if (focus || narrowReader) {
+            focus = narrowReader = false;
+            Relayout();
+        }
         shownUid = -1;
         shownPath.clear();
         message = json();
@@ -1045,7 +1341,7 @@ struct MessagesView::Impl {
         if (view == ReaderView::Message) {
             preview.Show(JsonText(message, "previewHtml"), remoteShown);
         } else if (view == ReaderView::Source && sourceUid == shownUid) {
-            preview.Show(sourceHtml);
+            preview.Show(SourceDocument(sourceHtml, g_place.wrapSource));
         } else if (view == ReaderView::Source) {
             preview.Clear();
         }
@@ -1060,6 +1356,7 @@ struct MessagesView::Impl {
         if (view == ReaderView::Structure && structureUid != shownUid) {
             LoadForMessage("messageStructure", [](Impl& v, long long uid, const json& result) {
                 v.structureUid = uid;
+                v.structureData = result;
                 FillStructure(v.parts, v.headers, result);
                 SetWindowTextW(v.bodystructure, JsonText(result, "bodystructure").c_str());
                 v.Arrange();
@@ -1106,7 +1403,21 @@ struct MessagesView::Impl {
 
     // which parts of the reading pane show: the message, or the note when none is open
     void Arrange() {
-        bool open = message.is_object();
+        // nothing of the reading pane while it does not show (Off, the list as the one pane)
+        bool shown = ReaderShown();
+        bool open = message.is_object() && shown;
+        // the reading pane's bar: the actions and focus; back in one pane and focus mode, the steps in focus mode
+        for (HWND window : actions) {
+            ShowWindow(window, open ? SW_SHOWNA : SW_HIDE);
+        }
+        ShowWindow(focusButton, open && tier != Tier::Narrow ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(back, shown && (focus || narrowReader) ? SW_SHOWNA : SW_HIDE);
+        for (HWND window : {position, stepBack, stepOn}) {
+            ShowWindow(window, open && focus ? SW_SHOWNA : SW_HIDE);
+        }
+        ShowWindow(wrap, open && view == ReaderView::Source ? SW_SHOWNA : SW_HIDE);
+        ui::SetIcon(focusButton, focus ? "collapse" : "expand", focus ? L"Back to the list (Esc)" : L"Focus on message (Ctrl+Shift+Enter)");
+        UpdatePosition();
         bool reading = open && view == ReaderView::Message;
         bool remote = reading && !remoteShown && message.value("remoteImages", false);
         for (HWND window : {from, address, subject, details}) {
@@ -1128,7 +1439,7 @@ struct MessagesView::Impl {
         for (HWND button : attachments) {
             ShowWindow(button, reading ? SW_SHOWNA : SW_HIDE);
         }
-        ShowWindow(empty, open ? SW_HIDE : SW_SHOWNA);
+        ShowWindow(empty, shown && !open ? SW_SHOWNA : SW_HIDE);
         ShowWindow(remoteText, remote ? SW_SHOWNA : SW_HIDE);
         ShowWindow(pictures, remote ? SW_SHOWNA : SW_HIDE);
         ShowWindow(saveAll, reading && !attachments.empty() ? SW_SHOWNA : SW_HIDE);
@@ -1167,12 +1478,13 @@ struct MessagesView::Impl {
 
     void LayoutReader() {
         RECT pane = readerPane;
-        if (pane.right <= pane.left) {
+        if (pane.right <= pane.left || !ReaderShown()) {
+            preview.SetVisible(false);
             return;
         }
         int left = pane.left + Px(68), right = pane.right - Px(16), width = std::max(0, right - left);
-        int y = pane.top + Px(8);
-        // the switcher: Message, Structure, Source; the pane's toolbar at its right (Copy BODYSTRUCTURE)
+        int y = LayoutReaderBar(pane);
+        // the switcher: Message, Structure, Source; the pane's toolbar at its right (Copy BODYSTRUCTURE, Wrap lines)
         int top = y;
         y = LayoutSwitcher(views, static_cast<int>(view), pane.left + Px(16), y, viewPill) + Px(4);
         // the words when they fit beside the switcher, else the icon with them as its tip
@@ -1185,6 +1497,8 @@ struct MessagesView::Impl {
         copyWords = copyRight - copyWidth >= last.right + Px(8);
         MoveWindow(copyList, copyRight - copyWidth, top, copyWidth, buttonHeight, FALSE);
         MoveWindow(copyIcon, copyRight - iconWidth, top, iconWidth, buttonHeight, FALSE);
+        int wrapWidth = ui::CheckBoxWidth(wrap);
+        MoveWindow(wrap, pane.right - Px(16) - wrapWidth, top + (buttonHeight - Px(32)) / 2, wrapWidth, Px(32), FALSE);
         bool open = message.is_object();
         ShowWindow(copyList, open && view == ReaderView::Structure && copyWords ? SW_SHOWNA : SW_HIDE);
         ShowWindow(copyIcon, open && view == ReaderView::Structure && !copyWords ? SW_SHOWNA : SW_HIDE);
@@ -1258,6 +1572,69 @@ struct MessagesView::Impl {
         }
     }
 
+    // the list: the folder's name and counts (or the picker of the folded folders), the search and the order, the rows
+    void LayoutList(bool shown, bool folded) {
+        for (HWND window : {title, search, sort, list}) {
+            ShowWindow(window, shown ? SW_SHOWNA : SW_HIDE);
+        }
+        ShowWindow(picker, shown && folded ? SW_SHOWNA : SW_HIDE);
+        if (!shown) {
+            return;
+        }
+        ShowWindow(title, folded ? SW_HIDE : SW_SHOWNA);
+        RECT pane = listPane;
+        int width = pane.right - pane.left, y = pane.top;
+        int buttonHeight = ui::ButtonHeight(fonts.dpi), ring = ui::RingSpace(fonts.dpi);
+        if (folded) {
+            int w = std::min<int>(ui::ButtonWidth(picker), width - Px(16));
+            MoveWindow(picker, pane.left + Px(8) - ring, y + Px(4), w, buttonHeight, TRUE);
+        } else {
+            MoveWindow(title, pane.left + Px(16), y + Px(12), width - Px(28), Px(22), TRUE);
+        }
+        int sortWidth = std::max(ui::ButtonWidth(sort), Px(112));
+        MoveWindow(sort, pane.right - Px(8) - sortWidth + ring, y + Px(40), sortWidth, buttonHeight, TRUE);
+        MoveWindow(search, pane.left + Px(20), y + Px(40) + (buttonHeight - Px(20)) / 2, width - sortWidth - Px(36), Px(20), TRUE);
+        MoveWindow(list, pane.left + 1, y + Px(86), width - 2, std::max<int>(0, pane.bottom - y - Px(87)), TRUE);
+    }
+
+    // the reading pane's bar: back and focus mode's steps, the message actions, focus on the message at its end; returns
+    // the bottom of the bar
+    int LayoutReaderBar(const RECT& pane) {
+        int ring = ui::RingSpace(fonts.dpi), buttonHeight = ui::ButtonHeight(fonts.dpi);
+        int y = pane.top + Px(6);
+        if (!message.is_object() && !(focus || narrowReader)) {
+            return pane.top + Px(8);
+        }
+        int x = pane.left + Px(12) - ring;
+        auto put = [&](HWND window, int gap) {
+            if (!IsWindowVisible(window)) {
+                return;
+            }
+            int w = ui::IsButton(window) ? ui::ButtonWidth(window) : WidthOfLabel(window);
+            MoveWindow(window, x, ui::IsButton(window) ? y : y + (buttonHeight - Px(18)) / 2, w, ui::IsButton(window) ? buttonHeight : Px(18), FALSE);
+            InvalidateRect(window, nullptr, FALSE);
+            x += w + gap;
+        };
+        put(back, Px(4));
+        put(position, Px(4));
+        put(stepBack, 0);
+        put(stepOn, Px(12));
+        for (HWND action : actions) {
+            put(action, 0);
+        }
+        int w = ui::ButtonWidth(focusButton);
+        MoveWindow(focusButton, pane.right - Px(12) + ring - w, y, w, buttonHeight, FALSE);
+        InvalidateRect(focusButton, nullptr, FALSE);
+        return y + buttonHeight + Px(2);
+    }
+
+    int WidthOfLabel(HWND label) {
+        HDC dc = GetDC(label);
+        int w = look::TextWidth(dc, fonts.text, GetWindowString(label)) + Px(4);
+        ReleaseDC(label, dc);
+        return w;
+    }
+
     // a switcher's items from (x, y), as wide as their words; returns the bottom of the row and puts the selected
     // item's pill in `pill`
     int LayoutSwitcher(HWND (&items)[3], int selected, int x, int y, RECT& pill) {
@@ -1288,10 +1665,21 @@ struct MessagesView::Impl {
         structureCard = {pane.left + Px(12), y, pane.right - Px(12), std::max<int>(y, pane.bottom - Px(12))};
         RECT box = {structureCard.left + 1, structureCard.top + 1, structureCard.right - 1, structureCard.bottom - 1};
         int width = std::max<int>(0, box.right - box.left), height = std::max<int>(0, box.bottom - box.top);
+        if (int mode = PartsMode(width, fonts.dpi); mode != partsMode) {
+            // the rows' height comes with the list (WM_MEASUREITEM): a new list for the new mode
+            partsMode = mode;
+            bool shown = IsWindowVisible(parts);
+            DestroyWindow(parts);
+            parts = MakePartsList(parent, IDC_MSG_PARTS, fonts.dpi);
+            SendMessageW(parts, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
+            look::ThemeList(parts);
+            FillStructure(parts, headers, structureData);
+            ShowWindow(parts, shown ? SW_SHOWNA : SW_HIDE);
+        }
         MoveWindow(parts, box.left, box.top, width, height, FALSE);
         MoveWindow(headers, box.left, box.top, width, height, FALSE);
         MoveWindow(bodystructure, box.left + Px(10), box.top + Px(8), std::max<int>(0, width - Px(14)), std::max<int>(0, height - Px(16)), FALSE);
-        SizeStructureColumns(parts, headers, width);
+        SizeStructureColumns(parts, headers, width, partsMode);
         for (HWND window : {copyList, parts, headers, bodystructure}) {
             InvalidateRect(window, nullptr, FALSE);
         }
@@ -1530,6 +1918,32 @@ struct MessagesView::Impl {
         return y - box.top;
     }
 
+    // the keys of the layouts, from the section and from the list: true when handled
+    bool KeyDown(UINT key) {
+        bool control = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+        if (key == VK_ESCAPE || (control && key == VK_OEM_4)) {
+            if (flyout) {
+                OpenFlyout(false);
+                SetFocus(list);
+                return true;
+            }
+            if (focus || narrowReader) {
+                LeaveFocus();
+                return true;
+            }
+            return false;
+        }
+        if (focus && (key == VK_UP || key == VK_DOWN)) {
+            Step(key == VK_UP ? -1 : 1);
+            return true;
+        }
+        if (key == VK_RETURN && control && shift) {
+            EnterFocus();
+            return true;
+        }
+        return false;
+    }
+
     // ---- the lists' keys, mouse and drops ----
 
     static LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self) {
@@ -1537,6 +1951,14 @@ struct MessagesView::Impl {
         bool control = GetKeyState(VK_CONTROL) < 0;
         switch (message) {
             case WM_KEYDOWN:
+                if (v->KeyDown(static_cast<UINT>(wParam))) {
+                    return 0;
+                }
+                if (wParam == VK_RETURN) {
+                    // the message where the reading pane does not show it: focus mode, or the one pane
+                    v->OpenReader();
+                    return 0;
+                }
                 if (wParam == VK_DELETE) {
                     v->DeleteSelected();
                     return 0;
@@ -1587,6 +2009,23 @@ struct MessagesView::Impl {
             case WM_CONTEXTMENU:
                 v->ListMenu({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)});
                 return 0;
+            case WM_GETDLGCODE:
+                // Enter and Esc come here, not to the dialog keys of the window
+                if (lParam && (reinterpret_cast<MSG*>(lParam)->wParam == VK_RETURN || reinterpret_cast<MSG*>(lParam)->wParam == VK_ESCAPE)) {
+                    return DLGC_WANTMESSAGE | DefSubclassProc(hwnd, message, wParam, lParam);
+                }
+                break;
+            case WM_LBUTTONUP:
+                // one pane: a click on a row opens it
+                if (v->tier == Tier::Narrow && !v->narrowReader) {
+                    LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+                    v->OpenReader();
+                    return result;
+                }
+                if (v->flyout) {
+                    v->OpenFlyout(false);
+                }
+                break;
             case WM_DROPFILES: {
                 auto drop = reinterpret_cast<HDROP>(wParam);
                 std::vector<std::wstring> files;
@@ -1666,21 +2105,113 @@ void MessagesStoreEvent(const json& data) {
 void MessagesLookChanged() {
     if (g_view) {
         g_view->impl_->FollowLook();
+        // the reading pane's place and the folders may have changed (View > Reading pane, Show folders)
+        g_view->impl_->Relayout();
     }
+}
+
+void MessagesFocus() {
+    if (g_view) {
+        g_view->impl_->EnterFocus();
+    }
+}
+
+bool MessagesView::MeasureItem(MEASUREITEMSTRUCT& item) {
+    if (item.CtlID != IDC_MSG_PARTS) {
+        return false;
+    }
+    item.itemHeight = static_cast<UINT>(PartsRowHeight(impl_->partsMode, impl_->fonts.dpi));
+    return true;
+}
+
+// the dividers: the folders' and the list's (or the one over a reading pane at the bottom), with the sizing cursor
+// over them; their place is kept while the app runs
+bool MessagesView::Mouse(UINT message, POINT at) {
+    Impl& v = *impl_;
+    int grip = v.Px(kDividerGrip);
+    bool bottom = v.readerPane.top > v.listPane.top && v.listPane.bottom == v.readerPane.top && v.listPane.right > v.listPane.left;
+    auto onLine = [&](int line, int point) { return point >= line - grip && point <= line + grip; };
+    int over = 0;
+    if (v.folderPane.right > v.folderPane.left && onLine(v.folderPane.right, at.x) && at.y >= v.card.top && at.y <= v.card.bottom) {
+        over = 1;
+    } else if (!bottom && v.listPane.right > v.listPane.left && v.readerPane.right > v.readerPane.left && onLine(v.listPane.right, at.x) && at.y >= v.card.top &&
+               at.y <= v.card.bottom && v.tier == Impl::Tier::Wide) {
+        over = 2;
+    } else if (bottom && onLine(v.listPane.bottom, at.y) && at.x >= v.listPane.left && at.x <= v.listPane.right) {
+        over = 3;
+    }
+    switch (message) {
+        case WM_SETCURSOR:
+            if (over || v.dragging) {
+                SetCursor(LoadCursorW(nullptr, (over ? over : v.dragging) == 3 ? IDC_SIZENS : IDC_SIZEWE));
+                return true;
+            }
+            return false;
+        case WM_LBUTTONDOWN:
+            if (v.flyout) {
+                v.OpenFlyout(false);
+            }
+            if (!over) {
+                return false;
+            }
+            v.dragging = over;
+            v.dragFrom = over == 3 ? at.y : at.x;
+            v.dragValue = over == 1 ? v.folderPane.right - v.folderPane.left : over == 2 ? v.listPane.right - v.listPane.left : v.listPane.bottom - v.listPane.top;
+            SetCapture(v.parent);
+            return true;
+        case WM_MOUSEMOVE: {
+            if (!v.dragging) {
+                return false;
+            }
+            int moved = (v.dragging == 3 ? at.y : at.x) - v.dragFrom;
+            int size = MulDiv(v.dragValue + moved, 96, static_cast<int>(v.fonts.dpi));
+            if (v.dragging == 1) {
+                g_place.folderWidth = std::clamp(size, kFolderMin, kFolderMax);
+            } else if (v.dragging == 2) {
+                g_place.listWidth = std::clamp(size, kListMin, kListMax);
+            } else {
+                g_place.listHeight = std::max(120, size);
+            }
+            v.Relayout();
+            return true;
+        }
+        case WM_LBUTTONUP:
+            if (!v.dragging) {
+                return false;
+            }
+            v.dragging = 0;
+            ReleaseCapture();
+            return true;
+    }
+    return false;
+}
+
+bool MessagesView::Key(UINT key) {
+    return impl_->KeyDown(key);
 }
 
 MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_unique<Impl>()) {
     Impl& v = *impl_;
     v.parent = parent;
     v.fonts = fonts;
-    v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE), ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT),
-               ui::IconButton(parent, "delete", L"Delete (Del)", IDC_MSG_DELETE), ui::IconButton(parent, "mail_read", L"Mark as read (Ctrl+Q)", IDC_MSG_READ),
-               ui::IconButton(parent, "flag", L"Flag (Insert)", IDC_MSG_FLAG), ui::IconButton(parent, "folder_arrow_right", L"Move to", IDC_MSG_MOVE),
-               ui::IconButton(parent, "text_bullet_list_tree", gen::words::ShowStructure, IDC_MSG_STRUCTURE),
-               ui::IconButton(parent, "code", gen::words::ShowSource, IDC_MSG_SOURCE), ui::IconButton(parent, "save", gen::words::SaveEml, IDC_MSG_SAVE)};
-    v.account = ui::Choice(parent, IDC_MSG_ACCOUNT);
+    // the section's toolbar: making mail; Structure and Source are the reading pane's switcher (and their menu items)
+    v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE), ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT)};
+    // the message actions, in the reading pane's bar so they stay in focus mode
+    v.actions = {ui::IconButton(parent, "mail_read", L"Mark as read (Ctrl+Q)", IDC_MSG_READ), ui::IconButton(parent, "flag", L"Flag (Insert)", IDC_MSG_FLAG),
+                 ui::IconButton(parent, "folder_arrow_right", L"Move to", IDC_MSG_MOVE), ui::IconButton(parent, "delete", L"Delete (Del)", IDC_MSG_DELETE),
+                 ui::IconButton(parent, "save", gen::words::SaveEml, IDC_MSG_SAVE)};
+    v.folderPanel = MakeFolderPanel(parent);
+    v.account = ui::Choice(v.folderPanel, IDC_MSG_ACCOUNT);
     v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
+                                0, 0, 0, 0, v.folderPanel, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
+    v.picker = ui::Button(parent, L"", IDC_MSG_PICKER, look::ButtonKind::Subtle);
+    v.back = ui::Button(parent, L"\u2039", IDC_MSG_BACK, look::ButtonKind::Subtle);
+    v.position = ui::Label(parent, L"", IDC_MSG_POSITION, SS_LEFTNOWORDWRAP);
+    v.stepBack = ui::IconButton(parent, "chevron_up", L"The message before (Up)", IDC_MSG_PREV);
+    v.stepOn = ui::IconButton(parent, "chevron_down", L"The message after (Down)", IDC_MSG_NEXT);
+    v.focusButton = ui::IconButton(parent, "expand", L"Focus on message (Ctrl+Shift+Enter)", IDC_MSG_FOCUS);
+    v.wrap = ui::CheckBox(parent, L"Wrap lines", IDC_MSG_WRAP);
+    SendMessageW(v.wrap, BM_SETCHECK, g_place.wrapSource ? BST_CHECKED : BST_UNCHECKED, 0);
     v.title = ui::Label(parent, L"", IDC_MSG_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.search = ui::Field(parent, IDC_MSG_SEARCH);
     SendMessageW(v.search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
@@ -1691,6 +2222,11 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     DragAcceptFiles(v.list, TRUE);
     SetWindowSubclass(v.list, Impl::ListProc, 0, reinterpret_cast<DWORD_PTR>(&v));
     SetWindowSubclass(v.folders, Impl::FolderProc, 0, reinterpret_cast<DWORD_PTR>(&v));
+    // the flyout lies over the list's controls: they do not draw over it
+    for (HWND window : {v.title, v.search, v.sort, v.list, v.picker}) {
+        SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_CLIPSIBLINGS);
+    }
+
     v.from = ui::Label(parent, L"", IDC_MSG_FROM, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.address = ui::Label(parent, L"", 0, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.subject = ui::Label(parent, L"", IDC_MSG_SUBJECT, SS_LEFT);
@@ -1730,11 +2266,12 @@ MessagesView::~MessagesView() {
     if (v.storeTimer) {
         KillTimer(nullptr, v.storeTimer);
     }
-    std::vector<HWND> windows = {v.account, v.folders, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll,
+    std::vector<HWND> windows = {v.account, v.folders, v.folderPanel, v.picker, v.back, v.position, v.stepBack, v.stepOn, v.focusButton, v.wrap, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll,
                                  v.copyList, v.copyIcon, v.parts, v.headers, v.bodystructure};
     windows.insert(windows.end(), std::begin(v.views), std::end(v.views));
     windows.insert(windows.end(), std::begin(v.inner), std::end(v.inner));
     windows.insert(windows.end(), v.tools.begin(), v.tools.end());
+    windows.insert(windows.end(), v.actions.begin(), v.actions.end());
     windows.insert(windows.end(), v.attachments.begin(), v.attachments.end());
     for (HWND window : windows) {
         DestroyWindow(window);
@@ -1750,6 +2287,13 @@ void MessagesView::SetFonts(const Fonts& fonts) {
     for (HWND window : v.tools) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
+    for (HWND window : v.actions) {
+        SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
+    }
+    for (HWND window : {v.picker, v.back, v.position, v.stepBack, v.stepOn, v.wrap}) {
+        SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
+    }
+    SendMessageW(v.picker, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.semibold), FALSE);
     for (HWND window : v.attachments) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
@@ -1777,63 +2321,92 @@ bool MessagesView::Quiet(HWND label) const {
     return label == impl_->address || label == impl_->empty;
 }
 
-void MessagesView::Layout(const RECT& area) {
+void MessagesView::LayoutTitleRow(const RECT& row) {
+    // New message and Import at the right of the title
     Impl& v = *impl_;
     int buttonHeight = ui::ButtonHeight(v.fonts.dpi), ring = ui::RingSpace(v.fonts.dpi);
-    // the toolbar, its buttons in two groups: making mail, then what a click does to the selection
-    int y = area.top - v.Px(14);
-    int x = area.left - ring;
-    for (size_t i = 0; i < v.tools.size(); i++) {
-        int w = ui::ButtonWidth(v.tools[i]);
-        MoveWindow(v.tools[i], x, y + (v.Px(kToolbar) - buttonHeight) / 2, w, buttonHeight, TRUE);
-        // the groups: making mail | what a click does to the selection | how to look at a message
-        x += w + (i == 1 || i == 5 ? v.Px(18) : 0);
+    int x = row.right + ring;
+    for (auto it = v.tools.rbegin(); it != v.tools.rend(); ++it) {
+        int w = ui::ButtonWidth(*it);
+        x -= w;
+        MoveWindow(*it, x, (row.top + row.bottom) / 2 - buttonHeight / 2, w, buttonHeight, TRUE);
     }
-    v.toolbarTop = y;
-    y += v.Px(kToolbar) + v.Px(4);
-    v.card = {area.left, y, area.right, area.bottom};
+}
+
+void MessagesView::Layout(const RECT& area) {
+    Impl& v = *impl_;
+    v.area = area;
     int width = area.right - area.left;
-    // the panes: the folders and the list keep their widths while the reading pane has room, then give it up
-    int folderWidth = v.Px(kFolderWidth), listWidth = v.Px(kListWidth);
-    int reader = width - folderWidth - listWidth;
-    if (reader < v.Px(360)) {
-        int short_ = v.Px(360) - reader;
-        int fromFolders = std::min(short_ / 2, folderWidth - v.Px(150));
-        int fromList = std::min(short_ - fromFolders, listWidth - v.Px(230));
-        folderWidth -= fromFolders;
-        listWidth -= fromList;
+    v.UpdateTier(width);
+    v.card = area;
+    std::string pane = v.ReadingPane();
+    bool folded = !v.FolderPane();
+    bool listShown = !v.focus && !(v.tier == Impl::Tier::Narrow && v.narrowReader);
+    bool readerShown = v.ReaderShown();
+    // the folders: a pane of their width, or folded into the picker over the list
+    int folderWidth = folded ? 0 : v.Px(std::clamp(g_place.folderWidth, kFolderMin, kFolderMax));
+    RECT rest = {area.left + folderWidth, area.top, area.right, area.bottom};
+    v.folderPane = {area.left, area.top, area.left + folderWidth, area.bottom};
+    v.listPane = v.readerPane = {};
+    if (v.focus || (v.tier == Impl::Tier::Narrow && v.narrowReader)) {
+        // the reading pane takes the whole width
+        v.readerPane = area;
+    } else if (v.tier == Impl::Tier::Narrow || !readerShown) {
+        v.listPane = rest;
+    } else if (pane == "bottom") {
+        // the list over the reading pane, at the height the divider left (40 percent at first)
+        int restHeight = rest.bottom - rest.top;
+        int listHeight = g_place.listHeight > 0 ? v.Px(g_place.listHeight) : restHeight * 2 / 5;
+        listHeight = std::clamp(listHeight, std::min(v.Px(200), restHeight / 2), std::max(v.Px(200), restHeight - v.Px(200)));
+        v.listPane = {rest.left, rest.top, rest.right, rest.top + listHeight};
+        v.readerPane = {rest.left, v.listPane.bottom, rest.right, rest.bottom};
+    } else {
+        // the list at its width, the reading pane the rest (at least 420 pixels, which the list and then the folders
+        // give up)
+        int listWidth = v.tier == Impl::Tier::Middle ? v.Px(kMiddleListWidth) : v.Px(std::clamp(g_place.listWidth, kListMin, kListMax));
+        int restWidth = rest.right - rest.left;
+        if (restWidth - listWidth < v.Px(kReaderMin)) {
+            listWidth = std::max(v.Px(kListMin), restWidth - v.Px(kReaderMin));
+        }
+        v.listPane = {rest.left, rest.top, rest.left + listWidth, rest.bottom};
+        v.readerPane = {v.listPane.right, rest.top, rest.right, rest.bottom};
     }
-    v.folderPane = {area.left, y, area.left + folderWidth, area.bottom};
-    v.listPane = {v.folderPane.right, y, v.folderPane.right + listWidth, area.bottom};
-    v.readerPane = {v.listPane.right, y, area.right, area.bottom};
-    if (width - folderWidth - listWidth < v.Px(300)) {
-        // too narrow for three panes side by side: the reading pane under the list, as Outlook's "Bottom"
-        listWidth = width - folderWidth;
-        int listHeight = std::max<int>(v.Px(230), (area.bottom - y) / 2);
-        v.listPane = {v.folderPane.right, y, area.right, std::min<int>(area.bottom, y + listHeight)};
-        v.readerPane = {v.folderPane.right, v.listPane.bottom, area.right, area.bottom};
+    // the folder panel: the pane, or the flyout under the picker, or nothing
+    RECT panel = v.folderPane;
+    if (folded) {
+        int flyoutWidth = std::min<int>(v.Px(kFlyoutWidth), width);
+        v.flyoutRect = {v.listPane.left + v.Px(8), v.listPane.top + v.Px(44), v.listPane.left + v.Px(8) + flyoutWidth,
+                        v.listPane.top + v.Px(44) + std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52))};
+        panel = v.flyoutRect;
     }
-    // the folders: the account over them
-    MoveWindow(v.account, v.folderPane.left + v.Px(10), y + v.Px(10), folderWidth - v.Px(20), v.Px(300), TRUE);
-    MoveWindow(v.folders, v.folderPane.left + 1, y + v.Px(50), folderWidth - 2, area.bottom - y - v.Px(51), TRUE);
-    // the list: the folder's name and counts, the search and the order, the rows
-    MoveWindow(v.title, v.listPane.left + v.Px(16), y + v.Px(12), listWidth - v.Px(28), v.Px(22), TRUE);
-    int sortWidth = std::max(ui::ButtonWidth(v.sort), v.Px(112));
-    MoveWindow(v.sort, v.listPane.right - v.Px(8) - sortWidth + ring, y + v.Px(40), sortWidth, buttonHeight, TRUE);
-    MoveWindow(v.search, v.listPane.left + v.Px(20), y + v.Px(40) + (buttonHeight - v.Px(20)) / 2, listWidth - sortWidth - v.Px(36), v.Px(20), TRUE);
-    MoveWindow(v.list, v.listPane.left + 1, y + v.Px(86), listWidth - 2, std::max<int>(0, v.listPane.bottom - y - v.Px(87)), TRUE);
-    v.LayoutReader();
+    bool panelShown = (!folded && listShown) || (folded && v.flyout && listShown);
+    if (folded) {
+        SetPropW(v.folderPanel, kFlyoutProp, reinterpret_cast<HANDLE>(1));
+    } else {
+        RemovePropW(v.folderPanel, kFlyoutProp);
+    }
+    SetWindowPos(v.folderPanel, panelShown && folded ? HWND_TOP : HWND_BOTTOM, panel.left, panel.top, std::max<int>(0, panel.right - panel.left),
+                 std::max<int>(0, panel.bottom - panel.top), SWP_NOACTIVATE | (panelShown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    int panelWidth = panel.right - panel.left, panelHeight = panel.bottom - panel.top;
+    MoveWindow(v.account, v.Px(10), v.Px(10), panelWidth - v.Px(20), v.Px(300), TRUE);
+    MoveWindow(v.folders, 1, v.Px(50), panelWidth - 2, std::max<int>(0, panelHeight - v.Px(51)), TRUE);
+    InvalidateRect(v.folderPanel, nullptr, TRUE);
+    v.UpdatePicker();
+    v.LayoutList(listShown && v.listPane.right > v.listPane.left, folded);
+    v.Arrange();
 }
 
 void MessagesView::Paint(look::Canvas& canvas) {
     Impl& v = *impl_;
     // the lines between the panes, and under the reading pane's header
     COLORREF line = look::Color(look::Role::CardStroke);
-    canvas.Fill({v.folderPane.right, v.card.top + 1, v.folderPane.right + 1, v.card.bottom - 1}, look::Argb(255, line));
-    if (v.readerPane.top > v.listPane.top) {
+    if (v.folderPane.right > v.folderPane.left) {
+        canvas.Fill({v.folderPane.right, v.card.top + 1, v.folderPane.right + 1, v.card.bottom - 1}, look::Argb(255, line));
+    }
+    if (v.readerPane.top > v.listPane.top && v.listPane.bottom == v.readerPane.top) {
         // the reading pane under the list
         canvas.Fill({v.readerPane.left + 1, v.readerPane.top, v.readerPane.right - 1, v.readerPane.top + 1}, look::Argb(255, line));
-    } else {
+    } else if (v.listPane.right > v.listPane.left && v.readerPane.right > v.readerPane.left) {
         canvas.Fill({v.listPane.right, v.card.top + 1, v.listPane.right + 1, v.card.bottom - 1}, look::Argb(255, line));
     }
     if (v.message.is_object()) {
@@ -1877,6 +2450,10 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
         impl_->DrawMessage(item);
         return true;
     }
+    if (item.CtlID == IDC_MSG_PARTS) {
+        DrawPart(item, impl_->partsMode, impl_->fonts.text);
+        return true;
+    }
     if (item.CtlID == IDC_MSG_DETAILS) {
         FillRect(item.hDC, &item.rcItem, look::Brush(look::Role::Card));
         impl_->DrawDetails(item.hDC, item.rcItem);
@@ -1885,7 +2462,11 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
     return false;
 }
 
-bool MessagesView::Notify(NMHDR*, LRESULT&) {
+bool MessagesView::Notify(NMHDR* header, LRESULT& result) {
+    Impl& v = *impl_;
+    if (header->code == NM_CUSTOMDRAW && (header->hwndFrom == v.parts || header->hwndFrom == v.headers)) {
+        return look::ListCustomDraw(header->hwndFrom, reinterpret_cast<NMLVCUSTOMDRAW*>(header), result);
+    }
     return false;
 }
 
@@ -1911,6 +2492,9 @@ bool MessagesView::Command(int id, int code) {
         case IDC_MSG_LIST:
             if (code == LBN_SELCHANGE) {
                 v.SelectionChanged();
+            } else if (code == LBN_DBLCLK) {
+                // a double click focuses on the message
+                v.EnterFocus();
             }
             return true;
         case IDC_MSG_SEARCH:
@@ -1921,7 +2505,7 @@ bool MessagesView::Command(int id, int code) {
             return true;
     }
     if (code != BN_CLICKED) {
-        return id >= IDC_MSG_COPY_ICON && id <= IDC_MSG_SAVE_ALL;
+        return id >= IDC_MSG_COPY_ICON && id <= IDC_MSG_WRAP;
     }
     switch (id) {
         case IDC_MSG_SORT:
@@ -1967,6 +2551,27 @@ bool MessagesView::Command(int id, int code) {
         case IDC_MSG_COPY_LIST:
         case IDC_MSG_COPY_ICON:
             v.CopyBodystructure();
+            return true;
+        case IDC_MSG_PICKER:
+            v.OpenFlyout(!v.flyout);
+            return true;
+        case IDC_MSG_BACK:
+            v.LeaveFocus();
+            return true;
+        case IDC_MSG_PREV:
+        case IDC_MSG_NEXT:
+            v.Step(id == IDC_MSG_PREV ? -1 : 1);
+            return true;
+        case IDC_MSG_FOCUS:
+            if (v.focus) {
+                v.LeaveFocus();
+            } else {
+                v.EnterFocus();
+            }
+            return true;
+        case IDC_MSG_WRAP:
+            g_place.wrapSource = SendMessageW(v.wrap, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            v.ShowDocument();
             return true;
         case IDC_MSG_PICTURES:
             v.ShowPictures();

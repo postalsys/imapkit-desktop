@@ -98,8 +98,10 @@ void Decorate() {
 void Layout() {
     RECT client;
     GetClientRect(g_main, &client);
-    // the compact sidebar below 1000 pixels, as NavigationView
-    if (g_sidebar.SetCompact(client.right < Px(1000))) {
+    // the 48 pixel rail below a window of 1008 pixels, as NavigationView's Auto mode
+    RECT window;
+    GetWindowRect(g_main, &window);
+    if (g_sidebar.SetCompact(window.right - window.left < Px(1008))) {
         Decorate();
     }
     int sidebar = Sidebar::Width(g_dpi), radius = LayerRadius();
@@ -176,14 +178,21 @@ void RefreshOverview() {
         return;
     }
     std::string fingerprint = g_state.draft.dump() + g_state.config.dump() + std::to_string(static_cast<int>(g_state.server)) + Narrow(g_state.detail) +
-                              Narrow(g_state.restUrl);
+                              Narrow(g_state.restUrl) + "|" + g_state.overviewAccount;
     if (fingerprint == g_overviewFor) {
         return;
     }
     g_overviewFor = fingerprint;
     g_overviewRequests.Run([](std::function<void()> done) {
         json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
+        if (!g_state.overviewAccount.empty()) {
+            params["account"] = g_state.overviewAccount;
+        }
         TheSidecar().Call("overview", params, [done](const json& result, const std::string& error) {
+            // the account picked went away: the first one again
+            if (error.empty() && !g_state.overviewAccount.empty() && JsonString(result, "account") != g_state.overviewAccount) {
+                g_state.overviewAccount.clear();
+            }
             if (error.empty() && result != g_state.overview) {
                 g_state.overview = result;
                 g_section.Refresh();
@@ -452,6 +461,19 @@ void Run(gen::Command command) {
             break;
         case gen::Command::MessagesAsSent:
             SetPreferences({{"messagesAsSent", !g_state.preferences.value("messagesAsSent", false)}});
+            break;
+        case gen::Command::ReadingPaneRight:
+        case gen::Command::ReadingPaneBottom:
+        case gen::Command::ReadingPaneOff:
+            SetPreferences({{"readingPane", Info(command).checkValue}});
+            break;
+        case gen::Command::ShowFolders:
+            SetPreferences({{"showFolders", !g_state.preferences.value("showFolders", true)}});
+            break;
+        case gen::Command::FocusMessage:
+            // Messages opens the selected message in focus mode
+            ShowSection(gen::Section::Messages);
+            MessagesFocus();
             break;
         case gen::Command::CheckUpdates:
             CheckForUpdates(g_main);
@@ -732,9 +754,9 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             OnDpiChanged(hwnd, HIWORD(wParam), *reinterpret_cast<RECT*>(lParam));
             return 0;
         case WM_GETMINMAXINFO: {
-            // the sidebar's rows fit without scrolling
+            // 720 by 500 at the least (the sidebar's rows scroll in a lower window)
             UINT dpi = GetDpiForWindow(hwnd);
-            RECT least = {0, 0, look::Scale(760, dpi), Sidebar::Height(dpi)};
+            RECT least = {0, 0, look::Scale(720, dpi), look::Scale(500, dpi)};
             AdjustWindowRectExForDpi(&least, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
             info->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
@@ -896,6 +918,11 @@ void DiscardChanges() {
     StateChanged();
 }
 
+void SetOverviewAccount(const std::string& user) {
+    g_state.overviewAccount = user;
+    RefreshOverview();
+}
+
 void RunCommand(gen::Command command) {
     Run(command);
 }
@@ -957,7 +984,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HWND hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kMainClass, gen::words::AppName, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, BuildMenu(), instance, nullptr);
     UINT dpi = GetDpiForWindow(hwnd);
-    RECT frame = {0, 0, look::Scale(1040, dpi), look::Scale(700, dpi)};
+    // 1280 by 800 where that is at most 85 percent of the screen's work area, else 1040 by 700
+    MONITORINFO screen = {sizeof(screen)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &screen);
+    int roomWidth = (screen.rcWork.right - screen.rcWork.left) * 85 / 100, roomHeight = (screen.rcWork.bottom - screen.rcWork.top) * 85 / 100;
+    bool large = look::Scale(1280, dpi) <= roomWidth && look::Scale(800, dpi) <= roomHeight;
+    RECT frame = {0, 0, look::Scale(large ? 1280 : 1040, dpi), look::Scale(large ? 800 : 700, dpi)};
     AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, WS_EX_CONTROLPARENT, dpi);
     SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
