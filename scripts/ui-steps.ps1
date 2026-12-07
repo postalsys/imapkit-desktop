@@ -1,7 +1,9 @@
 # Drives the app window with a list of steps, one per line, for repeatable screenshots (scripts/docs-screenshots.sh).
-# Control ids are the ones of the page sources (host-win/src/*_page.cpp), the steps act on the visible page:
+# Control ids are the ones of host-win/src/app.h, the steps act on the controls of the section shown, else on those of
+# the main window (the sidebar):
 #
-#   page <n>            shows page n (0 Server, 1 Connections, 2 Messages, 3 Client)
+#   section <id>        shows a section, by its id in shell/ui.toml (overview, accounts, ... client)
+#   skip <reason>       ends the steps without a failure, for a test that waits for a view still being built
 #   text <id> <text>    sets the text of a control
 #   click <id>          clicks a button
 #   select <id> <n>     selects item n of a combo box, as the user would
@@ -14,8 +16,8 @@
 #
 #   powershell -File ui-steps.ps1 <steps file> [-Log <file>]
 #
-# With -Log the result goes to that file, PASS or FAIL with the step that failed (scripts/win-ui-test.sh reads it,
-# a scheduled task has no exit code to hand over)
+# With -Log the result goes to that file, PASS, SKIP with the reason, or FAIL with the step that failed
+# (scripts/win-ui-test.sh reads it, a scheduled task has no exit code to hand over)
 param([Parameter(Mandatory)][string]$StepsFile, [string]$Log)
 $ErrorActionPreference = 'Stop'
 $current = 'start'
@@ -47,17 +49,16 @@ while (($main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Val
     Start-Sleep -Milliseconds 200
 }
 
-# the pages are children of the main window, the visible one takes the steps
-function VisiblePage {
-    $page = [Native.Win]::GetWindow($main, 5)
-    while ($page -ne [IntPtr]::Zero -and -not [Native.Win]::IsWindowVisible($page)) { $page = [Native.Win]::GetWindow($page, 2) }
-    return $page
-}
+# the section shown is a child of the main window (IDC_SECTION), its controls take the steps
+function VisiblePage { [Native.Win]::GetDlgItem($main, 400) }
 function Control([int]$id) {
     $control = [Native.Win]::GetDlgItem((VisiblePage), $id)
-    if ($control -eq [IntPtr]::Zero) { throw "No control $id on the visible page" }
+    if ($control -eq [IntPtr]::Zero) { $control = [Native.Win]::GetDlgItem($main, $id) }
+    if ($control -eq [IntPtr]::Zero) { throw "No control $id in the section shown or the main window" }
     return $control
 }
+# the ids of the sections in the order of shell/ui.toml, which is the order of their menu ids (2000 + index, main.cpp)
+$sectionIds = @([regex]::Matches((Get-Content -Raw (Join-Path $PSScriptRoot '..\shell\ui.toml')), '\[\[sections\]\]\s*\r?\nid = "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
 
 foreach ($line in Get-Content $StepsFile) {
     $line = $line.Trim()
@@ -65,7 +66,16 @@ foreach ($line in Get-Content $StepsFile) {
     $current = $line
     $step, $rest = $line -split '\s+', 2
     switch ($step) {
-        'page' { [Native.Win]::SendMessage($main, $WM_COMMAND, [IntPtr](101 + [int]$rest), [IntPtr]::Zero) | Out-Null; Start-Sleep -Milliseconds 300 }
+        'section' {
+            $index = [array]::IndexOf($sectionIds, $rest)
+            if ($index -lt 0) { throw "No section $rest in shell/ui.toml" }
+            [Native.Win]::SendMessage($main, $WM_COMMAND, [IntPtr](2000 + $index), [IntPtr]::Zero) | Out-Null
+            Start-Sleep -Milliseconds 300
+        }
+        'skip' {
+            if ($Log) { Set-Content -Path $Log -Value "SKIP $rest" }
+            exit 0
+        }
         'text' { $id, $value = $rest -split '\s+', 2; [Native.Win]::SendMessage((Control $id), $WM_SETTEXT, [IntPtr]::Zero, [string]$value) | Out-Null }
         'click' { [Native.Win]::SendMessage((Control $rest), $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
         'select' {

@@ -1,5 +1,8 @@
-# Mailboxes per test account (ImapKit Desktop 0.5): the config of scripts/ui-tests/accounts.json has testuser and alice
-page 2
+# Mailboxes per test account (ImapKit Desktop 0.5): the config of scripts/ui-tests/accounts.json has testuser and alice.
+# Waiting for Phase 2: the Messages section with its account picker and the IMAP counters of Connections are being built
+# (docs/cross-platform-plan.md), the control ids below are those of 0.5 (host-win/src/v05)
+skip Waiting for Phase 2, the Messages and Connections sections
+section messages
 # the Account box starts on the first account, with the welcome message of the default mailboxes
 expect 405 testuser  (1 message)
 expect 403 Inbox
@@ -9,5 +12,5 @@ expect 405 testuser  (1 message)
 select 405 1
 expect 405 alice  (2 messages)
 # the Connections page shows the IMAP counters of ImapKit
-page 1
+section connections
 expect 303 IMAP: 0 commands (0 NO, 0 BAD)

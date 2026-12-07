@@ -42,7 +42,7 @@ scripts\win-package.cmd    :: dist\ImapKitDesktop with the exe, the sidecar and 
 
 The installer is built from the Mac with `scripts/build-installer.sh`: it builds and stages the app on the Windows build machine (`WIN_HOST` and `WIN_DIR`, see `scripts/win-env.sh`), copies the staging folder back, signs the exe with Azure Artifact Signing (`scripts/sign-win.sh`, the same setup as EmailEngine releases, enabled by `SIGN_WIN_ACCOUNT` and `SIGN_WIN_PROFILE`), and builds `dist/ImapKitDesktop-Setup.exe` with NSIS (`brew install makensis`), signing the uninstaller and the setup on the way. The version comes from `package.json`; `sidecar/package.json` has to match it.
 
-`scripts/win-run.sh` starts a development build on the desktop of the build machine and `scripts/win-screenshot.sh out.png` takes a screenshot of it (`PAGE=0|1|2|3` picks the page).
+`scripts/win-run.sh` starts a development build on the desktop of the build machine and `scripts/win-screenshot.sh out.png` takes a screenshot of it (`PAGE=0|1|2|3` picks Overview, Connections, Messages or Client).
 
 The screenshots of the [imapkit.com page](https://imapkit.com/docs/apps/desktop-windows) come from `scripts/docs-screenshots.sh`, which writes them into `../imapkit/docs/static/img/desktop`. It runs the app with `--data-dir` on the fixed demo data of `scripts/screenshots/demo` (made by `scripts/screenshots/make-demo.mjs`) and drives it with `scripts/ui-steps.ps1`, so every run gives the same pictures; edit the steps in the script to change them. It needs an active desktop session on the build machine.
 
@@ -64,13 +64,18 @@ cd sidecar && npm install && npm test
 
 The tests run the sidecar over stdio and talk to it with Nodemailer and ImapFlow. `scripts/smoke-client.mjs` does the same against a running app.
 
-GUI tests drive the built app on the Windows build machine (`scripts/win-build.sh` first, a logged in and unlocked desktop session there):
+`scripts/win-build.cmd` also runs the unit test of the Windows look's colors (`host-win/tests/look_test.cpp`).
+
+GUI tests drive the built app on the Windows build machine (`scripts/win-build.sh` first, a logged in and unlocked desktop session there at 100 percent scaling):
 
 ```
+scripts/win-ui-e2e.sh
 scripts/win-ui-test.sh accounts
 ```
 
-A test is a pair of files in `scripts/ui-tests`: `<name>.json`, the settings the app starts with in a throwaway data directory (the user's own data on that machine is not touched), and `<name>.steps`, the steps of `scripts/ui-steps.ps1` (`page`, `select`, `click`, `text`, `keys`, `smtp`, `wait` and `expect <control id> <text>`, which fails unless the text of the control contains the text). The script prints `PASS` or the step that failed, with the text the control had, and exits non-zero on a failure. `accounts` checks the mailboxes per test account: the Account box, incoming mail for one account, the IMAP counters.
+`scripts/win-ui-e2e.sh` runs `scripts/ui-e2e.ps1` there (it also runs on its own on any Windows desktop): the app starts with a throwaway data directory on free ports, once light and once dark (`preferences.json`), the test checks the sidebar, clicks every section, the menus, the keys (Ctrl+1 to Ctrl+4, the arrows, F6), Stop and Start, and copies a picture of the window for each into `build/ui-e2e-win` (`win-<light|dark>-<section id>.png`, `win-light-stopped.png`, the menus and the focus).
+
+A test is a pair of files in `scripts/ui-tests`: `<name>.json`, the settings the app starts with in a throwaway data directory (the user's own data on that machine is not touched), and `<name>.steps`, the steps of `scripts/ui-steps.ps1` (`section`, `skip`, `select`, `click`, `text`, `keys`, `smtp`, `wait` and `expect <control id> <text>`, which fails unless the text of the control contains the text). The script prints `PASS` or the step that failed, with the text the control had, and exits non-zero on a failure. `accounts` checks the mailboxes per test account: the Account box, incoming mail for one account, the IMAP counters; it waits for the Messages and Connections sections of Phase 2 and skips itself until then.
 
 ## License
 
