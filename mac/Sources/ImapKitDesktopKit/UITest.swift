@@ -363,6 +363,7 @@ final class UITest {
         await open(welcome)
         await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
         check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
+        check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line beside the list")
         await shot(window, "mac-light-messages-reading")
 
         let remote = "Remote pictures"
@@ -478,6 +479,11 @@ final class UITest {
         check(text(in: view.reader.view).contains { $0.contains(" of \(view.rows.count)") }, "the bar says which message of how many")
         check(text(in: view.reader.view).contains { $0.contains("mock@imapkit.local") }, "the header shows the sender's address")
         check(abs(app.mainWindow.sidebar.view.frame.width - 220) < 2, "focus mode leaves the sidebar at 220 points")
+        check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line in focus mode")
+        let step = { (label: String) in self.views(NSButton.self, in: view.reader.view).first { $0.accessibilityLabel() == label }?.isEnabled }
+        let index = view.selectedUids.first.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? -1
+        check(step("Previous message") == (index > 0) && step("Next message") == (index < view.rows.count - 1),
+              "focus mode steps only within the list (\(index + 1) of \(view.rows.count))")
         await shot(window, "mac-light-messages-focus")
         view.goBack()
         await wait("Esc leaves focus mode") { !view.layout.focus }
@@ -563,17 +569,27 @@ final class UITest {
         }
         if let toggle {
             click(toggle)
-            await wait("the sidebar button hides the sidebar") { !app.mainWindow.sidebarShown }
+            // until the animation is over, its end would undo a quick second click
+            await wait("the sidebar button hides the sidebar") { !app.mainWindow.sidebarShown && app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
             validate(menuItem)
             check(menuItem?.title == "Show Sidebar", "View says Show Sidebar while it is hidden")
             click(toggle)
-            await wait("the sidebar button shows it again") { app.mainWindow.sidebarShown }
+            await wait("the sidebar button shows it again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
             validate(menuItem)
             check(menuItem?.title == "Hide Sidebar", "View says Hide Sidebar while it shows")
         }
         window.setContentSize(NSSize(width: 1040, height: 700))
         await wait("the window is back at its usual size") { abs(window.frame.width - 1040) < 2 }
         await shot(window, "mac-light-sidebar-back")
+        check(app.mainWindow.sidebarShown, "the sidebar stays shown")
+        // with the sidebar hidden the line under the title starts at the title
+        if let toggle {
+            click(toggle)
+            await wait("the sidebar hides for the title picture") { !app.mainWindow.sidebarShown && app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+            await shot(window, "mac-light-sidebar-hidden")
+            click(toggle)
+            await wait("the sidebar shows again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+        }
     }
 
     func run() async {
