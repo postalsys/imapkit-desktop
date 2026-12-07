@@ -9,11 +9,14 @@ mod connections;
 mod e2e;
 mod forms;
 mod keys;
+mod mail;
+mod messages;
 mod rows;
 mod sections;
 mod shortcuts;
 mod sidecar;
 mod state;
+mod web;
 mod window;
 
 // the sections, commands and words of shell/ui.toml (scripts/gen-shells.mjs)

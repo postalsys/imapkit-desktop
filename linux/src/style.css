@@ -107,3 +107,20 @@ row.conflict .subtitle {
 .dialog-error {
     margin: 0 6px;
 }
+
+/* Messages: unread messages in bold, the unread dot in the accent color, the flag in yellow */
+.message-list label.unread {
+    font-weight: bold;
+}
+
+.message-list .unread-dot {
+    color: var(--accent-color);
+}
+
+.message-list .flag-star {
+    color: var(--warning-color);
+}
+
+.folder-pane {
+    background-color: var(--sidebar-bg-color);
+}

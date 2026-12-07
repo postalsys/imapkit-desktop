@@ -9,6 +9,9 @@ out=$2
 mkdir -p "$out"
 export IMAPKIT_DESKTOP_RESOURCES="$build/usr/lib/imapkit-desktop"
 export GSK_RENDERER=cairo
+# WebKit's web process sandbox (bubblewrap) needs user namespaces, which a container does not give: it is off
+# for the test only
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 export LIBGL_ALWAYS_SOFTWARE=1
 export NO_AT_BRIDGE=1
 export GTK_A11Y=none
