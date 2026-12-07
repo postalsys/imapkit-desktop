@@ -403,6 +403,13 @@ pub mod words {
     pub const STRUCTURE_PROBLEMS_TITLE: &str = "Problems";
     pub const PROBLEM_INFO: &str = "Info";
     pub const PROBLEM_WARNING: &str = "Warning";
+    pub const PROBLEMS_WARNING_ONE: &str = "1 warning";
+    pub const PROBLEMS_WARNINGS: &str = "{n} warnings";
+    pub const PROBLEMS_INFO_ONE: &str = "1 info";
+    pub const PROBLEMS_INFOS: &str = "{n} info";
+    pub const PROBLEMS_NONE: &str = "No problems";
+    pub const INSPECTOR_CAPTION: &str = "{fetch}, {size}, {type}";
+    pub const INSPECTOR_IMAGE_SIZE: &str = "{width} \u{d7} {height} px";
     pub const STRUCTURE_FILTER: &str = "Filter by type, file name or Content-ID";
     pub const STRUCTURE_NO_PART: &str = "Select a part to see its content.";
     pub const STRUCTURE_NO_MATCH: &str = "No parts match the filter.";

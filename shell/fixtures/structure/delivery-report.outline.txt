@@ -1,5 +1,5 @@
 - | 0 | multipart/report | - | - | - | boundary d | -
 1 | 1 | text/plain | 7bit | 58 | 0 | charset us-ascii | -
 2 | 1 | message/delivery-status | 7bit | 159 | - | - | -
-3 | 1 | message/rfc822 | 7bit | 163 | 6 | - | -
+3 | 1 | message/rfc822 | 7bit | 163 | 6 | “Hello”, from sender@example.com | -
 3.1 | 2 | text/plain | 7bit | 23 | 0 | - | no_charset

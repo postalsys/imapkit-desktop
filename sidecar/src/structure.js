@@ -149,6 +149,19 @@ function addressLine(list) {
  * @param {Array} envelope The ENVELOPE of the list
  * @return {Array} `[{ field, label, value }]` in the order of the ENVELOPE, value null for NIL
  */
+/**
+ * The short line of an embedded message: its subject in quotes and its sender, `"Fwd: Hi", from Alice <a@b.c>`
+ *
+ * @param {Array} fields The envelope fields of envelopeFields()
+ * @return {String} the line, empty when the envelope has neither
+ */
+export function envelopeSummary(fields) {
+    const value = name => (fields.find(field => field.field === name) || {}).value;
+    const subject = value('subject');
+    const from = value('from');
+    return [subject && `“${subject}”`, from && `from ${from}`].filter(Boolean).join(', ');
+}
+
 export function envelopeFields(envelope) {
     return ENVELOPE_FIELDS.map(([field, label], index) => {
         const value = envelope[index];
@@ -272,6 +285,10 @@ export function analyze(raw) {
             parent: context.parent,
             parts: null
         };
+        // an embedded message says what it is in its details: its subject and sender, as the envelope rows below it
+        if (described.envelope) {
+            described.details = [envelopeSummary(described.envelope), described.details].filter(Boolean).join(', ');
+        }
         parts.push(described);
         if (Array.isArray(part.parts)) {
             const message = part.type === 'message/rfc822';
