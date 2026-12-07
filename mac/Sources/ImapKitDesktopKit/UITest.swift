@@ -831,14 +831,14 @@ final class UITest {
             let pixel = rep.colorAt(x: Int(span.midX * scale), y: Int(span.midY * scale))?.usingColorSpace(.sRGB)
             var accent: NSColor?
             ruler.effectiveAppearance.performAsCurrentDrawingAppearance { accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) }
+            // the accent's hue, strongly colored: not the separator's gray nor the background (the picture's color space and
+            // the display's own adjustments shift the exact components)
             var near = false
             if let pixel, let accent {
-                let red = abs(accent.redComponent - pixel.redComponent)
-                let green = abs(accent.greenComponent - pixel.greenComponent)
-                let blue = abs(accent.blueComponent - pixel.blueComponent)
-                near = red + green + blue < 0.25
+                near = pixel.saturationComponent > 0.4 && abs(pixel.hueComponent - accent.hueComponent) < 0.06
             }
-            check(span.height > 20 && near, "the selected part's lines have the accent bar in the gutter")
+            check(span.height > 20 && near, "the selected part's lines have the accent bar in the gutter"
+                  + (span.height > 20 && near ? "" : ": span \(span), pixel \(String(describing: pixel)), accent \(String(describing: accent))"))
         } else {
             check(false, "the selected part has a span in the gutter")
         }
@@ -933,9 +933,12 @@ final class UITest {
         await pause(0.3)
         // every row is as tall as its wrapped details need, at the width it has
         let table = structure.outline.table
+        // the rows as laid out: the table's own row rectangles and the cells after a layout pass
+        window.layoutIfNeeded()
         let clipped = (0..<table.numberOfRows).compactMap { row -> String? in
-            guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? StructureRowCell, cell.neededHeight > cell.bounds.height + 0.5 else { return nil }
-            return "row \(row): \(cell.bounds.width) x \(cell.bounds.height), needs \(cell.neededHeight), metrics width \(structure.outline.metrics.width), column \(table.tableColumns[0].width), table \(table.frame.width), clip \(table.enclosingScrollView?.contentView.bounds.width ?? 0)"
+            guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? StructureRowCell,
+                  cell.neededHeight > min(cell.bounds.height, table.rect(ofRow: row).height) + 0.5 else { return nil }
+            return "row \(row): \(cell.bounds.width) x \(cell.bounds.height) (row \(table.rect(ofRow: row).height)), needs \(cell.neededHeight), metrics width \(structure.outline.metrics.width), column \(table.tableColumns[0].width), table \(table.frame.width), clip \(table.enclosingScrollView?.contentView.bounds.width ?? 0)"
         }
         check(clipped.isEmpty, "every row's details fit inside the row in the narrow layout" + (clipped.isEmpty ? "" : ": " + clipped.joined(separator: "; ")))
         await pause(0.3)

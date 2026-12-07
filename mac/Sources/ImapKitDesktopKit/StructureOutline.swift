@@ -161,9 +161,19 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         metrics = OutlineMetrics(document, width: width)
         table.tableColumns.first?.width = width
         // the wrapped details change the rows' heights with the width
-        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+        noteHeights()
         for row in 0..<rows.count {
             (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? StructureRowCell)?.metrics = metrics
+        }
+    }
+
+    /// The rows take their new heights at once: NSTableView animates a height change by default, and while it runs
+    /// the rows are between their old and new sizes, a row too short for its details (as a slower Mac shows)
+    private func noteHeights() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         }
     }
 
@@ -186,7 +196,7 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         table.reloadData()
         // the heights follow the wrapped details at this width
         heightsWidth = metrics.width
-        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+        noteHeights()
         emptyLabel.isHidden = !rows.isEmpty
         syncSelection()
     }
