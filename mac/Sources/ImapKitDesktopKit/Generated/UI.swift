@@ -333,6 +333,8 @@ public enum Words {
     public static let showInStructure = "Show in Structure"
     public static let closeInspector = "Close the inspector"
     public static let structureProblemsTitle = "Problems"
+    public static let showProblems = "Show problems"
+    public static let messageBody = "message body"
     public static let problemInfo = "Info"
     public static let problemWarning = "Warning"
     public static let problemsWarningOne = "1 warning"

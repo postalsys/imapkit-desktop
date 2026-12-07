@@ -145,9 +145,9 @@ describe('sidecar features', () => {
             [...sorted.map(message => message.subject)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'accent' }))
         );
         await assert.rejects(sidecar.call('messages', { path: 'Junk', sort: 'colour' }), /Unknown sort colour/);
-        const { bodystructure, structure, flat, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
+        const { bodystructure, flat, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
         assert.match(bodystructure, /^\("TEXT" "PLAIN"/);
-        assert.deepStrictEqual([structure.part, structure.type, structure.lines, structure.depth], ['1', 'text/plain', 1, 0]);
+        assert.deepStrictEqual([flat[0].part, flat[0].type, flat[0].lines, flat[0].depth], ['1', 'text/plain', 1, 0]);
         assert.deepStrictEqual(
             flat.map(part => [part.part, part.depth, part.type]),
             [['1', 0, 'text/plain']]

@@ -14,7 +14,7 @@ Messages > Structure shows a message the way IMAP describes it to a client. Toda
 3. **Inlay hints in Wire, on by default, with a toggle.** The positional fields get dim labels before their values (`size: 15`, `lines: 1`, `encoding: "BASE64"`, `md5:`, `disposition:`, `language:`, `location:`). The toggle sits in the editor bar and is remembered. Copy always copies the plain list, without the hints.
 4. **Each shell builds the editor itself**, natively: NSTextView or NSOutlineView on the Mac, GtkTextView or GtkListView on Linux, and the Windows 11 look controls with DirectWrite on Windows. What keeps the three in step:
     - The sidecar sends the structure already parsed, as data, so no shell parses IMAP.
-    - The palette, the hint names and the words come from the shared tables.
+    - The palette, the hint names and the words come from the shared tables; the text composed from them (Wire lines, the spoken labels, the problem words, the inspector caption) comes from the sidecar, which reads the same tables.
     - A shared set of fixture messages has golden expectations that each shell's tests check.
 5. **The inspector sits under the editor.** It is resizable and can be closed, and its height is remembered. For the selected part it shows:
     - its FETCH names with Copy;
@@ -52,7 +52,7 @@ UID FETCH 12 (BODY.PEEK[1.2.2])                                     [Copy]
 [Raw] [Decoded]   (the picture, 1 x 1 px, 67 bytes decoded)
 ```
 
-Wire mode, hints on (dim labels):
+Wire mode, hints on (dim labels). The sidecar lays the lines out (`wireLines`, docs/protocol.md), the shells draw them:
 
 ```
       (
@@ -61,12 +61,15 @@ Wire mode, hints on (dim labels):
            encoding: "QUOTED-PRINTABLE" size: 15 lines: 1 md5: NIL disposition: NIL language: NIL)
 1.2       (
 1.2.1       ("TEXT" "HTML" ...)
-1.2.2       ("IMAGE" "PNG" NIL "<logo@x>" NIL "BASE64" 12 NIL ("INLINE" ("FILENAME" "logo.png")) NIL)
-          "RELATED" ("BOUNDARY" "r") NIL NIL)
-        "ALTERNATIVE" ("BOUNDARY" "a") NIL NIL)
+1.2.2       ("IMAGE" "PNG" params: NIL id: "<logo@x>" description: NIL encoding: "BASE64" size: 12 md5: NIL disposition: ("INLINE" ("FILENAME" "logo.png")) language: NIL)
+            "RELATED" ("BOUNDARY" "r") disposition: NIL language: NIL)
+          "ALTERNATIVE" ("BOUNDARY" "a") disposition: NIL language: NIL)
 2       ("APPLICATION" "PDF" ...)
-3       ("MESSAGE" "RFC822" ... envelope: (...) body: ("TEXT" "PLAIN" ...) lines: 5 ...)
-      "MIXED" ("BOUNDARY" "m") NIL NIL)
+3       ("MESSAGE" "RFC822" params: NIL ... size: 81
+          envelope: (...)
+          body: ("TEXT" "PLAIN" ...)
+          lines: 5 md5: NIL disposition: NIL language: NIL)
+        "MIXED" ("BOUNDARY" "m") disposition: NIL language: NIL)
 ```
 
 ## The gutter
@@ -97,11 +100,13 @@ The values are a starting point. The UX review checks contrast on all three plat
 
 ## Sidecar
 
-- `messageStructure` already gives `bodystructure` (the wire string), `structure` (the tree) and `headers`. It will also give:
+- `messageStructure` gives `bodystructure` (the wire string), the parts as a `flat` list in tree order and `headers`, and:
     - `list`: the BODYSTRUCTURE as nested JSON (strings, numbers, null, arrays), so that no shell parses IMAP;
-    - per part, its `fetch` names (`BODY[1.2]`, `BODY[1.2.MIME]`; for message parts `HEADER` and `TEXT`), its `cid` references, its `envelope` (message parts) and its `problems`;
+    - `wireLines`: Wire mode laid out, lines of colored pieces with the hints, so every shell draws the same;
+    - per part, its `fetch` names (`BODY[1.2]`, `BODY[1.2.MIME]`; for message parts `HEADER` and `TEXT`), its `cid` references, its `envelope` (message parts), its `problems` with their words, its place in the tree (`parent`, `children`, `end`), its `share` of the size and the `label` screen readers say;
+    - `totalSize` and `problemCounts`, for the size bars and the count of the Problems lane;
     - `uid` and `mailbox`, for the ready command.
-- New `messagePart { path, uid, part, decoded }` returns the part's content. It is capped at 1 MB with `truncated: true`. Text is decoded to UTF-8 with its charset, and an image comes back as base64 with its type. The decoding is ImapKit's own BINARY decoding, so it matches what a client gets.
+- New `messagePart { path, uid, part, decoded }` returns the part's content with the inspector's `caption`. It is capped at 1 MB with `truncated: true`. Text is decoded to UTF-8 with its charset, and an image comes back as base64 with its type. The decoding is ImapKit's own BINARY decoding, so it matches what a client gets.
 - Problems are computed once, in the sidecar, with tests:
 
 | Problem                                                            | Level   |

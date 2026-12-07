@@ -401,6 +401,8 @@ pub mod words {
     pub const SHOW_IN_STRUCTURE: &str = "Show in Structure";
     pub const CLOSE_INSPECTOR: &str = "Close the inspector";
     pub const STRUCTURE_PROBLEMS_TITLE: &str = "Problems";
+    pub const SHOW_PROBLEMS: &str = "Show problems";
+    pub const MESSAGE_BODY: &str = "message body";
     pub const PROBLEM_INFO: &str = "Info";
     pub const PROBLEM_WARNING: &str = "Warning";
     pub const PROBLEMS_WARNING_ONE: &str = "1 warning";

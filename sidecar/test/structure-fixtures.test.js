@@ -59,6 +59,56 @@ describe('the Structure fixtures', () => {
         assert.deepStrictEqual([...found].sort(), Object.keys(STRUCTURE_PROBLEMS).sort());
     });
 
+    it('lay out in Wire lines that give the BODYSTRUCTURE back, with every part opening and closing once', async () => {
+        for (const name of names) {
+            const { wireLines, bodystructure, flat } = await messageStructure(raw(name));
+            const pieces = wireLines.flatMap(line => line.pieces);
+            assert.strictEqual(
+                pieces
+                    .filter(piece => piece.kind !== 'hint')
+                    .map(piece => piece.text)
+                    .join(''),
+                bodystructure,
+                name
+            );
+            assert.ok(
+                pieces.every(piece => piece.text && ['bracket', 'space', 'string', 'type', 'number', 'nil', 'hint'].includes(piece.kind)),
+                name
+            );
+            flat.forEach((part, index) => {
+                const own = wireLines.filter(line => line.part === index);
+                assert.strictEqual(own.filter(line => line.opens).length, 1, `${name} ${part.section} opens once`);
+                assert.strictEqual(own.filter(line => line.closes).length, 1, `${name} ${part.section} closes once`);
+                // its opening line comes first, its closing line last of the lines of it and its parts
+                const lines = wireLines.map((line, at) => [line, at]).filter(([line]) => line.part >= index && line.part < part.end);
+                assert.ok(lines[0][0].opens && lines[0][0].part === index, `${name} ${part.section}`);
+                assert.ok(lines[lines.length - 1][0].closes && lines[lines.length - 1][0].part === index, `${name} ${part.section}`);
+                assert.strictEqual(lines[lines.length - 1][1] - lines[0][1] + 1, lines.length, `${name} ${part.section} is one block`);
+            });
+        }
+    });
+
+    it('give every part its place in the tree and a share of the size', async () => {
+        for (const name of names) {
+            const { flat, totalSize } = await messageStructure(raw(name));
+            flat.forEach((part, index) => {
+                const where = `${name} ${part.section}`;
+                assert.strictEqual(part.parent === null, index === 0, where);
+                if (part.parent !== null) {
+                    assert.ok(flat[part.parent].children.includes(index), where);
+                    assert.strictEqual(flat[part.parent].depth, part.depth - 1, where);
+                }
+                // the parts up to end are the ones under it
+                const after = flat.slice(index + 1).findIndex(other => other.depth <= part.depth);
+                assert.strictEqual(part.end, after < 0 ? flat.length : index + 1 + after, where);
+                assert.ok(part.share >= 0 && part.share <= 1, where);
+                assert.match(part.label, new RegExp('^' + (part.part ? part.part.replace(/\./g, '\\.') : 'message body') + ', ' + part.type), where);
+            });
+            assert.ok(totalSize > 0, name);
+            assert.strictEqual(flat[0].share, 1, name);
+        }
+    });
+
     it('give every part FETCH names of its section number, its slice of the list and content in both modes', async () => {
         for (const name of names) {
             const message = raw(name);
@@ -76,7 +126,8 @@ describe('the Structure fixtures', () => {
                 // the list at the part's path is the part's wire text
                 const node = part.listPath.reduce((list, index) => list[index], structure.list);
                 assert.deepStrictEqual(node, toJson(readValue(Buffer.from(part.wire))), where);
-                (part.parts || []).forEach((child, index) => {
+                part.children.forEach((at, index) => {
+                    const child = structure.flat[at];
                     const under = prefix ? prefix + '.' : '';
                     if (part.type === 'message/rfc822') {
                         // the body of a message: a multipart has no number, a single part is section 1 of the message
@@ -85,7 +136,7 @@ describe('the Structure fixtures', () => {
                     check(child, under + (index + 1), under + (index + 1));
                 });
             };
-            const top = structure.structure;
+            const top = structure.flat[0];
             top.type.startsWith('multipart/') ? check(top, '', '') : check(top, '1', '1');
             for (const part of structure.flat) {
                 for (const decoded of [false, true]) {

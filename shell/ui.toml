@@ -362,7 +362,8 @@ envelope = "envelope"
 body = "body"
 
 # The words of the problems the Structure view points out, one per problem id of the sidecar
-# (sidecar/src/problems.js, which gives each its level). Some come with a detail from the sidecar, shown after them
+# (sidecar/src/problems.js, which gives each its level). Some come with a detail from the sidecar, shown after them.
+# deep_nesting names MAX_DEPTH of problems.js, which gen-shells checks
 [structure_problems]
 no_charset = "Text part without a charset"
 inline_without_cid = "Inline part without a Content-ID in a multipart/related"
@@ -473,12 +474,16 @@ expand_all = "Expand all"
 collapse_all = "Collapse all"
 part_raw = "Raw"
 part_decoded = "Decoded"
+# MAX_CONTENT of sidecar/src/problems.js in MB, which gen-shells checks
 part_truncated = "Truncated at 1 MB"
 import_samples = "Import sample messages"
 structure_envelope = "Envelope"
 show_in_structure = "Show in Structure"
 close_inspector = "Close the inspector"
 structure_problems_title = "Problems"
+show_problems = "Show problems"
+# what a screen reader says for a multipart that is the body of a message, which has no section number
+message_body = "message body"
 problem_info = "Info"
 problem_warning = "Warning"
 problems_warning_one = "1 warning"

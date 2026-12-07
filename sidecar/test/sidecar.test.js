@@ -118,11 +118,11 @@ describe('sidecar', () => {
         assert.strictEqual(sent.emlName, 'Sent by a client.eml');
         // the Structure view of a message that is in no mailbox
         const outboxStructure = await sidecar.call('messageStructure', { path: '\\Outbox', uid: sent.uid });
-        assert.strictEqual(outboxStructure.structure.type, 'text/plain');
+        assert.strictEqual(outboxStructure.flat[0].type, 'text/plain');
         assert.ok(outboxStructure.headers.some(field => field.name === 'Subject' && field.value === 'Sent by a client'));
         // no IMAP command reaches the Outbox, its parts have content all the same
-        assert.deepStrictEqual([outboxStructure.uid, outboxStructure.mailbox, outboxStructure.structure.command], [sent.uid, '\\Outbox', null]);
-        const outboxPart = await sidecar.call('messagePart', { path: '\\Outbox', uid: sent.uid, part: outboxStructure.structure.section, decoded: true });
+        assert.deepStrictEqual([outboxStructure.uid, outboxStructure.mailbox, outboxStructure.flat[0].command], [sent.uid, '\\Outbox', null]);
+        const outboxPart = await sidecar.call('messagePart', { path: '\\Outbox', uid: sent.uid, part: outboxStructure.flat[0].section, decoded: true });
         assert.strictEqual(outboxPart.kind, 'text');
         assert.match(outboxPart.text, /\S/);
         // opening it marks it read, like in a mailbox

@@ -9,6 +9,9 @@ import imapkit from 'imapkit';
 import libmime from 'libmime';
 import { readValue, toJson, fetchSections } from './imap-data.js';
 import { STRUCTURE_PROBLEMS, MAX_DEPTH } from './problems.js';
+import { plural } from './stats.js';
+import { uiTables, words } from './ui-tables.js';
+import { wireLines } from './wire-lines.js';
 
 // the Content-Transfer-Encodings of RFC 2045 section 6.1
 export const KNOWN_ENCODINGS = ['7bit', '8bit', 'binary', 'base64', 'quoted-printable'];
@@ -144,12 +147,6 @@ function addressLine(list) {
 }
 
 /**
- * The ENVELOPE of an embedded message as labeled fields, encoded words decoded
- *
- * @param {Array} envelope The ENVELOPE of the list
- * @return {Array} `[{ field, label, value }]` in the order of the ENVELOPE, value null for NIL
- */
-/**
  * The short line of an embedded message: its subject in quotes and its sender, `"Fwd: Hi", from Alice <a@b.c>`
  *
  * @param {Array} fields The envelope fields of envelopeFields()
@@ -162,6 +159,12 @@ export function envelopeSummary(fields) {
     return [subject && `“${subject}”`, from && `from ${from}`].filter(Boolean).join(', ');
 }
 
+/**
+ * The ENVELOPE of an embedded message as labeled fields, encoded words decoded
+ *
+ * @param {Array} envelope The ENVELOPE of the list
+ * @return {Array} `[{ field, label, value }]` in the order of the ENVELOPE, value null for NIL
+ */
 export function envelopeFields(envelope) {
     return ENVELOPE_FIELDS.map(([field, label], index) => {
         const value = envelope[index];
@@ -244,8 +247,9 @@ const utf8Part = part =>
  * Builds the BODYSTRUCTURE of a message and walks it: every part of ImapKit's tree next to its node of the list
  *
  * @param {Buffer} raw Message source
- * @return {Object} `{ bodystructure, list, root, parts }`: the BODYSTRUCTURE as UTF-8 text, the list as JSON, the tree
- *   of described parts and the same parts in tree order (each with `parts` of described children)
+ * @return {Object} `{ bodystructure, list, root, parts, octets, listNode }`: the BODYSTRUCTURE as UTF-8 text, the list
+ *   as JSON, the tree of described parts and the same parts in tree order (each with `parts` of described children
+ *   and its `node` of the list), the BODYSTRUCTURE's octets and its readValue() node
  */
 export function analyze(raw) {
     // a server is plain data until it listens, so this one never opens a socket
@@ -283,7 +287,8 @@ export function analyze(raw) {
             scope: context.scope,
             dispositionFilename: dispositionFilename(own, isMultipart(part)),
             parent: context.parent,
-            parts: null
+            parts: null,
+            node
         };
         // an embedded message says what it is in its details: its subject and sender, as the envelope rows below it
         if (described.envelope) {
@@ -307,7 +312,7 @@ export function analyze(raw) {
     };
 
     const root = visit(structure, listNode, { depth: 0, listPath: [], scope: '', messageSection: '', parent: null, top: true });
-    return { bodystructure: octets.toString('utf8'), list: toJson(listNode), root, parts };
+    return { bodystructure: octets.toString('utf8'), list: toJson(listNode), root, parts, octets, listNode };
 }
 
 // the root of a multipart/related: the part its start parameter names, else its first part (RFC 2387 section 3.2)
@@ -361,7 +366,7 @@ export function findProblems(parts) {
     }
 }
 
-// the fields of a part the shells get, in this order
+// the fields of a part the shells get, in this order, then `parent`, `children`, `end`, `share` and `label`
 const PART_FIELDS = [
     'part',
     'section',
@@ -386,15 +391,70 @@ const PART_FIELDS = [
 ];
 
 /**
+ * The words of a problem with its detail (shell/ui.toml [structure_problems])
+ *
+ * @param {Object} problem `{ id, detail? }`
+ * @return {String} "Unknown Content-Transfer-Encoding: x-uuencode"
+ */
+export function problemText(problem) {
+    const text = uiTables().structureProblems[problem.id] || problem.id;
+    return problem.detail ? `${text}: ${problem.detail}` : text;
+}
+
+/**
+ * What a screen reader says for a part: "1.2.2, image/png, inline, logo.png, 12 bytes, base64", then its problems
+ *
+ * @param {Object} part A part with the `text` of its problems
+ * @return {String}
+ */
+export function partLabel(part) {
+    const level = problem => words(problem.level === 'warning' ? 'problem_warning' : 'problem_info');
+    return [
+        part.part || words('message_body'),
+        part.type,
+        part.disposition,
+        part.filename,
+        part.size !== null && plural(part.size, 'byte'),
+        !isMultipart(part) && part.encoding,
+        ...part.problems.map(problem => `${level(problem)}: ${problem.text}`)
+    ]
+        .filter(item => item || item === 0)
+        .join(', ');
+}
+
+/**
+ * The places of the parts in the tree, by their index in the flat list, and their share of the message's size
+ *
+ * @param {Array} parts The parts of analyze() in tree order
+ * @return {Object} `{ tree, totalSize }`: per part `{ parent, children, end, share }`; the size of the message as its
+ *   parts add up: the leaf parts, an embedded message as one part with its size
+ */
+function sizesAndTree(parts) {
+    const index = new Map(parts.map((part, at) => [part, at]));
+    const tree = parts.map(part => ({ parent: part.parent ? index.get(part.parent) : null, children: (part.parts || []).map(child => index.get(child)) }));
+    const weight = new Array(parts.length).fill(0);
+    // from the last part up, so every part is done before the part it is in
+    for (let at = parts.length - 1; at >= 0; at--) {
+        const { children } = tree[at];
+        tree[at].end = children.length ? tree[children[children.length - 1]].end : at + 1;
+        weight[at] = isMultipart(parts[at]) ? children.reduce((sum, child) => sum + weight[child], 0) : (parts[at].size ?? 0);
+    }
+    const totalSize = weight[0] || 0;
+    tree.forEach((place, at) => (place.share = totalSize ? Math.min(1, weight[at] / totalSize) : 0));
+    return { tree, totalSize };
+}
+
+/**
  * The structure the shells show
  *
  * @param {Buffer} raw Message source
  * @param {Object} [where] `{ uid, mailbox, command }`: where the message is, and whether it can be fetched with IMAP
  *   (not in the Outbox), for the ready command of each part
- * @return {Promise<Object>} `{ uid, mailbox, bodystructure, list, structure, flat, headers }`, see docs/protocol.md
+ * @return {Promise<Object>} `{ uid, mailbox, bodystructure, list, wireLines, flat, totalSize, problemCounts, headers }`,
+ *   see docs/protocol.md
  */
 export async function messageStructure(raw, { uid = null, mailbox = null, command = true } = {}) {
-    const { bodystructure, list, root, parts } = analyze(raw);
+    const { bodystructure, list, parts, octets, listNode } = analyze(raw);
     // the cid: references of the HTML parts, from their content as BINARY gives it. A part with an unknown encoding
     // can not be decoded (NO [UNKNOWN-CTE] would fail the whole FETCH), its references stay unknown
     const html = parts.filter(part => part.type === 'text/html' && isLeaf(part) && KNOWN_ENCODINGS.includes(part.encoding || '7bit'));
@@ -407,15 +467,23 @@ export async function messageStructure(raw, { uid = null, mailbox = null, comman
         part.command = command && uid !== null ? `UID FETCH ${uid} (BODY.PEEK[${part.section}])` : null;
     }
     findProblems(parts);
+    const problemCounts = { warning: 0, info: 0 };
+    for (const problem of parts.flatMap(part => part.problems)) {
+        problem.text = problemText(problem);
+        problemCounts[problem.level]++;
+    }
     // the slices nest, deep nesting makes them grow with the square of the depth: past the budget a part has none
     let budget = MAX_WIRE;
     for (const part of parts) {
         budget -= part.wire.length;
         part.wire = budget >= 0 ? part.wire : null;
     }
-    const shape = part => Object.fromEntries(PART_FIELDS.map(field => [field, part[field]]));
-    const tree = part => Object.assign(shape(part), { parts: part.parts ? part.parts.map(tree) : undefined });
-    return { uid, mailbox, bodystructure, list, structure: tree(root), flat: parts.map(shape), headers: headerFields(raw) };
+    const { tree, totalSize } = sizesAndTree(parts);
+    const flat = parts.map((part, at) =>
+        Object.assign(Object.fromEntries(PART_FIELDS.map(field => [field, part[field]])), tree[at], { label: partLabel(part) })
+    );
+    const lines = wireLines(octets, listNode, new Map(parts.map((part, at) => [part.node, at])));
+    return { uid, mailbox, bodystructure, list, wireLines: lines, flat, totalSize, problemCounts, headers: headerFields(raw) };
 }
 
 /**

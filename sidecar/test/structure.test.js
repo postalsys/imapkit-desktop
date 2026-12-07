@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { headerFields, partDetails, sourceStructure, messageStructure, cidReferences, envelopeFields, MAX_WIRE } from '../src/structure.js';
+import { headerFields, partDetails, sourceStructure, messageStructure, cidReferences, envelopeFields, problemText, MAX_WIRE } from '../src/structure.js';
 import { STRUCTURE_PROBLEMS } from '../src/problems.js';
 
 const MIXED = Buffer.from(
@@ -44,9 +44,9 @@ describe('the Structure view', () => {
     });
 
     it('gives every part its depth and details, and the parts as a flat list in tree order', async () => {
-        const { structure, flat } = await sourceStructure(MIXED);
+        const { flat } = await sourceStructure(MIXED);
         assert.deepStrictEqual(
-            [structure.depth, structure.details, structure.parts.map(part => [part.depth, part.details])],
+            [flat[0].depth, flat[0].details, flat[0].children.map(child => [flat[child].depth, flat[child].details])],
             [
                 0,
                 'boundary b1',
@@ -84,7 +84,12 @@ describe('the Structure view', () => {
             'envelope',
             'problems',
             'listPath',
-            'wire'
+            'wire',
+            'parent',
+            'children',
+            'end',
+            'share',
+            'label'
         ]);
     });
 
@@ -95,13 +100,13 @@ describe('the Structure view', () => {
     });
 
     it('describes a message that is in no mailbox with section numbers', async () => {
-        const { bodystructure, structure, headers } = await sourceStructure(MIXED);
+        const { bodystructure, flat, headers } = await sourceStructure(MIXED);
         assert.match(bodystructure, /^\(\("TEXT" "PLAIN"/);
         assert.match(bodystructure, /"MIXED"/);
-        assert.strictEqual(structure.type, 'multipart/mixed');
-        assert.strictEqual(structure.part, '');
+        assert.strictEqual(flat[0].type, 'multipart/mixed');
+        assert.strictEqual(flat[0].part, '');
         assert.deepStrictEqual(
-            structure.parts.map(part => [part.part, part.type, part.encoding, part.disposition, part.filename]),
+            flat.slice(1).map(part => [part.part, part.type, part.encoding, part.disposition, part.filename]),
             [
                 ['1', 'text/plain', '7bit', null, null],
                 ['2', 'application/pdf', 'base64', 'attachment', 'a.pdf']
@@ -111,10 +116,11 @@ describe('the Structure view', () => {
     });
 
     it('numbers a single part message as section 1', async () => {
-        const { structure } = await sourceStructure(Buffer.from('Subject: plain\r\n\r\nHi\r\n'));
-        assert.strictEqual(structure.part, '1');
-        assert.strictEqual(structure.type, 'text/plain');
-        assert.strictEqual(structure.lines, 1);
+        const { flat } = await sourceStructure(Buffer.from('Subject: plain\r\n\r\nHi\r\n'));
+        assert.strictEqual(flat.length, 1);
+        assert.strictEqual(flat[0].part, '1');
+        assert.strictEqual(flat[0].type, 'text/plain');
+        assert.strictEqual(flat[0].lines, 1);
     });
 
     it('gives the BODYSTRUCTURE as nested JSON, and each part its slice and path in it', async () => {
@@ -150,11 +156,11 @@ describe('the Structure view', () => {
 
     it('reads 8-bit strings of the BODYSTRUCTURE as UTF-8, literals too', async () => {
         const raw = Buffer.from('Content-Type: text/plain; charset=utf-8; name="õun.txt"\r\n\r\nx\r\n');
-        const { list, bodystructure, structure } = await sourceStructure(raw);
+        const { list, bodystructure, flat } = await sourceStructure(raw);
         assert.deepStrictEqual(list[2], ['CHARSET', 'utf-8', 'NAME', 'õun.txt']);
         // the literal counts octets
         assert.match(bodystructure, /\{8\}\r\nõun\.txt/);
-        assert.strictEqual(structure.filename, 'õun.txt');
+        assert.strictEqual(flat[0].filename, 'õun.txt');
     });
 
     it('names the FETCH items of every part and gives the ready command', async () => {
@@ -217,8 +223,8 @@ describe('the Structure view', () => {
             '',
             'body'
         ]);
-        const { structure } = await sourceStructure(raw);
-        assert.deepStrictEqual(structure.envelope, [
+        const { flat } = await sourceStructure(raw);
+        assert.deepStrictEqual(flat[0].envelope, [
             { field: 'date', label: 'Date', value: 'Mon, 07 Dec 2026 10:00:00 +0000' },
             { field: 'subject', label: 'Subject', value: 'Täna' },
             { field: 'from', label: 'From', value: 'Jüri <juri@example.com>' },
@@ -230,7 +236,7 @@ describe('the Structure view', () => {
             { field: 'in-reply-to', label: 'In-Reply-To', value: '<p@example.com>' },
             { field: 'message-id', label: 'Message-ID', value: '<m@example.com>' }
         ]);
-        assert.strictEqual(structure.parts[0].envelope, null);
+        assert.strictEqual(flat[1].envelope, null);
         assert.strictEqual(envelopeFields(Array(10).fill(null))[2].value, null);
     });
 
@@ -243,8 +249,8 @@ describe('the Structure view', () => {
         assert.deepStrictEqual(cidReferences(Buffer.from('<p>no references, cidx:y</p>')), []);
         // the references come from the decoded content: quoted-printable splits them with soft line breaks
         const raw = mime(['Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', '<img src=3D"cid:lo=', 'go@x">']);
-        const { structure } = await sourceStructure(raw);
-        assert.deepStrictEqual(structure.cids, ['logo@x']);
+        const { flat } = await sourceStructure(raw);
+        assert.deepStrictEqual(flat[0].cids, ['logo@x']);
     });
 });
 
@@ -262,7 +268,7 @@ const PNG = (...headers) => ['Content-Type: image/png', 'Content-Transfer-Encodi
 describe('the problems of the Structure view', () => {
     it('gives every problem its level', async () => {
         const { flat } = await sourceStructure(mime(['Content-Type: text/plain', '', 'x']));
-        assert.deepStrictEqual(flat[0].problems, [{ id: 'no_charset', level: 'info' }]);
+        assert.deepStrictEqual(flat[0].problems, [{ id: 'no_charset', level: 'info', text: 'Text part without a charset' }]);
         assert.deepStrictEqual(Object.keys(STRUCTURE_PROBLEMS).sort(), [
             'deep_nesting',
             'empty_part',
@@ -386,7 +392,7 @@ describe('the problems of the Structure view', () => {
             flagged.map(part => part.depth),
             [11, 11]
         );
-        assert.deepStrictEqual(flagged[0].problems, [{ id: 'deep_nesting', level: 'warning' }]);
+        assert.deepStrictEqual(flagged[0].problems, [{ id: 'deep_nesting', level: 'warning', text: 'Nested deeper than 10 levels' }]);
         assert.strictEqual(Math.max(...flat.map(part => part.depth)), 11);
     });
 
@@ -408,5 +414,165 @@ describe('the problems of the Structure view', () => {
             await problemsOf(['Content-Type: multipart/mixed; boundary="s"', '', '--s', 'Content-Type: text/plain; charset=utf-8', '', 'x', '--s--']),
             { TEXT: ['single_part_multipart'], 1: [] }
         );
+    });
+});
+
+// the text of a Wire line, its hints in brackets
+const lineText = line => '  '.repeat(line.indent) + line.pieces.map(piece => (piece.kind === 'hint' ? `[${piece.text.trim()}]` : piece.text)).join('');
+
+describe('Wire lines, the tree and the words of the parts', () => {
+    const FORWARD = mime([
+        'Content-Type: multipart/mixed; boundary="o"',
+        '',
+        '--o',
+        'Content-Type: image/png',
+        'Content-Transfer-Encoding: base64',
+        '',
+        'iVBORw0KGgo=',
+        '--o',
+        'Content-Type: message/rfc822',
+        '',
+        'Subject: inner',
+        'From: b@example.com',
+        'Content-Type: multipart/alternative; boundary="i"',
+        '',
+        '--i',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'a',
+        '--i',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        '<p>a</p>',
+        '--i--',
+        '--o--'
+    ]);
+
+    it('lays out a part per block: a multipart closes on a line of its own, a message has its envelope and body lines', async () => {
+        const { wireLines, bodystructure } = await sourceStructure(FORWARD);
+        assert.deepStrictEqual(
+            wireLines.map(line => [line.part, line.opens, line.closes, lineText(line)]),
+            [
+                [0, true, false, '('],
+                [
+                    1,
+                    true,
+                    true,
+                    '  ("IMAGE" "PNG" [params:]NIL [id:]NIL [description:]NIL [encoding:]"BASE64" [size:]12 [md5:]NIL [disposition:]NIL [language:]NIL)'
+                ],
+                [2, true, false, '  ("MESSAGE" "RFC822" [params:]NIL [id:]NIL [description:]NIL [encoding:]"7BIT" [size:]203 '],
+                [
+                    2,
+                    false,
+                    false,
+                    '    [envelope:](NIL "inner" ((NIL NIL "b" "example.com")) ((NIL NIL "b" "example.com")) ((NIL NIL "b" "example.com")) NIL NIL NIL NIL NIL) '
+                ],
+                [3, true, false, '    [body:]('],
+                [
+                    4,
+                    true,
+                    true,
+                    '      ("TEXT" "PLAIN" ("CHARSET" "utf-8") [id:]NIL [description:]NIL [encoding:]"7BIT" [size:]1 [lines:]0 [md5:]NIL [disposition:]NIL [language:]NIL)'
+                ],
+                [
+                    5,
+                    true,
+                    true,
+                    '      ("TEXT" "HTML" ("CHARSET" "utf-8") [id:]NIL [description:]NIL [encoding:]"7BIT" [size:]8 [lines:]0 [md5:]NIL [disposition:]NIL [language:]NIL) '
+                ],
+                [3, false, true, '      "ALTERNATIVE" ("BOUNDARY" "i") [disposition:]NIL [language:]NIL) '],
+                [2, false, true, '    [lines:]12 [md5:]NIL [disposition:]NIL [language:]NIL) '],
+                [0, false, true, '  "MIXED" ("BOUNDARY" "o") [disposition:]NIL [language:]NIL)']
+            ]
+        );
+        // the pieces but the hints are the BODYSTRUCTURE
+        const pieces = wireLines.flatMap(line => line.pieces);
+        assert.strictEqual(
+            pieces
+                .filter(piece => piece.kind !== 'hint')
+                .map(piece => piece.text)
+                .join(''),
+            bodystructure
+        );
+        // the types in the color of their family, the rest by what they are
+        assert.deepStrictEqual(
+            pieces.filter(piece => piece.kind === 'type').map(piece => [piece.text, piece.family]),
+            [
+                ['"IMAGE"', 'image'],
+                ['"PNG"', 'image'],
+                ['"MESSAGE"', 'message'],
+                ['"RFC822"', 'message'],
+                ['"TEXT"', 'text'],
+                ['"PLAIN"', 'text'],
+                ['"TEXT"', 'text'],
+                ['"HTML"', 'text'],
+                ['"ALTERNATIVE"', 'multipart'],
+                ['"MIXED"', 'multipart']
+            ]
+        );
+        assert.deepStrictEqual([...new Set(pieces.map(piece => piece.kind))].sort(), ['bracket', 'hint', 'nil', 'number', 'space', 'string', 'type']);
+    });
+
+    it('keeps a literal as the server sent it, in one piece', async () => {
+        const raw = Buffer.from('Content-Type: text/plain; charset=utf-8; name="õun.txt"\r\n\r\nx\r\n');
+        const { wireLines, bodystructure } = await sourceStructure(raw);
+        assert.strictEqual(wireLines.length, 1);
+        assert.ok(wireLines[0].pieces.some(piece => piece.kind === 'string' && piece.text === '{8}\r\nõun.txt'));
+        assert.strictEqual(
+            wireLines[0].pieces
+                .filter(piece => piece.kind !== 'hint')
+                .map(piece => piece.text)
+                .join(''),
+            bodystructure
+        );
+    });
+
+    it('gives every part its place in the tree, its share of the size and the words a screen reader says', async () => {
+        const { flat, totalSize, problemCounts } = await sourceStructure(FORWARD);
+        assert.deepStrictEqual(
+            flat.map(part => [part.parent, part.children, part.end]),
+            [
+                [null, [1, 2], 6],
+                [0, [], 2],
+                [0, [3], 6],
+                [2, [4, 5], 6],
+                [3, [], 5],
+                [3, [], 6]
+            ]
+        );
+        // the leaves, the embedded message as one with its size
+        assert.strictEqual(totalSize, 12 + 203);
+        // a multipart has the share of the parts in it, the parts of the embedded message share its size
+        assert.deepStrictEqual(
+            flat.map(part => Math.round(part.share * 1000)),
+            [1000, 56, 944, 42, 5, 37]
+        );
+        assert.deepStrictEqual(
+            flat.map(part => part.label),
+            [
+                'message body, multipart/mixed',
+                '1, image/png, 12 bytes, base64',
+                '2, message/rfc822, 203 bytes, 7bit',
+                'message body, multipart/alternative',
+                '2.1, text/plain, 1 byte, 7bit',
+                '2.2, text/html, 8 bytes, 7bit'
+            ]
+        );
+        assert.deepStrictEqual(problemCounts, { warning: 0, info: 0 });
+    });
+
+    it('gives each problem its words and the counts of the levels', async () => {
+        const raw = mime(['Content-Type: application/octet-stream; name="a.bin"', 'Content-Transfer-Encoding: x-uuencode', '', 'x']);
+        const { flat, problemCounts } = await sourceStructure(raw);
+        assert.deepStrictEqual(
+            flat[0].problems.map(problem => problem.text),
+            ['File name only in the name parameter, not in Content-Disposition', 'Unknown Content-Transfer-Encoding: x-uuencode']
+        );
+        assert.deepStrictEqual(problemCounts, { warning: 1, info: 1 });
+        assert.strictEqual(
+            flat[0].label,
+            '1, application/octet-stream, a.bin, 3 bytes, x-uuencode, Info: File name only in the name parameter, not in Content-Disposition, Warning: Unknown Content-Transfer-Encoding: x-uuencode'
+        );
+        assert.strictEqual(problemText({ id: 'empty_part' }), 'Empty part');
     });
 });
