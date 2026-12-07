@@ -606,6 +606,8 @@ void MessagesLookChanged();
 void MessagesFocus();
 // whether the folders' flyout shows: the main window's frame stays active while it has the keyboard
 bool MessagesFlyoutShown();
+// View > Show structure, Show source: the reading pane switched to them
+void MessagesShow(bool source);
 
 class MessagesView : public FullView {
 public:
@@ -637,6 +639,7 @@ private:
     friend void MessagesStoreEvent(const json& data);
     friend void MessagesLookChanged();
     friend void MessagesFocus();
+    friend void MessagesShow(bool source);
     std::unique_ptr<Impl> impl_;
 };
 

@@ -488,7 +488,7 @@ bool DrawButton(const DRAWITEMSTRUCT& item) {
     if (icon) {
         const look::AlphaMask& mask = CachedIcon(icon, look::Scale(20, dpi));
         canvas.Mask(mask, (face.left + face.right - mask.size) / 2, (face.top + face.bottom - mask.size) / 2,
-                    look::Color(state.disabled ? look::Role::GrayText : look::Role::Text));
+                    look::Color(state.disabled ? look::Role::Disabled : look::Role::Text));
     }
     return true;
 }

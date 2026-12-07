@@ -2310,6 +2310,12 @@ bool MessagesFlyoutShown() {
     return g_flyoutShown;
 }
 
+void MessagesShow(bool source) {
+    if (g_view) {
+        g_view->impl_->SetView(source ? ReaderView::Source : ReaderView::Structure);
+    }
+}
+
 void MessagesFocus() {
     if (g_view) {
         g_view->impl_->EnterFocus();

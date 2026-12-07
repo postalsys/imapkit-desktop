@@ -361,11 +361,8 @@ private:
                     if (row.contains("pending") && !row["pending"].is_null()) {
                         after = Words(gen::words::AfterRestart, {{L"{value}", JsonWords(row["pending"])}});
                     }
+                    // (a group that comes with the restart says so under its heading, its rows stay plain)
                     Item(g, JsonText(row, "label"), after, controls);
-                    if (comes) {
-                        view_.SetInk(g.rows.back().title, look::Role::GrayText);
-                        view_.SetInk(text, look::Role::GrayText);
-                    }
                 }
             }
         };

@@ -27,6 +27,10 @@ namespace {
 constexpr int kCommandBase = 1000;
 constexpr int kSectionBase = 2000;
 constexpr int IDM_NEXT_PANE = 2100;
+// Messages' View items the tables leave to the shells: Show structure and Show source (Ctrl+U is Mark as unread on
+// Windows, as in Outlook, so Source takes Ctrl+Alt+U)
+constexpr int IDM_SHOW_STRUCTURE = 2101;
+constexpr int IDM_SHOW_SOURCE = 2102;
 constexpr int IDM_TRAY_OPEN = 2101;
 
 // the window is shown once the sidecar said hello (its appearance known), or after this long without
@@ -141,6 +145,13 @@ void Paint(HWND hwnd) {
 void ShowSection(gen::Section section) {
     g_sidebar.Select(section);
     g_section.Show(section);
+}
+
+// the section shown, as it is: not made again when it already shows (a Messages command keeps the open message)
+void ShowSectionOnce(gen::Section section) {
+    if (g_section.Shown() != section) {
+        ShowSection(section);
+    }
 }
 
 void ShowMainWindow() {
@@ -482,7 +493,7 @@ void Run(gen::Command command) {
             break;
         case gen::Command::FocusMessage:
             // Messages opens the selected message in focus mode
-            ShowSection(gen::Section::Messages);
+            ShowSectionOnce(gen::Section::Messages);
             MessagesFocus();
             break;
         case gen::Command::CheckUpdates:
@@ -608,6 +619,9 @@ void FillMenu(HMENU popup, gen::Menu which) {
         std::wstring text = AccessKey(info.label, used[target], reserved, info.accessKey);
         if (info.key.name) {
             text += L"\t" + KeyText(info.key);
+        } else if (info.id == gen::Command::FocusMessage) {
+            // its key is Messages' own (the list's and the section's)
+            text += L"\tCtrl+Shift+Enter";
         }
         bool checked = info.checkPreference && PreferenceText(g_state.preferences.value(info.checkPreference, json())) == info.checkValue;
         MENUITEMINFOW item = {sizeof(item)};
@@ -618,6 +632,10 @@ void FillMenu(HMENU popup, gen::Menu which) {
         item.wID = static_cast<UINT>(CommandId(info.id));
         item.dwTypeData = text.data();
         InsertMenuItemW(target, static_cast<UINT>(GetMenuItemCount(target)), TRUE, &item);
+        if (info.id == gen::Command::FocusMessage) {
+            AppendMenuW(target, MF_STRING, IDM_SHOW_STRUCTURE, AccessKey(L"Show structure", used[target], reserved).append(L"\tCtrl+Shift+U").c_str());
+            AppendMenuW(target, MF_STRING, IDM_SHOW_SOURCE, AccessKey(L"Show source", used[target], reserved).append(L"\tCtrl+Alt+U").c_str());
+        }
     }
 }
 
@@ -655,6 +673,9 @@ HACCEL BuildKeys() {
     }
     keys.push_back({FVIRTKEY, VK_F6, IDM_NEXT_PANE});
     keys.push_back({FVIRTKEY | FSHIFT, VK_F6, IDM_NEXT_PANE});
+    keys.push_back({FVIRTKEY | FCONTROL | FSHIFT, 'U', IDM_SHOW_STRUCTURE});
+    keys.push_back({FVIRTKEY | FCONTROL | FALT, 'U', IDM_SHOW_SOURCE});
+    keys.push_back({FVIRTKEY | FCONTROL | FSHIFT, VK_RETURN, static_cast<WORD>(CommandId(gen::Command::FocusMessage))});
     return CreateAcceleratorTableW(keys.data(), static_cast<int>(keys.size()));
 }
 
@@ -855,6 +876,9 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
                 SendMessageW(hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
             } else if (id == IDM_NEXT_PANE) {
                 NextPane();
+            } else if (id == IDM_SHOW_STRUCTURE || id == IDM_SHOW_SOURCE) {
+                ShowSectionOnce(gen::Section::Messages);
+                MessagesShow(id == IDM_SHOW_SOURCE);
             } else if (id == IDM_TRAY_OPEN) {
                 ShowMainWindow();
             }
