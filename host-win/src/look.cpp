@@ -98,6 +98,7 @@ Colors SystemColors() {
     set(Role::FieldEdge, COLOR_WINDOWTEXT);
     set(Role::ErrorText, COLOR_WINDOWTEXT);
     set(Role::Note, COLOR_INFOBK);
+    set(Role::Disabled, COLOR_GRAYTEXT);
     return colors;
 }
 
@@ -119,6 +120,8 @@ Colors ThemeColors(bool dark) {
     set(Role::FieldEdge, dark ? dark::kFieldEdge : light::kFieldEdge);
     set(Role::ErrorText, dark ? kErrorDark : kErrorLight);
     set(Role::Note, NoteTint(colors[Index(Role::Accent)], colors[Index(Role::Layer)], dark));
+    // WinUI's TextFillColorDisabled (black at 36 percent, white at 36 percent in dark) over the card
+    set(Role::Disabled, dark ? RGB(0x7A, 0x7A, 0x7A) : RGB(0xA0, 0xA0, 0xA0));
     return colors;
 }
 
@@ -603,14 +606,19 @@ void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& 
         }
         ink = Color(state.disabled ? Role::GrayText : Role::Text);
     } else if (kind == ButtonKind::Accent) {
-        COLORREF accent = state.disabled ? Color(Role::GrayText) : Color(Role::Accent);
-        int alpha = state.pressed ? fill::kAccentPressed : state.hot ? fill::kAccentHot : fill::kAccentRest;
-        canvas.Fill(face, Argb(alpha, accent), radius);
-        canvas.Stroke(face, fill::AccentStroke(dark), radius);
-        if (!state.pressed) {
-            canvas.BottomEdge(face, fill::AccentEdge(), radius);
+        if (state.disabled) {
+            // WinUI's AccentFillColorDisabled (black at 22 percent, white at 16 in dark) with its pale words
+            canvas.Fill(face, dark ? Argb(41, RGB(255, 255, 255)) : Argb(56, RGB(0, 0, 0)), radius);
+            ink = dark ? RGB(0x87, 0x87, 0x87) : RGB(255, 255, 255);
+        } else {
+            int alpha = state.pressed ? fill::kAccentPressed : state.hot ? fill::kAccentHot : fill::kAccentRest;
+            canvas.Fill(face, Argb(alpha, Color(Role::Accent)), radius);
+            canvas.Stroke(face, fill::AccentStroke(dark), radius);
+            if (!state.pressed) {
+                canvas.BottomEdge(face, fill::AccentEdge(), radius);
+            }
+            ink = TextOnAccent(dark);
         }
-        ink = TextOnAccent(dark);
     } else {
         uint32_t back = state.pressed ? fill::ButtonPressed(dark) : (state.hot && !state.disabled) ? fill::ButtonHot(dark) : fill::Button(dark);
         canvas.Fill(face, back, radius);

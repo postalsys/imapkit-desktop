@@ -151,15 +151,6 @@ std::string RtfColor(COLORREF color) {
     return "\\red" + std::to_string(GetRValue(color)) + "\\green" + std::to_string(GetGValue(color)) + "\\blue" + std::to_string(GetBValue(color)) + ";";
 }
 
-DWORD CALLBACK StreamIn(DWORD_PTR cookie, LPBYTE buffer, LONG size, LONG* read) {
-    auto* source = reinterpret_cast<std::pair<const std::string*, size_t>*>(cookie);
-    size_t left = source->first->size() - source->second;
-    *read = static_cast<LONG>(std::min<size_t>(left, static_cast<size_t>(size)));
-    memcpy(buffer, source->first->data() + source->second, static_cast<size_t>(*read));
-    source->second += static_cast<size_t>(*read);
-    return 0;
-}
-
 // the IMAP counters as one line: sessions, logins, commands with NO and BAD, the latency, the traffic
 std::wstring StatsLine(const json& stats) {
     if (!stats.is_object()) {
@@ -359,18 +350,7 @@ struct ConnectionsView::Impl {
             rtf += "\\cf1 " + Rtf(L"No traffic yet.") + "\\par\n";
         }
         rtf += "}";
-        // at the end before: kept at the end, the newest lines in view
-        SCROLLINFO info = {sizeof(info), SIF_ALL};
-        bool atEnd = !GetScrollInfo(log, SB_VERT, &info) || info.nPos + static_cast<int>(info.nPage) >= info.nMax - Px(20);
-        SendMessageW(log, WM_SETREDRAW, FALSE, 0);
-        std::pair<const std::string*, size_t> source = {&rtf, 0};
-        EDITSTREAM stream = {reinterpret_cast<DWORD_PTR>(&source), 0, StreamIn};
-        SendMessageW(log, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
-        if (atEnd) {
-            SendMessageW(log, WM_VSCROLL, SB_BOTTOM, 0);
-        }
-        SendMessageW(log, WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(log, nullptr, TRUE);
+        ShowRtf(log, rtf);
         shownFilter = GetWindowString(filter);
         shownScope = AllSessions() ? "" : Selected();
     }

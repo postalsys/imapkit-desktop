@@ -1,6 +1,8 @@
 // String and window helpers
 #include "app.h"
 
+#include <richedit.h>
+
 #include <shlwapi.h>
 
 std::wstring Widen(const std::string& text) {
@@ -100,6 +102,42 @@ void JsonSet(json& root, const std::string& path, const json& value) {
 
 std::wstring JsonWords(const json& value) {
     return value.is_string() ? Widen(value.get<std::string>()) : value.is_null() ? std::wstring() : Widen(value.dump());
+}
+
+namespace {
+
+DWORD CALLBACK StreamRtf(DWORD_PTR cookie, LPBYTE buffer, LONG size, LONG* read) {
+    auto* source = reinterpret_cast<std::pair<const std::string*, size_t>*>(cookie);
+    size_t left = source->first->size() - source->second;
+    *read = static_cast<LONG>(std::min<size_t>(left, static_cast<size_t>(size)));
+    memcpy(buffer, source->first->data() + source->second, static_cast<size_t>(*read));
+    source->second += static_cast<size_t>(*read);
+    return 0;
+}
+
+}  // namespace
+
+void ShowRtf(HWND edit, const std::string& rtf) {
+    // at the end (or with nothing to scroll) before: at the end after
+    SCROLLINFO info = {sizeof(info), SIF_ALL};
+    bool scrolls = GetScrollInfo(edit, SB_VERT, &info) && info.nPage > 0 && info.nMax >= static_cast<int>(info.nPage);
+    bool atEnd = !scrolls || info.nPos + static_cast<int>(info.nPage) >= info.nMax - look::Scale(20, GetDpiForWindow(edit));
+    POINT place = {};
+    SendMessageW(edit, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&place));
+    SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
+    std::pair<const std::string*, size_t> source = {&rtf, 0};
+    EDITSTREAM stream = {reinterpret_cast<DWORD_PTR>(&source), 0, StreamRtf};
+    SendMessageW(edit, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+    SendMessageW(edit, WM_SETREDRAW, TRUE, 0);
+    if (atEnd) {
+        // the caret to the end scrolls the newest line into view
+        SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(-1), -1);
+        SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+        SendMessageW(edit, WM_VSCROLL, SB_BOTTOM, 0);
+    } else {
+        SendMessageW(edit, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&place));
+    }
+    InvalidateRect(edit, nullptr, TRUE);
 }
 
 std::wstring Plural(long long count, const wchar_t* word) {

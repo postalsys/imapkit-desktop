@@ -16,20 +16,25 @@ int g_width = 420;
 constexpr int kPadding = 24;
 constexpr int kFooter = 80;
 
+struct Editor;
+void Resize(HWND window, Editor& editor);
+
 struct Editor {
     const std::vector<EditorField>* fields = nullptr;
     json* values = nullptr;
     const std::function<std::wstring(const json&)>* check = nullptr;
     std::vector<HWND> controls;
     HWND error = nullptr;
-    HWND title = nullptr;
     HWND note = nullptr;
     std::vector<HWND> labels;
-    HFONT titleFont = nullptr;
     HFONT font = nullptr;
     UINT dpi = 96;
     bool done = false;
     bool accepted = false;
+    // the user changed a field: from then on what is wrong shows under the fields as it is typed
+    bool touched = false;
+    // the fields are filled: their changes are the user's from now on
+    bool ready = false;
 
     int Px(int pixels) const { return look::Scale(pixels, dpi); }
 
@@ -53,10 +58,8 @@ struct Editor {
     // the window's height for its fields and, when there is one, the reason under them
     int Layout(HWND window) {
         int width = Px(g_width) - 2 * Px(kPadding);
+        // the caption names the form, no heading repeats it
         int y = Px(kPadding);
-        int titleHeight = look::TextHeight(title, titleFont, GetWindowString(title), width);
-        MoveWindow(title, Px(kPadding), y, width, titleHeight, FALSE);
-        y += titleHeight + Px(note ? 4 : 16);
         if (note) {
             int noteHeight = look::TextHeight(note, font, GetWindowString(note), width);
             MoveWindow(note, Px(kPadding), y, width, noteHeight, FALSE);
@@ -96,6 +99,17 @@ struct Editor {
     }
 
     int footer_ = 0;
+
+    // the primary button only while the values are good; what is wrong shows once the user typed
+    void Check(HWND window) {
+        std::wstring problem = (*check)(Read());
+        EnableWindow(GetDlgItem(window, IDOK), problem.empty());
+        std::wstring shown = touched ? problem : L"";
+        if (GetWindowString(error) != shown) {
+            SetWindowTextW(error, shown.c_str());
+            Resize(window, *this);
+        }
+    }
 };
 
 void Resize(HWND window, Editor& editor) {
@@ -164,6 +178,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             if (HIWORD(wParam) == EN_SETFOCUS || HIWORD(wParam) == EN_KILLFOCUS) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
+            if ((HIWORD(wParam) == EN_CHANGE || HIWORD(wParam) == CBN_SELCHANGE) && editor->ready) {
+                editor->touched = true;
+                editor->Check(hwnd);
+                return 0;
+            }
             if (LOWORD(wParam) == IDOK && HIWORD(wParam) == BN_CLICKED) {
                 json values = editor->Read();
                 std::wstring problem = (*editor->check)(values);
@@ -209,7 +228,6 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     editor.check = &check;
     editor.dpi = GetDpiForWindow(root);
     editor.font = look::MakeFont(10.5, FW_NORMAL, editor.dpi);
-    editor.titleFont = look::MakeFont(15, FW_SEMIBOLD, editor.dpi);
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
@@ -220,7 +238,6 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         return control;
     };
-    editor.title = make(ui::Label(dialog, title, 0, SS_LEFT), editor.titleFont);
     if (!note.empty()) {
         editor.note = make(ui::Label(dialog, note, 0, SS_LEFT), labelFont);
     }
@@ -249,6 +266,8 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     make(ui::Button(dialog, accept, IDOK, look::ButtonKind::Accent), labelFont);
     make(ui::Button(dialog, gen::words::Cancel, IDCANCEL), labelFont);
     Resize(dialog, editor);
+    editor.Check(dialog);
+    editor.ready = true;
 
     // over the middle of the main window
     RECT ownerRect, frame;
@@ -278,7 +297,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     SetWindowLongPtrW(dialog, GWLP_USERDATA, 0);
     DestroyWindow(dialog);
     SetActiveWindow(root);
-    for (HFONT font : {editor.font, editor.titleFont, labelFont}) {
+    for (HFONT font : {editor.font, labelFont}) {
         DeleteObject(font);
     }
     return editor.accepted;

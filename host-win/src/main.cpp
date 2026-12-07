@@ -98,6 +98,10 @@ void Decorate() {
 void Layout() {
     RECT client;
     GetClientRect(g_main, &client);
+    // the compact sidebar below 1000 pixels, as NavigationView
+    if (g_sidebar.SetCompact(client.right < Px(1000))) {
+        Decorate();
+    }
     int sidebar = Sidebar::Width(g_dpi), radius = LayerRadius();
     g_sidebar.Layout(client.bottom);
     g_section.Layout({sidebar + radius, radius, std::max<LONG>(sidebar + radius, client.right), std::max<LONG>(radius, client.bottom)});
@@ -634,7 +638,9 @@ HACCEL BuildKeys() {
 void NextPane() {
     HWND focus = GetFocus();
     bool inSection = focus == g_section.hwnd() || IsChild(g_section.hwnd(), focus);
-    SetFocus(inSection ? g_sidebar.list() : g_section.hwnd());
+    // into the section: its first control, not its window (the title)
+    HWND first = inSection ? nullptr : GetNextDlgTabItem(g_section.hwnd(), nullptr, FALSE);
+    SetFocus(inSection ? g_sidebar.list() : first && IsChild(g_section.hwnd(), first) ? first : g_section.hwnd());
     SendMessageW(g_main, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
 }
 

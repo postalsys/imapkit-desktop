@@ -1295,7 +1295,7 @@ struct MessagesView::Impl {
         h = std::min(height(subject, width), Px(60));
         MoveWindow(subject, left, y, width, h, FALSE);
         y += h + Px(6);
-        h = std::min(height(details, width), Px(90));
+        h = std::min(DrawDetails(nullptr, {left, y, left + width, y}), Px(120));
         MoveWindow(details, left, y, width, h, FALSE);
         y += h + Px(10);
         // the attachments, then Save all
@@ -1495,9 +1495,12 @@ struct MessagesView::Impl {
             canvas.Ellipse({pill.left + Px(8), top + (line - size) / 2, pill.left + Px(8) + size, top + (line - size) / 2 + size},
                            look::Argb(255, look::Color(look::Role::Accent)));
         }
+        // the date in a column of its own (at least 44 pixels, measured in the font it is drawn in), the sender's
+        // ellipsis before it
         std::wstring date = ListDate(s.received);
-        int dateWidth = look::TextWidth(canvas.dc(), fonts.text, date);
-        canvas.Text(date, {right - dateWidth, top, right, top + line}, s.seen ? gray : look::Color(look::Role::Accent), s.seen ? fonts.text : fonts.semibold,
+        HFONT dateFont = s.seen ? fonts.text : fonts.semibold;
+        int dateWidth = std::max(Px(44), look::TextWidth(canvas.dc(), dateFont, date) + Px(2));
+        canvas.Text(date, {right - dateWidth, top, right, top + line}, s.seen ? gray : look::Color(look::Role::Accent), dateFont,
                     DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {left, top, right - dateWidth - Px(8), top + line}, text, s.seen ? fonts.body : fonts.heading,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -1523,6 +1526,50 @@ struct MessagesView::Impl {
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             canvas.FocusRing(pill, Px(4));
         }
+    }
+
+    // the header's lines, each "Label: value": the labels in a dim column, the values wrapping after it. Without a dc
+    // only measures; returns the height
+    int DrawDetails(HDC target, RECT box) {
+        HDC dc = target ? target : GetDC(details);
+        HGDIOBJ old = SelectObject(dc, fonts.text);
+        std::vector<std::pair<std::wstring, std::wstring>> lines;
+        std::wstring words = GetWindowString(details);
+        int column = 0;
+        for (size_t start = 0; start <= words.size();) {
+            size_t end = words.find(L"\r\n", start);
+            std::wstring line = words.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+            size_t colon = line.find(L": ");
+            std::wstring label = colon == std::wstring::npos ? L"" : line.substr(0, colon + 1);
+            lines.emplace_back(label, colon == std::wstring::npos ? line : line.substr(colon + 2));
+            column = std::max(column, look::TextWidth(dc, fonts.text, label));
+            if (end == std::wstring::npos) {
+                break;
+            }
+            start = end + 2;
+        }
+        column += Px(6);
+        int y = box.top;
+        SetBkMode(dc, TRANSPARENT);
+        for (const auto& [label, value] : lines) {
+            RECT valueBox = {box.left + column, y, box.right, y};
+            DrawTextW(dc, value.c_str(), -1, &valueBox, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+            int h = std::max<int>(valueBox.bottom - valueBox.top, Px(16));
+            if (target) {
+                RECT labelBox = {box.left, y, box.left + column, y + h};
+                SetTextColor(dc, look::Color(look::Role::GrayText));
+                DrawTextW(dc, label.c_str(), -1, &labelBox, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+                valueBox = {box.left + column, y, box.right, y + h};
+                SetTextColor(dc, look::Color(look::Role::Text));
+                DrawTextW(dc, value.c_str(), -1, &valueBox, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+            }
+            y += h;
+        }
+        SelectObject(dc, old);
+        if (!target) {
+            ReleaseDC(details, dc);
+        }
+        return y - box.top;
     }
 
     // ---- the lists' keys, mouse and drops ----
@@ -1689,7 +1736,8 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.from = ui::Label(parent, L"", IDC_MSG_FROM, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.address = ui::Label(parent, L"", 0, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.subject = ui::Label(parent, L"", IDC_MSG_SUBJECT, SS_LEFT);
-    v.details = ui::Label(parent, L"", IDC_MSG_DETAILS, SS_LEFT);
+    // owner-drawn: the labels (To:, MAIL FROM: ...) dim, their values in the text color; the words stay its text
+    v.details = ui::Label(parent, L"", IDC_MSG_DETAILS, SS_OWNERDRAW);
     v.empty = ui::Label(parent, L"No message selected", IDC_MSG_EMPTY, SS_CENTER);
     v.remoteText = ui::Label(parent, L"Pictures from the internet are blocked.", IDC_MSG_REMOTE, SS_LEFT);
     v.pictures = ui::Button(parent, L"Show pictures", IDC_MSG_PICTURES);
@@ -1868,6 +1916,11 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
     }
     if (item.CtlID == IDC_MSG_LIST) {
         impl_->DrawMessage(item);
+        return true;
+    }
+    if (item.CtlID == IDC_MSG_DETAILS) {
+        FillRect(item.hDC, &item.rcItem, look::Brush(look::Role::Card));
+        impl_->DrawDetails(item.hDC, item.rcItem);
         return true;
     }
     return false;

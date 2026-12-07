@@ -49,6 +49,9 @@ std::wstring JsonWords(const json& value);
 void CopyToClipboard(HWND owner, const std::wstring& text);
 // "1 session", "2 sessions"
 std::wstring Plural(long long count, const wchar_t* word);
+// a rich edit's words replaced with an RTF document: it follows its newest line while the reader is at the end, else
+// it keeps the reader's place
+void ShowRtf(HWND edit, const std::string& rtf);
 // writes text as UTF-8, false on failure
 bool WriteTextFile(const std::wstring& file, const std::wstring& text);
 
@@ -284,8 +287,12 @@ enum ControlId {
 class Sidebar {
 public:
     void Create(HWND parent);
-    // the sidebar's width at `dpi`
+    // the sidebar's width at `dpi`, the compact one's in a narrow window
     static int Width(UINT dpi);
+    // compact, as NavigationView below 1000 pixels: the icons of the sections, the state's dot, Start or Stop as an
+    // icon; true when it changed
+    bool SetCompact(bool compact);
+    static bool Compact();
     // the height its content needs at `dpi`, the window's least height
     static int Height(UINT dpi);
     void SetFonts(const Fonts& fonts);
@@ -312,6 +319,7 @@ private:
     };
 
     void DrawRow(const DRAWITEMSTRUCT& item);
+    void DrawRowWords(look::Canvas& canvas, const Row& row, const RECT& pill, int iconLeft);
     void DrawStatus(const DRAWITEMSTRUCT& item);
     void DrawButton(const DRAWITEMSTRUCT& item);
     void LayoutStatus();
@@ -351,11 +359,14 @@ class FullView;
 class SectionView {
 public:
     // a row of a card: its title, a line under it, its controls on the right; a heading inside the card, or a note
-    enum class RowKind { Normal, Heading, Note };
+    // Category: a heading above a card of its own, the rows after it lie on that card
+    enum class RowKind { Normal, Heading, Note, Category };
     struct Row {
         RowKind kind = RowKind::Normal;
         HWND title = nullptr;
         HWND description = nullptr;
+        // a name in monospace after the title (a quirk's), on a line of its own when they do not fit
+        HWND code = nullptr;
         std::vector<HWND> controls;
         // shows the draft's values again (the rows of the settings table)
         std::function<void()> refresh;
@@ -373,7 +384,8 @@ public:
         std::function<std::string()> signature;
         std::function<void(Group&)> build;
         std::string built;
-        RECT card = {};
+        // its cards: one, or one a category
+        std::vector<RECT> cards;
     };
 
     void Create(HWND parent);
@@ -397,6 +409,8 @@ public:
     void SetWidth(HWND control, int width);
     // the color a label's words are drawn in
     void SetInk(HWND label, look::Role role);
+    // a name in monospace after the row's title, dim (a quirk's preset name)
+    void SetCode(Row& row, const std::wstring& code);
     // asks the sidecar, the reply goes to `done` while the section shows; then the section is refreshed
     void Ask(const std::string& method, const json& params, std::function<void(const json&)> done);
     // data the custom groups asked the sidecar for (accounts, extensions, oauthView), kept while the section shows

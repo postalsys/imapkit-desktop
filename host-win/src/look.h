@@ -42,6 +42,7 @@ enum class Role {
     FieldEdge,    // its lower edge
     ErrorText,    // words that say what is wrong
     Note,         // an InfoBar: the restart bar
+    Disabled,     // the words of a row that is off (TextFillColorDisabled)
     Count
 };
 

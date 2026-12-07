@@ -72,15 +72,6 @@ std::string RtfColor(COLORREF color) {
     return "\\red" + std::to_string(GetRValue(color)) + "\\green" + std::to_string(GetGValue(color)) + "\\blue" + std::to_string(GetBValue(color)) + ";";
 }
 
-DWORD CALLBACK StreamIn(DWORD_PTR cookie, LPBYTE buffer, LONG size, LONG* read) {
-    auto* source = reinterpret_cast<std::pair<const std::string*, size_t>*>(cookie);
-    size_t left = source->first->size() - source->second;
-    *read = static_cast<LONG>(std::min<size_t>(left, static_cast<size_t>(size)));
-    memcpy(buffer, source->first->data() + source->second, static_cast<size_t>(*read));
-    source->second += static_cast<size_t>(*read);
-    return 0;
-}
-
 enum { kSave = 450, kClear };
 
 }  // namespace
@@ -188,16 +179,7 @@ struct ClientView::Impl {
             rtf += "\\cf1 " + Rtf(gen::words::ClientEmpty) + "\\par\n";
         }
         rtf += "}";
-        SCROLLINFO info = {sizeof(info), SIF_ALL};
-        bool atEnd = !GetScrollInfo(session, SB_VERT, &info) || info.nPos + static_cast<int>(info.nPage) >= info.nMax - Px(20);
-        SendMessageW(session, WM_SETREDRAW, FALSE, 0);
-        std::pair<const std::string*, size_t> source = {&rtf, 0};
-        EDITSTREAM stream = {reinterpret_cast<DWORD_PTR>(&source), 0, StreamIn};
-        SendMessageW(session, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
-        if (atEnd) {
-            SendMessageW(session, WM_VSCROLL, SB_BOTTOM, 0);
-        }
-        SendMessageW(session, WM_SETREDRAW, TRUE, 0);
+        ShowRtf(session, rtf);
         InvalidateRect(session, nullptr, TRUE);
     }
 
@@ -335,8 +317,8 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     SendMessageW(v.host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Host"));
     v.port = ui::Field(parent, IDC_CLIENT_PORT, ES_NUMBER);
     SendMessageW(v.port, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Port"));
-    v.tlsLabel = ui::Label(parent, L"TLS", 0, SS_LEFTNOWORDWRAP);
-    v.tls = ui::Switch(parent, L"TLS", IDC_CLIENT_TLS);
+    v.tlsLabel = ui::Label(parent, gen::words::ClientTls, 0, SS_LEFTNOWORDWRAP);
+    v.tls = ui::Switch(parent, gen::words::ClientTls, IDC_CLIENT_TLS);
     v.connect = ui::Button(parent, L"Connect", IDC_CLIENT_CONNECT, look::ButtonKind::Accent);
     v.save = ui::Button(parent, L"Save\u2026", kSave);
     v.clear = ui::Button(parent, L"Clear", kClear);
@@ -418,7 +400,11 @@ void ClientView::Layout(const RECT& area) {
     int y = area.top - v.Px(12);
     int width = area.right - area.left;
     int connectWidth = std::max(ui::ButtonWidth(v.connect), v.Px(104));
-    int tlsWidth = v.Px(30) + v.Px(80) + v.Px(12);
+    // the label as wide as its words (SSL/TLS), then the switch
+    HDC labelDc = GetDC(v.tlsLabel);
+    int labelWidth = look::TextWidth(labelDc, v.fonts.text, gen::words::ClientTls) + v.Px(8);
+    ReleaseDC(v.tlsLabel, labelDc);
+    int tlsWidth = labelWidth + v.Px(80) + v.Px(12);
     int presetWidth = v.Px(170), hostWidth = v.Px(140), portWidth = v.Px(56);
     int firstLine = presetWidth + v.Px(18) + hostWidth + v.Px(26) + portWidth + v.Px(20);
     bool twoLines = firstLine + tlsWidth + connectWidth > width;
@@ -442,8 +428,8 @@ void ClientView::Layout(const RECT& area) {
         middle = y + buttonHeight / 2;
         x = area.left;
     }
-    place(v.tlsLabel, x, middle - v.Px(9), v.Px(30), v.Px(18));
-    place(v.tls, x + v.Px(30), middle - v.Px(16), v.Px(80), v.Px(32));
+    place(v.tlsLabel, x, middle - v.Px(9), labelWidth, v.Px(18));
+    place(v.tls, x + labelWidth, middle - v.Px(16), v.Px(80), v.Px(32));
     x += tlsWidth;
     place(v.connect, x - ring, y, connectWidth, buttonHeight);
     // the state, with Save and Clear of the session at the right

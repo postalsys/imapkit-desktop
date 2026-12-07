@@ -91,6 +91,8 @@ struct SettingRow {
     HWND field = nullptr;
     HWND toggle = nullptr;
     HWND choice = nullptr;
+    // the unit after a number (or the empty column where it would be)
+    HWND unit = nullptr;
     // the port an optional port goes back to when switched on again
     long long lastPort = 0;
     // the row sets its controls itself: their notifications are not changes of the user
@@ -114,6 +116,11 @@ void SetText(HWND field, const std::wstring& text) {
         SetWindowTextW(field, text.c_str());
     }
 }
+
+// a number field's width, and the column after it: its unit, an optional port's switch, or nothing, so the fields of
+// a card line up
+constexpr int kNumberWidth = 140;
+constexpr int kUnitWidth = 100;
 
 void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
     auto setting = std::make_shared<SettingRow>();
@@ -147,8 +154,10 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                                            }
                                        })),
                                        ES_RIGHT | ES_NUMBER);
-            view.SetWidth(setting->field, 96);
-            controls = {setting->field};
+            view.SetWidth(setting->field, kNumberWidth);
+            setting->unit = ui::Label(window, L"", 0, SS_LEFTNOWORDWRAP);
+            view.SetWidth(setting->unit, kUnitWidth);
+            controls = {setting->field, setting->unit};
             break;
         case gen::RowKind::OptionalPort:
             setting->field = ui::Field(window, view.Handle(handler([setting, key, fieldText] {
@@ -162,7 +171,8 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                                                                          bool on = SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
                                                                          EditSetting(key, on ? setting->lastPort : 0);
                                                                      })));
-            view.SetWidth(setting->field, 96);
+            view.SetWidth(setting->field, kNumberWidth);
+            view.SetWidth(setting->toggle, kUnitWidth);
             controls = {setting->field, setting->toggle};
             break;
         case gen::RowKind::Number: {
@@ -181,13 +191,11 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                 // the default the server uses when it is empty, else No limit
                 SendMessageW(setting->field, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(row.empty ? row.empty : gen::words::NoLimit));
             }
-            view.SetWidth(setting->field, 140);
-            controls = {setting->field};
-            if (row.unit) {
-                HWND unit = ui::Label(window, row.unit, 0, SS_LEFTNOWORDWRAP);
-                view.SetInk(unit, look::Role::GrayText);
-                controls.push_back(unit);
-            }
+            view.SetWidth(setting->field, kNumberWidth);
+            setting->unit = ui::Label(window, row.unit ? row.unit : L"", 0, SS_LEFTNOWORDWRAP);
+            view.SetInk(setting->unit, look::Role::GrayText);
+            view.SetWidth(setting->unit, kUnitWidth);
+            controls = {setting->field, setting->unit};
             break;
         }
         case gen::RowKind::Text:
@@ -212,9 +220,9 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
             break;
     }
     SectionView::Row& added = view.AddRow(group, RowKind::Normal, title, row.description ? row.description : L"", controls);
-    HWND titleLabel = added.title;
+    HWND titleLabel = added.title, descriptionLabel = added.description;
     SectionView* host = &view;
-    added.refresh = [setting, titleLabel, host] {
+    added.refresh = [setting, titleLabel, descriptionLabel, host] {
         const gen::Row& r = *setting->row;
         const json& draft = TheState().draft;
         const json* value = JsonAt(draft, r.key);
@@ -261,8 +269,15 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
             bool on = r.kind != gen::RowKind::OptionalPort || SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
             EnableWindow(setting->field, enabled && on);
         }
-        host->SetInk(titleLabel, enabled ? look::Role::Text : look::Role::GrayText);
+        host->SetInk(titleLabel, enabled ? look::Role::Text : look::Role::Disabled);
         InvalidateRect(titleLabel, nullptr, FALSE);
+        // a row that is off: all its words in the disabled color
+        for (HWND quiet : {descriptionLabel, setting->unit}) {
+            if (quiet) {
+                host->SetInk(quiet, enabled ? look::Role::GrayText : look::Role::Disabled);
+                InvalidateRect(quiet, nullptr, FALSE);
+            }
+        }
         setting->updating = false;
     };
 }
@@ -320,13 +335,25 @@ private:
             const json& overview = TheState().overview;
             const json settings = overview.is_object() ? overview.value("clientSettings", json::array()) : json::array();
             for (const json& part : settings) {
-                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), L"", {});
+                // a group that only comes with the restart says so, dimmed
+                bool comes = part.value("pending", json(false)) == json(true);
+                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", {});
                 for (const json& row : part.value("rows", json::array())) {
                     std::wstring value = JsonText(row, "value");
                     HWND text = Value(value);
                     view_.SetWidth(text, 280);
                     HWND copy = Button(gen::words::Copy, [value] { CopyToClipboard(MainWindow(), value); });
-                    Item(g, JsonText(row, "label"), L"", {text, copy});
+                    // what the server listens on now; the value after the restart as a dim second line
+                    std::wstring after;
+                    if (row.contains("pending") && !row["pending"].is_null()) {
+                        after = gen::words::AfterRestart;
+                        after.replace(after.find(L"{value}"), 7, JsonWords(row["pending"]));
+                    }
+                    Item(g, JsonText(row, "label"), after, {text, copy});
+                    if (comes) {
+                        view_.SetInk(g.rows.back().title, look::Role::GrayText);
+                        view_.SetInk(text, look::Role::GrayText);
+                    }
                 }
             }
         };
@@ -350,7 +377,18 @@ private:
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
         view_.SetWidth(search, 200);
         group.accessory.push_back(search);
-        group.accessory.push_back(Button(L"Presets…", [this] { ChoosePreset(); }));
+        // Presets: a drop-down whose choice sets the extensions, then shows its placeholder again
+        presets_ = ui::Choice(view_.hwnd(), view_.Handle([this](int code) {
+            if (code == CBN_SELCHANGE) {
+                ChoosePreset();
+            }
+        }));
+        SendMessageW(presets_, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"Presets"));
+        SetWindowTextW(presets_, L"Presets");
+        view_.SetWidth(presets_, 180);
+        // its box as high as the buttons beside it
+        SendMessageW(presets_, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), look::Scale(26, GetDpiForWindow(view_.hwnd())));
+        group.accessory.push_back(presets_);
         group.accessory.push_back(Button(gen::words::RestoreDefaults, [] { EditSetting("plugins", TheState().defaults.value("plugins", json::array())); }));
         group.signature = [this] {
             json plugins = Plugins();
@@ -364,6 +402,11 @@ private:
             const json data = view_.cache.value("extensions", json());
             if (!data.is_object()) {
                 return;
+            }
+            if (SendMessageW(presets_, CB_GETCOUNT, 0, 0) == 0) {
+                for (const json& preset : data.value("presets", json::array())) {
+                    SendMessageW(presets_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(JsonText(preset, "label").c_str()));
+                }
             }
             for (const json& part : data.value("groups", json::array())) {
                 std::vector<json> shown;
@@ -380,7 +423,8 @@ private:
                 if (shown.empty()) {
                     continue;
                 }
-                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), L"", {});
+                // each category on a card of its own under its heading
+                view_.AddRow(g, RowKind::Category, JsonText(part, "title"), L"", {});
                 for (const json& info : shown) {
                     ExtensionRow(g, info);
                 }
@@ -400,7 +444,8 @@ private:
         std::wstring lines = JsonText(info, "summary");
         std::wstring loadedBy = JsonText(info, "loadedBy"), conflicts = JsonText(info, "conflictsWith");
         if (!loadedBy.empty()) {
-            lines += L" Loaded by " + loadedBy + L".";
+            // what loads it, on a line of its own under what it does (the same words as on the Mac and Linux)
+            lines += L"\r\nLoaded by " + loadedBy + L".";
         }
         if (!conflicts.empty()) {
             lines += L" Can not run together with " + conflicts + L", the server refuses to start.";
@@ -426,8 +471,16 @@ private:
         // an extension another one loads is on while that one is
         SendMessageW(toggle, BM_SETCHECK, info.value("selected", false) || !loadedBy.empty() ? BST_CHECKED : BST_UNCHECKED, 0);
         EnableWindow(toggle, loadedBy.empty());
+        // (i): the extension's help as the tip, a click opens its documentation
+        std::wstring help = JsonText(info, "help"), url = JsonText(info, "url");
+        int helpId = view_.Handle([url](int code) {
+            if (code == BN_CLICKED && !url.empty()) {
+                Open(url.c_str());
+            }
+        });
+        HWND about = ui::IconButton(view_.hwnd(), "info", help.empty() ? L"About " + label : help, helpId);
         std::wstring rfc = JsonText(info, "rfc");
-        SectionView::Row& row = view_.AddRow(group, RowKind::Normal, rfc.empty() ? label : label + kDot + L"RFC " + rfc, lines, {toggle});
+        SectionView::Row& row = view_.AddRow(group, RowKind::Normal, rfc.empty() ? label : label + kDot + L"RFC " + rfc, lines, {about, toggle});
         if (!conflicts.empty() && row.description) {
             view_.SetInk(row.description, look::Role::ErrorText);
         }
@@ -436,22 +489,14 @@ private:
     void ChoosePreset() {
         const json data = view_.cache.value("extensions", json());
         const json presets = data.is_object() ? data.value("presets", json::array()) : json::array();
-        if (presets.empty()) {
-            return;
-        }
-        HMENU menu = CreatePopupMenu();
-        for (size_t i = 0; i < presets.size(); i++) {
-            AppendMenuW(menu, MF_STRING, i + 1, JsonText(presets[i], "label").c_str());
-        }
-        POINT at;
-        GetCursorPos(&at);
-        int chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, view_.hwnd(), nullptr);
-        DestroyMenu(menu);
-        if (chosen > 0) {
-            EditSetting("plugins", presets[static_cast<size_t>(chosen - 1)].value("extensions", json::array()));
+        auto chosen = SendMessageW(presets_, CB_GETCURSEL, 0, 0);
+        SendMessageW(presets_, CB_SETCURSEL, static_cast<WPARAM>(-1), 0);
+        if (chosen >= 0 && static_cast<size_t>(chosen) < presets.size()) {
+            EditSetting("plugins", presets[static_cast<size_t>(chosen)].value("extensions", json::array()));
         }
     }
 
+    HWND presets_ = nullptr;
     HWND searchField_ = nullptr;
 
     // ---- Accounts ----
@@ -504,14 +549,18 @@ private:
                                  }
                                  for (size_t i = 0; i < users.size(); i++) {
                                      if (static_cast<int>(i) != index && JsonText(users[i], "username") == name) {
-                                         return L"There is already an account " + name + L".";
+                                         std::wstring words = gen::words::AccountExists;
+                                         words.replace(words.find(L"{name}"), 6, name);
+                                         return words;
                                      }
                                  }
                                  if (JsonText(v, "password").empty()) {
                                      return L"The account needs a password.";
                                  }
                                  return L"";
-                             });
+                             },
+                             // the primary button says what it does: Add a new account, OK for changes
+                             index < 0 ? L"Add" : L"OK");
         if (!ok) {
             return;
         }
@@ -553,22 +602,28 @@ private:
                     }));
                     bool on = std::find(selected.begin(), selected.end(), json(name)) != selected.end();
                     SendMessageW(toggle, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
-                    // the title for people, the preset's name before what it does
+                    // the title for people, the preset's name in monospace after it
                     std::wstring title = JsonText(quirk, "title");
-                    view_.AddRow(g, RowKind::Normal, title.empty() ? Widen(name) : title, Widen(name) + kDot + JsonText(quirk, "description"), {toggle});
+                    SectionView::Row& row = view_.AddRow(g, RowKind::Normal, title.empty() ? Widen(name) : title, JsonText(quirk, "description"), {toggle});
+                    if (!title.empty()) {
+                        view_.SetCode(row, Widen(name));
+                    }
                 }
             });
     }
 
     void Script(Group& group) {
         group.accessory.push_back(Button(gen::words::RuleReference, [] { Open(gen::words::RuleReferenceUrl); }));
-        group.accessory.push_back(Button(L"Clear", [] { EditSetting("script", json::array()); }));
+        HWND clear = Button(L"Clear", [] { EditSetting("script", json::array()); });
+        group.accessory.push_back(clear);
         group.accessory.push_back(Button(L"Load…", [this] { LoadScript(); }));
         List(
             group, [this] { return Items("script").dump(); },
             gen::words::ScriptEmpty,
-            [this](Group& g) {
+            [this, clear](Group& g) {
                 json rules = Items("script");
+                // nothing to clear without rules
+                EnableWindow(clear, !rules.empty());
                 for (size_t i = 0; i < rules.size(); i++) {
                     const json& rule = rules[i];
                     std::wstring on = rule.contains("on") ? JsonWords(rule["on"]) : L"command";
@@ -679,7 +734,7 @@ private:
             SectionView::Row& row = view_.AddRow(g, RowKind::Normal, L"Outcome", L"", {choice, queue});
             if (!running) {
                 // the title as dim as its controls
-                view_.SetInk(row.title, look::Role::GrayText);
+                view_.SetInk(row.title, look::Role::Disabled);
                 Note(g, gen::words::OauthQueueOff);
                 return;
             }
@@ -830,7 +885,7 @@ private:
             Item(g, gen::words::ApiReference, gen::words::ApiReferenceUrl, {Button(L"Open", [] { Open(gen::words::ApiReferenceUrl); })});
             HWND open = Button(L"Open", [document] { Open(document.c_str()); });
             EnableWindow(open, !document.empty());
-            Item(g, gen::words::OpenapiDocument, document.empty() ? L"Served while the REST API listens." : document, {open});
+            Item(g, gen::words::OpenapiDocument, document.empty() ? gen::words::OpenapiOff : document, {open});
         };
     }
 };

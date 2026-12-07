@@ -16,6 +16,51 @@ const wchar_t* const kPointer = L"ImapKitDesktopPointer";
 // the icon of an icon button: the address of its name, which lives as long as the program (a literal)
 const wchar_t* const kIcon = L"ImapKitDesktopIcon";
 
+// a field's placeholder, drawn by the field in the quiet text color (Windows' own cue is too faint in dark)
+struct Cue {
+    std::wstring text;
+};
+
+LRESULT CALLBACK FieldProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR data) {
+    auto* cue = reinterpret_cast<Cue*>(data);
+    switch (message) {
+        case EM_SETCUEBANNER:
+            cue->text = lParam ? reinterpret_cast<const wchar_t*>(lParam) : L"";
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return TRUE;
+        case EM_GETCUEBANNER:
+            if (lParam && wParam) {
+                wcsncpy_s(reinterpret_cast<wchar_t*>(wParam), static_cast<size_t>(lParam), cue->text.c_str(), _TRUNCATE);
+            }
+            return TRUE;
+        case WM_PAINT: {
+            LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+            if (!cue->text.empty() && GetWindowTextLengthW(hwnd) == 0) {
+                HDC dc = GetDC(hwnd);
+                RECT box;
+                SendMessageW(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&box));
+                HGDIOBJ old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0)));
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, look::Color(look::Role::GrayText));
+                UINT align = (GetWindowLongPtrW(hwnd, GWL_STYLE) & ES_RIGHT) ? DT_RIGHT : DT_LEFT;
+                DrawTextW(dc, cue->text.c_str(), -1, &box, align | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+                SelectObject(dc, old);
+                ReleaseDC(hwnd, dc);
+            }
+            return result;
+        }
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            InvalidateRect(hwnd, nullptr, TRUE);
+            break;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, FieldProc, 0);
+            delete cue;
+            break;
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
+
 // the tooltip of a window's icon buttons, one for each window
 HWND TooltipOf(HWND parent) {
     static std::map<HWND, HWND> tips;
@@ -168,7 +213,9 @@ HWND Switch(HWND parent, const std::wstring& name, int id) {
 
 HWND Field(HWND parent, int id, DWORD style) {
     // a field of one line scrolls sideways, one of several wraps its words
-    return Make(parent, L"EDIT", L"", WS_TABSTOP | ((style & ES_MULTILINE) ? 0 : ES_AUTOHSCROLL) | style, id);
+    HWND field = Make(parent, L"EDIT", L"", WS_TABSTOP | ((style & ES_MULTILINE) ? 0 : ES_AUTOHSCROLL) | style, id);
+    SetWindowSubclass(field, FieldProc, 0, reinterpret_cast<DWORD_PTR>(new Cue()));
+    return field;
 }
 
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {

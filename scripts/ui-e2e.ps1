@@ -157,10 +157,13 @@ function AccountsSteps {
     SetText $fields[0] 'testuser'
     SetText $fields[1] 'secret'
     $ok = [Native.Win]::GetDlgItem($editor, 1)
-    [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
-    Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq 'There is already an account testuser.' } 5)) 'a name that is taken is refused in the form'
+    Check ((TextOf $ok) -eq 'Add') "the form's primary button says Add ($(TextOf $ok))"
+    $taken = $uiWords.account_exists.Replace('{name}', 'testuser')
+    Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq $taken } 5)) 'a name that is taken shows why as it is typed'
+    Check (-not [Native.Win]::IsWindowEnabled($ok)) 'Add stays off while the name is taken'
     [void](Shot 'win-light-accounts-sheet' -Keep)
     SetText $fields[0] 'alice@example.com'
+    Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) 'Add turns on for a free name'
     [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
     Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)) 'OK adds the account'
     Check ([bool](WaitFor { HasText 'alice@example.com' } 5)) 'the list shows it'
@@ -566,7 +569,7 @@ foreach ($appearance in 'light', 'dark') {
             # F6 moves the keyboard to the section and back
             $section = [Native.Win]::GetDlgItem($script:main, $IDC_SECTION)
             [Native.Win]::Press(0x75, 0)
-            Check ([bool](WaitFor { [Native.Win]::FocusOf($script:main) -eq $section } 5)) 'F6 moves the keyboard to the section'
+            Check ([bool](WaitFor { [Native.Win]::IsChild($section, [Native.Win]::FocusOf($script:main)) } 5)) "F6 moves the keyboard to the section's first control ($([Native.Win]::ClassOf([Native.Win]::FocusOf($script:main))))"
             [void](Shot 'win-light-focus-section')
             [Native.Win]::Press(0x75, 0)
             Check ([bool](WaitFor { [Native.Win]::FocusOf($script:main) -eq $list } 5)) 'F6 moves it back to the sidebar'

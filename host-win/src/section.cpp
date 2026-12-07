@@ -22,7 +22,8 @@ constexpr int kRight = 36;
 constexpr int kRowPadding = 16;   // the words and controls of a row from the card's edges
 constexpr int kRowHeight = 52;
 constexpr int kHeadingRowHeight = 36;
-constexpr int kGap = 10;          // between the controls of a row
+constexpr int kGap = 10;
+constexpr int kTitleMinimum = 120;  // a row's title keeps this much width, its labels and drop-downs give it up          // between the controls of a row
 constexpr int kBarHeight = 52;
 
 bool IsClass(HWND window, const wchar_t* name) {
@@ -85,7 +86,10 @@ void SectionView::SetFonts(const Fonts& fonts) {
             if (row.description) {
                 SendMessageW(row.description, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
             }
-            if (row.kind == RowKind::Heading && row.title) {
+            if (row.code) {
+                SendMessageW(row.code, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.mono), FALSE);
+            }
+            if ((row.kind == RowKind::Heading || row.kind == RowKind::Category) && row.title) {
                 SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.semibold), FALSE);
             }
             if (row.strong && row.title) {
@@ -131,7 +135,7 @@ void SectionView::Clear() {
 
 void SectionView::DestroyRows(Group& group) {
     for (Row& row : group.rows) {
-        for (HWND window : {row.title, row.description}) {
+        for (HWND window : {row.title, row.description, row.code}) {
             if (window) {
                 inks_.erase(window);
                 DestroyWindow(window);
@@ -208,8 +212,8 @@ SectionView::Row& SectionView::AddRow(Group& group, RowKind kind, const std::wst
     Row row;
     row.kind = kind;
     row.title = ui::Label(hwnd_, title, 0);
-    SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(kind == RowKind::Heading ? fonts_.semibold : fonts_.body), FALSE);
-    if (kind != RowKind::Normal) {
+    SendMessageW(row.title, WM_SETFONT, reinterpret_cast<WPARAM>(kind == RowKind::Heading || kind == RowKind::Category ? fonts_.semibold : fonts_.body), FALSE);
+    if (kind != RowKind::Normal && kind != RowKind::Category) {
         SetInk(row.title, look::Role::GrayText);
     }
     // the tab order follows the rows: the controls after the row's title, which screen readers read as their name
@@ -236,6 +240,12 @@ void SectionView::SetWidth(HWND control, int width) {
 
 void SectionView::SetInk(HWND label, look::Role role) {
     inks_[label] = role;
+}
+
+void SectionView::SetCode(Row& row, const std::wstring& code) {
+    row.code = ui::Label(hwnd_, code, 0, SS_LEFTNOWORDWRAP);
+    SendMessageW(row.code, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.mono), FALSE);
+    SetInk(row.code, look::Role::GrayText);
 }
 
 void SectionView::Ask(const std::string& method, const json& params, std::function<void(const json&)> done) {
@@ -361,8 +371,11 @@ void SectionView::LayoutChildren() {
             int w = WidthOf(*it);
             x -= w;
             bool field = IsClass(*it, L"Edit");
-            int h = field ? Px(20) : IsClass(*it, L"ComboBox") ? Px(300) : buttonHeight;
-            place(*it, field ? x + Px(8) : x, y + (lineHeight - (field ? h : std::min(h, buttonHeight))) / 2, field ? w - Px(16) : w, h);
+            bool choice = IsClass(*it, L"ComboBox");
+            int h = field ? Px(20) : choice ? Px(300) : buttonHeight;
+            // a drop-down's box is 32 pixels high like a button's face, its list drops below it
+            int controlTop = field ? y + (lineHeight - h) / 2 : choice ? y + (lineHeight - Px(32)) / 2 : y + (lineHeight - std::min(h, buttonHeight)) / 2;
+            place(*it, field ? x + Px(8) : x, controlTop, field ? w - Px(16) : w, h);
             x -= Px(kGap / 2);
         }
         y += lineHeight + Px(4);
@@ -372,31 +385,82 @@ void SectionView::LayoutChildren() {
             y += h;
         }
         y += Px(8);
-        group->card = {left - Px(1), y, left + width + Px(1), y};
+        group->cards = {{left - Px(1), y, left + width + Px(1), y}};
         for (Row& row : group->rows) {
+            if (row.kind == RowKind::Category) {
+                // the card so far ends, the category's heading above the next one
+                if (group->cards.back().bottom > group->cards.back().top) {
+                    y += Px(20);
+                } else {
+                    group->cards.pop_back();
+                }
+                int h = textHeight(row.title, width);
+                row.top = y;
+                place(row.title, left, y, width, h);
+                y += h + Px(8);
+                group->cards.push_back({left - Px(1), y, left + width + Px(1), y});
+                continue;
+            }
             row.top = y;
+            // the controls' widths; a title keeps at least 120 pixels, the widest label or drop-down gives them up
+            std::vector<int> widths;
             int controlsWidth = 0, controlsHeight = 0;
             for (HWND control : row.controls) {
-                controlsWidth += WidthOf(control) + Px(kGap);
-                controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : Px(34));
+                widths.push_back(WidthOf(control));
+                controlsWidth += widths.back() + Px(kGap);
+            }
+            int short_ = Px(kTitleMinimum) - (width - 2 * Px(kRowPadding) - controlsWidth);
+            for (size_t i = 0; short_ > 0 && i < row.controls.size(); i++) {
+                HWND control = row.controls[i];
+                if (ui::IsButton(control) || IsClass(control, L"Button") || IsClass(control, L"Edit")) {
+                    continue;
+                }
+                int give = std::min(short_, widths[i] - Px(60));
+                if (give > 0) {
+                    widths[i] -= give;
+                    controlsWidth -= give;
+                    short_ -= give;
+                }
+            }
+            for (size_t i = 0; i < row.controls.size(); i++) {
+                HWND control = row.controls[i];
+                bool label = !ui::IsButton(control) && IsClass(control, L"Static");
+                controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : label ? std::max(Px(34), textHeight(control, widths[i]) + Px(8)) : Px(34));
             }
             int textLeft = left + Px(kRowPadding);
             int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
             int titleH = textHeight(row.title, textWidth);
+            // the code after the title when both fit on the line, else under it
+            int codeWidth = 0, codeH = 0, titleWidth = 0;
+            if (row.code) {
+                codeWidth = WidthOf(row.code);
+                HDC dc = GetDC(row.title);
+                titleWidth = look::TextWidth(dc, reinterpret_cast<HFONT>(SendMessageW(row.title, WM_GETFONT, 0, 0)), GetWindowString(row.title)) + Px(2);
+                ReleaseDC(row.title, dc);
+                if (titleWidth + Px(10) + codeWidth > textWidth) {
+                    codeH = textHeight(row.code, textWidth);
+                }
+            }
             int descriptionH = row.description ? textHeight(row.description, textWidth) : 0;
             int minimum = Px(row.kind == RowKind::Heading ? kHeadingRowHeight : kRowHeight);
-            int height = std::max({minimum, titleH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
-            int textTop = y + (height - titleH - descriptionH) / 2;
+            int height = std::max({minimum, titleH + codeH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
+            int textTop = y + (height - titleH - codeH - descriptionH) / 2;
             if (row.kind == RowKind::Heading) {
                 // a heading inside a card sits low, over the rows it names
-                textTop = y + height - titleH - Px(6);
+                textTop = y + height - titleH - descriptionH - Px(6);
             }
             place(row.title, textLeft, textTop, textWidth, titleH);
-            place(row.description, textLeft, textTop + titleH, textWidth, descriptionH);
+            if (row.code && codeH) {
+                place(row.code, textLeft, textTop + titleH, textWidth, codeH);
+            } else if (row.code) {
+                place(row.code, textLeft + titleWidth + Px(10), textTop + (titleH - textHeight(row.code, codeWidth)) / 2, codeWidth, textHeight(row.code, codeWidth));
+            }
+            place(row.description, textLeft, textTop + titleH + codeH, textWidth, descriptionH);
             int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
+            size_t index = row.controls.size();
             for (auto it = row.controls.rbegin(); it != row.controls.rend(); ++it) {
                 HWND control = *it;
-                int w = WidthOf(control);
+                int w = widths[--index];
                 right -= w;
                 int middle = y + height / 2;
                 if (IsClass(control, L"Edit")) {
@@ -416,8 +480,11 @@ void SectionView::LayoutChildren() {
                 right -= Px(kGap);
             }
             y += height;
+            group->cards.back().bottom = y;
         }
-        group->card.bottom = y;
+        if (group->cards.back().bottom <= group->cards.back().top) {
+            group->cards.pop_back();
+        }
         y += group->rows.empty() ? 0 : Px(28);
     }
     EndDeferWindowPos(moves);
@@ -466,15 +533,24 @@ void SectionView::Paint(HDC dc, const RECT& area) {
     look::Canvas canvas(dc, area, false, look::Color(look::Role::Layer));
     int radius = Px(4);
     for (auto& group : groups_) {
-        if (group->rows.empty() || group->card.bottom <= group->card.top) {
+        if (group->rows.empty()) {
             continue;
         }
-        canvas.Fill(group->card, look::Argb(255, look::Color(look::Role::Card)), radius);
-        canvas.Stroke(group->card, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
-        // a line between the rows, in from the card's edges
+        for (const RECT& card : group->cards) {
+            canvas.Fill(card, look::Argb(255, look::Color(look::Role::Card)), radius);
+            canvas.Stroke(card, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
+        }
+        // a line between the rows of a card, in from its edges
         for (size_t i = 1; i < group->rows.size(); i++) {
-            RECT line = {group->card.left + Px(kRowPadding), group->rows[i].top, group->card.right - Px(kRowPadding), group->rows[i].top + 1};
-            canvas.Fill(line, look::Argb(255, look::Color(look::Role::Divider)));
+            if (group->rows[i].kind == RowKind::Category || group->rows[i - 1].kind == RowKind::Category) {
+                continue;
+            }
+            for (const RECT& card : group->cards) {
+                if (group->rows[i].top > card.top && group->rows[i].top < card.bottom) {
+                    RECT line = {card.left + Px(kRowPadding), group->rows[i].top, card.right - Px(kRowPadding), group->rows[i].top + 1};
+                    canvas.Fill(line, look::Argb(255, look::Color(look::Role::Divider)));
+                }
+            }
         }
     }
     if (full_) {
@@ -533,8 +609,10 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
         MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&box), 2);
         POINT middle = {(box.left + box.right) / 2, (box.top + box.bottom) / 2};
         for (auto& group : groups_) {
-            if (!group->rows.empty() && PtInRect(&group->card, middle)) {
-                back = look::Role::Card;
+            for (const RECT& card : group->cards) {
+                if (PtInRect(&card, middle)) {
+                    back = look::Role::Card;
+                }
             }
         }
         if (full_) {

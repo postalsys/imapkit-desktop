@@ -50,6 +50,7 @@ public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
 [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr param);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
 [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+[DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr hwnd);
 public static string ClassOf(IntPtr hwnd) {
     var name = new System.Text.StringBuilder(64);
     GetClassName(hwnd, name, 64);
