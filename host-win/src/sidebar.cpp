@@ -14,9 +14,12 @@ constexpr int kWidth = 240;
 constexpr int kCompactWidth = 48;
 constexpr int kStatusHeight = 64;
 // the rail's status band: the menu button over the server's
-constexpr int kRailStatusHeight = 84;
+constexpr int kRailStatusHeight = 78;
 constexpr int kHeaderHeight = 32;
 constexpr int kRowHeight = 34;
+// the rail: 40 pixels an item, a tight line between the groups, so eleven items fit a window 600 pixels high
+constexpr int kRailRowHeight = 40;
+constexpr int kRailHeaderHeight = 9;
 constexpr int kIconSize = 16;
 constexpr int kButtonHeight = 32;
 // the button's window is this much larger on every side than the button, for the focus ring around it
@@ -40,10 +43,22 @@ bool Sidebar::SetCompact(bool compact) {
     }
     g_compact = compact;
     ShowWindow(detail_, compact ? SW_HIDE : SW_SHOWNA);
+    for (size_t i = 0; i < rows_.size(); i++) {
+        SendMessageW(list_, LB_SETITEMHEIGHT, i, RowHeight(i));
+    }
     InvalidateRect(list_, nullptr, FALSE);
     InvalidateRect(state_, nullptr, FALSE);
     InvalidateRect(button_, nullptr, FALSE);
     return true;
+}
+
+int Sidebar::RowHeight(size_t row) const {
+    bool header = row < rows_.size() && rows_[row].header;
+    if (g_compact) {
+        // the first group needs no line over it
+        return Px(header ? (row == 0 ? 2 : kRailHeaderHeight) : kRailRowHeight);
+    }
+    return Px(header ? kHeaderHeight : kRowHeight);
 }
 
 int Sidebar::Height(UINT dpi) {
@@ -93,7 +108,7 @@ void Sidebar::SetFonts(const Fonts& fonts) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
     }
     for (size_t i = 0; i < rows_.size(); i++) {
-        SendMessageW(list_, LB_SETITEMHEIGHT, i, Px(rows_[i].header ? kHeaderHeight : kRowHeight));
+        SendMessageW(list_, LB_SETITEMHEIGHT, i, RowHeight(i));
     }
 }
 
@@ -119,9 +134,9 @@ void Sidebar::LayoutStatus() {
     int buttonSize = Px(36);
     if (g_compact) {
         // the menu button, then the server's state as a dot over its button, an icon
-        MoveWindow(menu_, (width - buttonSize) / 2 - ring, Px(4) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
-        MoveWindow(state_, 0, Px(38), width, Px(10), TRUE);
-        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(48) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
+        MoveWindow(menu_, (width - buttonSize) / 2 - ring, Px(2) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
+        MoveWindow(state_, 0, Px(35), width, Px(8), TRUE);
+        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(44) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
         return;
     }
     // the pane opened from the rail: the menu button before the state
@@ -202,7 +217,7 @@ bool Sidebar::MeasureItem(MEASUREITEMSTRUCT& item) {
     }
     // the rows are added in the order of rows_, each measured as it is added
     size_t row = item.itemID < rows_.size() ? item.itemID : rows_.size() - 1;
-    item.itemHeight = static_cast<UINT>(Px(rows_[row].header ? kHeaderHeight : kRowHeight));
+    item.itemHeight = static_cast<UINT>(RowHeight(row));
     return true;
 }
 
@@ -284,7 +299,8 @@ void Sidebar::DrawRow(const DRAWITEMSTRUCT& item) {
     if (row.header && g_compact) {
         // a line between the groups instead of their titles
         if (item.itemID > 0) {
-            canvas.Fill({rect.left + Px(10), rect.bottom - Px(10), rect.right - Px(10), rect.bottom - Px(9)}, look::Argb(255, look::Color(look::Role::Divider)));
+            int middle = (rect.top + rect.bottom) / 2;
+            canvas.Fill({rect.left + Px(10), middle, rect.right - Px(10), middle + Px(1)}, look::Argb(255, look::Color(look::Role::Divider)));
         }
         return;
     }

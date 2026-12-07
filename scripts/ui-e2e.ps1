@@ -628,8 +628,11 @@ foreach ($appearance in 'light', 'dark') {
         if ($appearance -eq 'dark') {
             # the welcome message in dark
             [void](ClickRow 'Messages')
+            if (-not (WaitFor { (SectionTitle) -eq 'Messages' } 2)) { [void](ClickRow 'Messages') }
             $messagesList = [Native.Win]::GetDlgItem((Section), 462)
-            if (WaitFor { [int][Native.Win]::SendMessage($messagesList, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0 } 10) {
+            $listed = WaitFor { [int][Native.Win]::SendMessage($messagesList, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0 } 10
+            Check ([bool]$listed) "the Inbox lists messages in dark ($(SectionTitle))"
+            if ($listed) {
                 $rect = New-Object Native.Win+RECT
                 [void][Native.Win]::SendMessage($messagesList, $LB_GETITEMRECT, [IntPtr]0, [ref]$rect)
                 $point = New-Object Native.Win+POINT

@@ -38,15 +38,22 @@ std::wstring UserDataFolder() {
 // the reader's default look for a document of the sidecar: Segoe UI and margins like the header's, put right after
 // the Content-Security-Policy, so the message's own styles come later and win. A document without the policy is
 // returned as it is (the policy has to stay the first thing in the head)
-std::wstring ReaderDocument(const std::wstring& html) {
+std::wstring ReaderDocument(const std::wstring& html, bool dark) {
     size_t policy = html.find(L"http-equiv=\"Content-Security-Policy\"");
     size_t end = policy == std::wstring::npos ? std::wstring::npos : html.find(L'>', policy);
     if (end == std::wstring::npos) {
         return html;
     }
     // the source (the sidecar's pre in Courier New) in Cascadia Mono at the protocol log's size, 9 points
+    // dark: the page on the reading pane's color, so it does not lie a shade darker under the header (a selector
+    // stronger than the sidecar's html,body rule, which comes later in the head)
+    wchar_t pane[80] = L"";
+    if (dark) {
+        COLORREF card = look::Color(look::Role::Card);
+        swprintf_s(pane, L"html:root,html:root>body{background:#%02x%02x%02x!important}", GetRValue(card), GetGValue(card), GetBValue(card));
+    }
     return html.substr(0, end + 1) +
-           L"<style>html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
+           L"<style>" + std::wstring(pane) + L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
            L"pre[style*=\"Courier New\"]{font-family:\"Cascadia Mono\",Consolas,monospace!important;font-size:12px!important}</style>" +
            html.substr(end + 1);
 }
@@ -247,7 +254,8 @@ void Preview::ApplyLook() {
     }
     ComPtr<ICoreWebView2Controller2> controller2;
     if (SUCCEEDED(controller_.As(&controller2))) {
-        COREWEBVIEW2_COLOR color = dark_ ? COREWEBVIEW2_COLOR{255, 0x1E, 0x1F, 0x22} : COREWEBVIEW2_COLOR{255, 255, 255, 255};
+        COLORREF card = look::Color(look::Role::Card);
+        COREWEBVIEW2_COLOR color = dark_ ? COREWEBVIEW2_COLOR{255, GetRValue(card), GetGValue(card), GetBValue(card)} : COREWEBVIEW2_COLOR{255, 255, 255, 255};
         controller2->put_DefaultBackgroundColor(color);
     }
 }
@@ -264,7 +272,7 @@ void Preview::Show(const std::wstring& html, bool remoteImages) {
             L"<!doctype html><html><body style=\"font:14px 'Segoe UI'\"><p>This message is too large to preview. Use <b>Source</b> to see it.</p></body></html>");
         return;
     }
-    view_->NavigateToString(ReaderDocument(html).c_str());
+    view_->NavigateToString(ReaderDocument(html, dark_).c_str());
 }
 
 void Preview::Clear() {

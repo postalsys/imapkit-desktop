@@ -380,6 +380,8 @@ private:
     };
 
     void DrawRow(const DRAWITEMSTRUCT& item);
+    // a row's height: an item or a group's title, the rail's tighter
+    int RowHeight(size_t row) const;
     void DrawRowWords(look::Canvas& canvas, const Row& row, const RECT& pill, int iconLeft);
     void DrawStatus(const DRAWITEMSTRUCT& item);
     void DrawButton(const DRAWITEMSTRUCT& item);
