@@ -10,26 +10,9 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     return MessageSummary(data)!
 }
 
-@Test func previewRulesBlockEverythingButDataAndTheDocument() throws {
-    let blocked = try #require(JSONSerialization.jsonObject(with: Data(PreviewRules.json(remoteImages: false).utf8)) as? [[String: Any]])
-    #expect(blocked.count == 3)
-    #expect((blocked[0]["trigger"] as? [String: Any])?["url-filter"] as? String == ".*")
-    #expect((blocked[0]["action"] as? [String: Any])?["type"] as? String == "block")
-    let allowed = blocked.dropFirst().map { ($0["trigger"] as? [String: Any])?["url-filter"] as? String }
-    #expect(allowed == ["^data:", "^about:"])
-    #expect(blocked.dropFirst().allSatisfy { ($0["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" })
-    // WebKit's url-filter has no alternation, every pattern is a rule of its own
-    #expect(!PreviewRules.json(remoteImages: false).contains("|"))
-}
-
-@Test func remotePicturesAllowHttpImagesOnly() throws {
-    let rules = try #require(JSONSerialization.jsonObject(with: Data(PreviewRules.json(remoteImages: true).utf8)) as? [[String: Any]])
-    #expect(rules.count == 4)
-    let last = try #require(rules.last?["trigger"] as? [String: Any])
-    #expect(last["url-filter"] as? String == "^https?://")
-    #expect(last["resource-type"] as? [String] == ["image"])
-    #expect((rules.last?["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules")
-    #expect(PreviewRules.blocked != PreviewRules.remoteImages)
+@Test func compiledRulesAreNamedByTheirContent() {
+    #expect(ruleHash("[]") == ruleHash("[]"))
+    #expect(ruleHash("[]") != ruleHash("[{}]"))
 }
 
 @Test func onlyWebAndMailLinksOpenOutside() {
@@ -89,10 +72,11 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
 
 @Test func summariesReadTheSidecarsShape() {
     let message = MessageSummary(["uid": 7, "flags": ["\\Seen"], "size": 452, "from": "A <a@example.com>", "fromName": "", "to": "b@example.com",
-                                  "subject": "Hi", "received": "2026-12-07T04:20:42.000Z", "hasAttachments": true])
+                                  "subject": "Hi", "received": "2026-12-07T04:20:42.000Z", "hasAttachments": true, "emlName": "Hi.eml"])
     #expect(message?.seen == true)
     #expect(message?.flagged == false)
     #expect(message?.sender == "A <a@example.com>")
+    #expect(message?.emlName == "Hi.eml")
     #expect(message?.received == Date(timeIntervalSince1970: 1_796_617_242))
     #expect(MessageSummary(["subject": "no uid"]) == nil)
 }
@@ -108,35 +92,20 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(headerDateText(parseISODate("2026-11-20T09:05:00Z"), locale: locale, timeZone: utc) == "November 20, 2026 at 9:05\u{202F}AM")
 }
 
-@Test func theOutboxShowsItsEnvelope() {
-    #expect(envelopeLines(nil) == nil)
-    let lines = envelopeLines(["from": "a@example.com", "to": ["b@example.com", "hidden@example.com"]])
-    #expect(lines?.mailFrom == "a@example.com")
-    #expect(lines?.rcptTo == "b@example.com, hidden@example.com")
-    let empty = envelopeLines(["from": "", "to": [String]()])
-    #expect(empty?.mailFrom == "<>")
-    #expect(empty?.rcptTo == "none")
-}
-
 @Test func addressesAndNames() {
-    #expect(accountAddress("testuser") == "testuser@imapkit.local")
-    #expect(accountAddress("alice@example.com") == "alice@example.com")
-    #expect(splitAddress("\"ImapKit Desktop\" <mock@imapkit.local>") == ("ImapKit Desktop", "mock@imapkit.local"))
-    #expect(splitAddress("plain@example.com") == ("", "plain@example.com"))
-    #expect(splitAddress("") == ("", ""))
-    #expect(senderInitials("\"ImapKit Desktop\" <mock@imapkit.local>") == "ID")
-    #expect(senderInitials("Alice <a@example.com>") == "A")
-    #expect(senderInitials("bob@example.com") == "B")
-    #expect(senderInitials("") == "?")
-    #expect(emlFileName("Re: a/b?") == "Re  a b.eml")
-    #expect(emlFileName("   ") == "message.eml")
+    #expect(senderInitials(name: "ImapKit Desktop", address: "mock@imapkit.local") == "ID")
+    #expect(senderInitials(name: "Alice", address: "a@example.com") == "A")
+    #expect(senderInitials(name: "", address: "bob@example.com") == "B")
+    #expect(senderInitials(name: "", address: "") == "?")
+    #expect(addressList([["name": "Test User", "address": "t@example.com"], ["name": "", "address": "b@example.com"]]) == "Test User <t@example.com>, b@example.com")
+    #expect(addressList(nil) == "")
     #expect(sizeText(452) == "452 bytes")
 }
 
 @Test func mailboxesBecomeATree() {
     let list = [
-        ["path": "INBOX", "name": "Inbox"], ["path": "Work", "name": "Work"], ["path": "Work/2026", "name": "2026", "parent": "Work"],
-        ["path": "Lost/Child", "name": "Child", "parent": "Lost"], ["path": "Trash", "name": "Trash", "specialUse": "\\Trash"],
+        ["path": "INBOX", "name": "Inbox", "icon": "mail_inbox"], ["path": "Work", "name": "Work"], ["path": "Work/2026", "name": "2026", "parent": "Work"],
+        ["path": "Lost/Child", "name": "Child", "parent": "Lost"], ["path": "Trash", "name": "Trash", "specialUse": "\\Trash", "icon": "delete"],
     ].compactMap { MailboxInfo($0) }
     let roots = mailboxTree(list)
     #expect(roots.map(\.info.path) == ["INBOX", "Work", "Lost/Child", "Trash"])

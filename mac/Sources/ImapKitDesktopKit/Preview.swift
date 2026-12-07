@@ -1,8 +1,8 @@
 // The message preview: a WKWebView that runs no scripts and loads nothing from the network. JavaScript is off, the
-// content rules (PreviewRules) block every load but embedded data: URLs, http and https images only after the user
-// asked for the pictures of that message, a link opens in the default browser (http, https and mailto) instead of
-// in the view, no window opens and the context menu has Copy only. The sidecar's documents carry a
-// Content-Security-Policy that says the same (docs/protocol.md), so a message has to get past both.
+// content rules (hello's previewRules from the sidecar) block every load but embedded data: URLs, http and https
+// images only after the user asked for the pictures of that message, a link opens in the default browser (http,
+// https and mailto) instead of in the view, no window opens and the context menu has Copy only. The sidecar's
+// documents carry a Content-Security-Policy that says the same (docs/protocol.md), so a message has to get past both.
 import AppKit
 import WebKit
 
@@ -28,6 +28,9 @@ final class AppearanceView: NSView {
 
 @MainActor
 final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
+    /// The content rules of the sidecar (hello's previewRules), blocked and with remote images; set before a preview
+    /// shows a message
+    static var rules: [String: Any] = [:]
     /// The compiled rule lists, shared by every preview: blocked, and with remote images
     private static var compiled: [Bool: WKContentRuleList] = [:]
     private static var waiting: [Bool: [(WKContentRuleList?) -> Void]] = [:]
@@ -128,8 +131,11 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         waiting[remoteImages] = [done]
-        let identifier = remoteImages ? PreviewRules.remoteImages : PreviewRules.blocked
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: PreviewRules.json(remoteImages: remoteImages)) { list, error in
+        let list = rules[remoteImages ? "remoteImages" : "blocked"] as? [Any] ?? []
+        let json = (try? JSONSerialization.data(withJSONObject: list, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+        // the identifier names the rules' content, so a sidecar with other rules never gets a stored list of old ones
+        let identifier = "imapkit-preview-\(remoteImages ? "remote-images" : "blocked")-\(ruleHash(json))"
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
             MainActor.assumeIsolated {
                 if let error { FileHandle.standardError.write(Data("The preview's content rules did not compile: \(error)\n".utf8)) }
                 compiled[remoteImages] = list
@@ -184,4 +190,14 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         return nil
     }
+}
+
+/// A stable hash of a text (FNV-1a, 64 bits) in hex, for the identifier of compiled content rules
+func ruleHash(_ text: String) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in text.utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x0000_0100_0000_01b3
+    }
+    return String(hash, radix: 16)
 }

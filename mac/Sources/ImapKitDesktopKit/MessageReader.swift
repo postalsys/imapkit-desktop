@@ -25,16 +25,16 @@ final class MessageReader: NSObject {
     private var message: [String: Any] = [:]
     /// Message, Structure or Source; it stays while other messages open
     private(set) var mode = ReaderMode.message
-    let modeSwitcher = NSSegmentedControl(labels: ["Message", "Structure", "Source"], trackingMode: .selectOne, target: nil, action: nil)
+    let modeSwitcher = NSSegmentedControl(labels: [Words.viewMessage, Words.viewStructure, Words.viewSource], trackingMode: .selectOne, target: nil, action: nil)
     private let modeBar = NSView()
     /// Copy BODYSTRUCTURE, an icon at the bar's trailing edge so the switcher stays centered in a narrow pane
-    private let copyBodystructure = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy BODYSTRUCTURE") ?? NSImage(),
+    private let copyBodystructure = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: Words.copyBodystructure) ?? NSImage(),
                                              target: nil, action: nil)
     /// the message whose structure and source are shown, so a switch back and forth loads them once
     private var structureOf: (String, Int)?
     private var sourceOf: (String, Int)?
 
-    private let emptyLabel = NSTextField(labelWithString: "No message selected")
+    private let emptyLabel = NSTextField(labelWithString: Words.noMessageSelected)
     private let content = NSStackView()
     private let avatar = InitialsView()
     private let fromLabel = NSTextField(labelWithString: "")
@@ -118,8 +118,8 @@ final class MessageReader: NSObject {
         copyBodystructure.bezelStyle = .texturedRounded
         copyBodystructure.showsBorderOnlyWhileMouseInside = true
         copyBodystructure.imagePosition = .imageOnly
-        copyBodystructure.toolTip = "Copy BODYSTRUCTURE, as a FETCH sends it"
-        copyBodystructure.setAccessibilityLabel("Copy BODYSTRUCTURE")
+        copyBodystructure.toolTip = "\(Words.copyBodystructure), as a FETCH sends it"
+        copyBodystructure.setAccessibilityLabel(Words.copyBodystructure)
         copyBodystructure.onClick { [weak self] in copyToClipboard(self?.structure.bodystructure ?? "") }
         let modeLine = SeparatorLine()
         for item in [modeSwitcher, copyBodystructure, modeLine] as [NSView] {
@@ -187,7 +187,7 @@ final class MessageReader: NSObject {
         structureOf = nil
         sourceOf = nil
         emptyLabel.isHidden = false
-        emptyLabel.stringValue = count > 1 ? "\(count) messages selected" : "No message selected"
+        emptyLabel.stringValue = count > 1 ? "\(count) messages selected" : Words.noMessageSelected
         preview.clear()
         structure.show(nil)
         sourcePreview.clear()
@@ -219,30 +219,32 @@ final class MessageReader: NSObject {
 
     private func loadMode() {
         guard let uid else { return }
-        let path = self.path
-        let shown = { [weak self] in self?.uid == uid && self?.path == path }
-        if mode == .structure, structureOf.map({ $0 != (path, uid) }) ?? true {
-            structureOf = (path, uid)
-            owner?.call("messageStructure", ["path": path, "uid": uid]) { [weak self] reply in
-                guard let self, shown() else { return }
-                guard case .success(let value) = reply, let data = value as? [String: Any] else {
-                    self.app.report(reply)
-                    return
-                }
-                self.structure.show(data)
-                self.updateMode()
+        if mode == .structure {
+            load("messageStructure", uid: uid, loaded: &structureOf) { [weak self] data in
+                self?.structure.show(data)
+                self?.updateMode()
             }
         }
-        if mode == .source, sourceOf.map({ $0 != (path, uid) }) ?? true {
-            sourceOf = (path, uid)
-            owner?.call("messageSource", ["path": path, "uid": uid]) { [weak self] reply in
-                guard let self, shown() else { return }
-                guard case .success(let value) = reply, let html = (value as? [String: Any])?["sourceHtml"] as? String else {
-                    self.app.report(reply)
-                    return
-                }
-                self.sourcePreview.show(html)
+        if mode == .source {
+            load("messageSource", uid: uid, loaded: &sourceOf) { [weak self] data in
+                self?.sourcePreview.show(data["sourceHtml"] as? String ?? "")
             }
+        }
+    }
+
+    /// Asks the sidecar for the structure or the source of the open message, once a message: `loaded` remembers
+    /// which one it was asked for, `show` gets the answer while that message is still open
+    private func load(_ method: String, uid: Int, loaded: inout (String, Int)?, show: @escaping ([String: Any]) -> Void) {
+        let path = self.path
+        guard loaded.map({ $0 != (path, uid) }) ?? true else { return }
+        loaded = (path, uid)
+        owner?.call(method, ["path": path, "uid": uid]) { [weak self] reply in
+            guard let self, self.uid == uid, self.path == path else { return }
+            guard case .success(let value) = reply, let data = value as? [String: Any] else {
+                self.app.report(reply)
+                return
+            }
+            show(data)
         }
     }
 
@@ -275,11 +277,12 @@ final class MessageReader: NSObject {
         self.message = message
         emptyLabel.isHidden = true
         updateMode()
-        let from = splitAddress(message["from"] as? String ?? "")
-        let sender = NSMutableAttributedString(string: from.name.isEmpty ? (from.address.isEmpty ? "(no sender)" : from.address) : from.name,
+        let name = message["fromName"] as? String ?? ""
+        let address = message["fromAddress"] as? String ?? ""
+        let sender = NSMutableAttributedString(string: name.isEmpty ? (address.isEmpty ? "(no sender)" : address) : name,
                                                attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
-        if !from.name.isEmpty, !from.address.isEmpty {
-            sender.append(NSAttributedString(string: "  " + from.address,
+        if !name.isEmpty, !address.isEmpty {
+            sender.append(NSAttributedString(string: "  " + address,
                                              attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]))
         }
         let oneLine = NSMutableParagraphStyle()
@@ -287,22 +290,21 @@ final class MessageReader: NSObject {
         sender.addAttribute(.paragraphStyle, value: oneLine, range: NSRange(location: 0, length: sender.length))
         fromLabel.attributedStringValue = sender
         fromLabel.toolTip = message["from"] as? String
-        avatar.initials = senderInitials(message["from"] as? String ?? "")
+        avatar.initials = senderInitials(name: name, address: address)
         let subject = message["subject"] as? String ?? ""
-        subjectLabel.stringValue = subject.isEmpty ? "(no subject)" : subject
+        subjectLabel.stringValue = subject.isEmpty ? Words.noSubject : subject
         subjectLabel.textColor = subject.isEmpty ? .secondaryLabelColor : .labelColor
 
         var rows: [(String, String)] = []
-        let to = displayAddresses(message["to"] as? String ?? "")
+        let to = addressList(message["toList"])
         rows.append(("To", to.isEmpty ? "(none)" : to))
-        let cc = displayAddresses(message["cc"] as? String ?? "")
+        let cc = addressList(message["ccList"])
         if !cc.isEmpty { rows.append(("Cc", cc)) }
         let date = headerDateText((message["date"] as? String).flatMap(parseISODate))
         if !date.isEmpty { rows.append(("Date", date)) }
-        if let envelope = envelopeLines(message["envelope"] as? [String: Any]) {
-            rows.append(("MAIL FROM", envelope.mailFrom))
-            rows.append(("RCPT TO", envelope.rcptTo))
-            if let user = message["user"] as? String, !user.isEmpty { rows.append(("Logged in as", user)) }
+        // a message of the Outbox: its SMTP envelope and who logged in, as the sidecar words them
+        for detail in message["details"] as? [[String: Any]] ?? [] {
+            rows.append((detail["label"] as? String ?? "", detail["value"] as? String ?? ""))
         }
         details.setViews(rows.map(detailLine), in: .top)
 
@@ -381,9 +383,13 @@ final class MessageReader: NSObject {
     }
 }
 
-/// Addresses as a header shows them: without the quotes around display names
-func displayAddresses(_ text: String) -> String {
-    text.replacingOccurrences(of: "\"", with: "")
+/// The sidecar's recipients (`[{ name, address }]`) as a header shows them: Name <address>, or the address alone
+func addressList(_ list: Any?) -> String {
+    (list as? [[String: Any]] ?? []).map { entry in
+        let name = entry["name"] as? String ?? ""
+        let address = entry["address"] as? String ?? ""
+        return name.isEmpty ? address : address.isEmpty ? name : "\(name) <\(address)>"
+    }.joined(separator: ", ")
 }
 
 /// The sender's initials in a circle, as Apple Mail shows them
@@ -484,7 +490,7 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
 
         let heading = NSTextField(labelWithString: "New message in \(target)")
         heading.font = .systemFont(ofSize: NSFont.systemFontSize + 2, weight: .semibold)
-        let note = NSTextField(wrappingLabelWithString: "The message is added to the folder as it is, nothing is sent.")
+        let note = NSTextField(wrappingLabelWithString: Words.composeNote)
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
 

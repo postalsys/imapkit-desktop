@@ -44,7 +44,12 @@ public final class AppState {
     public private(set) var version = ""
     /// The sidecar's counts for the sidebar (the counts event), by their name in the table
     public private(set) var counts: [String: Any] = [:]
-    private var observers: [() -> Void] = []
+    /// The content rules of the preview's web view as WebKit compiles them, by blocked and with remote images
+    public private(set) var previewRules: [String: Any] = [:]
+    private var observers: [(Observation, () -> Void)] = []
+
+    /// What `observe` gives back, to stop observing with `unobserve`
+    public final class Observation {}
 
     public init() {}
 
@@ -62,14 +67,21 @@ public final class AppState {
 
     public var openSessions: Int { count("openSessions") }
 
-    /// Calls `observer` now and after every change
-    public func observe(_ observer: @escaping () -> Void) {
-        observers.append(observer)
+    /// Calls `observer` now and after every change, until `unobserve` with what it returns
+    @discardableResult
+    public func observe(_ observer: @escaping () -> Void) -> Observation {
+        let token = Observation()
+        observers.append((token, observer))
         observer()
+        return token
+    }
+
+    public func unobserve(_ token: Observation) {
+        observers.removeAll { $0.0 === token }
     }
 
     private func notify() {
-        for observer in observers {
+        for (_, observer) in observers {
             observer()
         }
     }
@@ -83,6 +95,7 @@ public final class AppState {
         quirks = hello["quirks"] as? [[String: Any]] ?? []
         preferences = hello["preferences"] as? [String: Any] ?? [:]
         counts = hello["counts"] as? [String: Any] ?? [:]
+        previewRules = hello["previewRules"] as? [String: Any] ?? [:]
         apply(status: hello["status"] as? [String: Any] ?? [:])
     }
 

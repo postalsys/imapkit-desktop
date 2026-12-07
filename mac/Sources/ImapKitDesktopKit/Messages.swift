@@ -49,6 +49,10 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private var roots: [MailboxNode] = []
     private(set) var mailboxes: [MailboxInfo] = []
     private var accounts: [String] = []
+    /// the sidecar's accounts by user name: the address they write from, their Drafts and Trash
+    private var accountInfo: [String: [String: Any]] = [:]
+    /// the observer of the app's state, released when the section goes
+    private var observation: AppState.Observation?
     private var outboxUnseen = 0
     private var outboxTotal = 0
     private var selectingFolder = false
@@ -94,7 +98,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         build()
         app.onStoreEvent = { [weak self] data in self?.storeEvent(data) }
         var users: [String]?
-        app.state.observe { [weak self] in
+        observation = app.state.observe { [weak self] in
             guard let self else { return }
             self.reader.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
             // the test accounts changed in the settings: the pop-up follows
@@ -108,6 +112,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     func stop() {
         app.onStoreEvent = nil
+        observation.map(app.state.unobserve)
+        observation = nil
     }
 
     // MARK: - Building
@@ -192,9 +198,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             actionButton("flag", icon: "flag", "Flag") { [weak self] in self?.toggleFlag() },
             actionButton("move", icon: "folder_arrow_right", "Move to") { [weak self] in self?.showMoveMenu() },
             gap(),
-            actionButton("structure", icon: "text_bullet_list_tree", "Show structure") { [weak self] in self?.showStructure() },
-            actionButton("source", icon: "code", "Show source") { [weak self] in self?.showSource() },
-            actionButton("save", icon: "save", "Save as .eml") { [weak self] in self?.saveSelected() },
+            actionButton("structure", icon: "text_bullet_list_tree", Words.showStructure) { [weak self] in self?.showStructure() },
+            actionButton("source", icon: "code", Words.showSource) { [weak self] in self?.showSource() },
+            actionButton("save", icon: "save", Words.saveEml) { [weak self] in self?.saveSelected() },
             NSView(),
         ]
         let stack = NSStackView(views: views)
@@ -328,7 +334,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         (.date, "Date"), (.sender, "Sender"), (.subject, "Subject"), (.size, "Size"), (.flagged, "Flagged"), (.unread, "Unread"),
     ]
 
-    private var sortTitle: String { "Sort by \((Self.sortNames.first { $0.0 == sortKey }?.1 ?? "Date").lowercased())" }
+    private var sortTitle: String {
+        Words.sortBy.replacingOccurrences(of: "{key}", with: (Self.sortNames.first { $0.0 == sortKey }?.1 ?? "Date").lowercased())
+    }
 
     private func updateSortTitle() {
         let name = Self.sortNames.first { $0.0 == sortKey }?.1 ?? "Date"
@@ -382,7 +390,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private func loadAccounts() {
         app.sidecar.send("accounts") { [weak self] reply in
             guard let self, case .success(let value) = reply else { return }
-            self.accounts = (value as? [[String: Any]] ?? []).compactMap { $0["user"] as? String }
+            let list = value as? [[String: Any]] ?? []
+            self.accounts = list.compactMap { $0["user"] as? String }
+            self.accountInfo = Dictionary(list.compactMap { account in (account["user"] as? String).map { ($0, account) } }, uniquingKeysWith: { first, _ in first })
             self.accountPopup.removeAllItems()
             self.accountPopup.addItems(withTitles: self.accounts)
             // the account chosen earlier stays while it exists, else the first one, which gets unaddressed mail
@@ -551,8 +561,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let badge = NSTextField(labelWithString: count > 0 ? "\(count)" : "")
         badge.textColor = .secondaryLabelColor
         badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-        cell.imageView = image
-        cell.textField = label
+        // the name stays in the text color on the selection, the accent is the icon's: the source list would tint a
+        // textField with the accent, too faint on the gray of an unfocused selection in dark
+        label.textColor = .labelColor
         for view in [image, label, badge] {
             view.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(view)
@@ -595,7 +606,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private func buildFolderMenu(_ menu: NSMenu) {
         let path = clickedFolderPath
         if path == outboxPath {
-            let empty = menu.addItem(withTitle: "Empty Outbox\u{2026}", action: nil, keyEquivalent: "")
+            let empty = menu.addItem(withTitle: Words.emptyOutboxAction + "\u{2026}", action: nil, keyEquivalent: "")
             empty.onSelect { [weak self] in self?.emptyOutbox() }
             empty.isEnabled = outboxTotal > 0
             return
@@ -615,7 +626,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     func newFolder(parent: MailboxInfo?) {
-        promptSheet(title: parent.map { "New folder in \u{201C}\($0.name)\u{201D}" } ?? "New folder", label: "Name", value: "", action: "Create") { [weak self] name in
+        view.window?.prompt(title: parent.map { "New folder in \u{201C}\($0.name)\u{201D}" } ?? "New folder", label: "Name", value: "", action: "Create") { [weak self] name in
             guard let self else { return }
             var params: [String: Any] = ["name": name]
             if let parent { params["parent"] = parent.path } else { params["parent"] = NSNull() }
@@ -624,7 +635,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func renameFolder(_ mailbox: MailboxInfo) {
-        promptSheet(title: "Rename \u{201C}\(mailbox.name)\u{201D}", label: "Name", value: mailbox.name, action: "Rename") { [weak self] name in
+        view.window?.prompt(title: "Rename \u{201C}\(mailbox.name)\u{201D}", label: "Name", value: mailbox.name, action: "Rename") { [weak self] name in
             guard let self, name != mailbox.name else { return }
             self.call("renameMailbox", ["path": mailbox.path, "name": name]) { [weak self] reply in
                 guard let self else { return }
@@ -637,14 +648,14 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func deleteFolder(_ mailbox: MailboxInfo) {
-        confirm(title: "Delete the folder \u{201C}\(mailbox.name)\u{201D}?", text: "Every message in it is deleted too. Clients that have it open are told it went away.",
-                action: "Delete") { [weak self] in
+        view.window?.confirm(title: Words.deleteFolderTitle.replacingOccurrences(of: "{name}", with: mailbox.name), text: Words.deleteFolderText,
+                             action: Words.deleteAction) { [weak self] in
             self?.call("deleteMailbox", ["path": mailbox.path])
         }
     }
 
     private func emptyOutbox() {
-        confirm(title: "Empty the Outbox?", text: "Every message mail clients sent is deleted.", action: "Empty Outbox") { [weak self] in
+        view.window?.confirm(title: Words.emptyOutboxTitle, text: Words.emptyOutboxText, action: Words.emptyOutboxAction) { [weak self] in
             self?.app.sidecar.send("emptyOutbox") { reply in self?.app.report(reply) }
         }
     }
@@ -720,7 +731,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         } else if !allMessages.isEmpty {
             text = "No messages match \u{201C}\(search.stringValue)\u{201D}."
         } else {
-            text = isOutbox ? "No mail sent yet. Mail that clients send after logging in shows here." : "No messages. Drop .eml files here to import them."
+            text = isOutbox ? Words.outboxEmpty : Words.messagesEmpty
         }
         emptyLabel.stringValue = text
         emptyLabel.isHidden = text.isEmpty
@@ -866,20 +877,24 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         moveMenu(for: selectedUids).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
+    /// The account of the pop-up as the sidecar describes it
+    private var accountData: [String: Any] { place.account.flatMap { accountInfo[$0] } ?? [:] }
+
     /// Where New message puts the message: the open folder (the Outbox too), else Drafts
     var composeTarget: (path: String, name: String, drafts: Bool) {
+        let draftsPath = accountData["draftsPath"] as? String
         if isOutbox { return (outboxPath, "the Outbox", false) }
         if let mailbox = currentMailbox, mailbox.selectable {
-            return (mailbox.path, mailbox.name, mailbox.specialUse == "\\Drafts")
+            return (mailbox.path, mailbox.name, mailbox.path == draftsPath)
         }
-        let drafts = mailboxes.first { $0.specialUse == "\\Drafts" }
+        let drafts = mailboxes.first { $0.path == draftsPath }
         return (drafts?.path ?? "INBOX", drafts?.name ?? "Inbox", drafts != nil)
     }
 
     func compose() {
         guard let window = view.window else { return }
         let target = composeTarget
-        let sheet = ComposeSheet(target: target.name, from: accountAddress(place.account ?? "testuser"))
+        let sheet = ComposeSheet(target: target.name, from: accountData["address"] as? String ?? place.account ?? "")
         sheet.onSend = { [weak self] values in
             guard let self else { return }
             var params = values
@@ -911,7 +926,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         guard let message = selectedMessages.first, selectedUids.count == 1, let window = view.window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [emlType]
-        panel.nameFieldStringValue = emlFileName(message.subject)
+        panel.nameFieldStringValue = message.emlName
         let path = place.path
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
@@ -983,19 +998,26 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let move = menu.addItem(withTitle: isOutbox ? "Deliver to" : "Move to", action: nil, keyEquivalent: "")
         move.submenu = moveMenu(for: uids)
         menu.addItem(.separator())
-        add("Save as .eml\u{2026}", enabled: uids.count == 1) { [weak self] in self?.saveSelected() }
-        add("Show structure", enabled: uids.count == 1) { [weak self] in self?.showStructure() }
-        add("Show source", enabled: uids.count == 1) { [weak self] in self?.showSource() }
+        add(Words.saveEml + "\u{2026}", enabled: uids.count == 1) { [weak self] in self?.saveSelected() }
+        add(Words.showStructure, enabled: uids.count == 1) { [weak self] in self?.showStructure() }
+        add(Words.showSource, enabled: uids.count == 1) { [weak self] in self?.showSource() }
         menu.addItem(.separator())
-        add(isOutbox || currentMailbox?.specialUse == "\\Trash" ? "Delete for good" : "Delete", key: "\u{8}") { [weak self] in self?.deleteSelected() }
+        add(isOutbox || place.path == accountData["trashPath"] as? String ? "Delete for good" : Words.deleteAction, key: "\u{8}") { [weak self] in self?.deleteSelected() }
     }
 
     // MARK: - Store events
 
-    /// A change of the mailboxes: refreshes the counts, and the list when it is the open folder's
+    /// A change of the mailboxes: refreshes the counts, and the list when it is the open folder's. New flags of the
+    /// open folder change those rows in place, only the counts are asked for again
     private func storeEvent(_ data: [String: Any]) {
         let type = data["type"] as? String ?? ""
         let path = data["path"] as? String
+        if type == "flags", path == place.path, data["account"] as? String ?? place.account == place.account,
+           let changed = data["messages"] as? [[String: Any]], updateFlags(changed) {
+            if isOutbox { pendingOutbox = true } else { pendingMailboxes = true }
+            scheduleRefresh()
+            return
+        }
         if path == outboxPath || type == "outbox" {
             pendingOutbox = true
             if isOutbox { pendingList = true }
@@ -1010,6 +1032,25 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             }
             if type == "reset" || path == nil || path == place.path { pendingList = true }
         }
+        scheduleRefresh()
+    }
+
+    /// Puts new flags into the rows of the list; false when a message is not in it (the list is asked for again)
+    private func updateFlags(_ changed: [[String: Any]]) -> Bool {
+        var messages = allMessages
+        for change in changed {
+            guard let uid = change["uid"] as? Int, let flags = change["flags"] as? [String],
+                  let index = messages.firstIndex(where: { $0.uid == uid }) else { return false }
+            messages[index].flags = flags
+        }
+        allMessages = messages
+        applyRows(keeping: selectedUids)
+        updateTitle()
+        return true
+    }
+
+    /// The refreshes the store events asked for, together, a moment later
+    private func scheduleRefresh() {
         guard !refreshScheduled else { return }
         refreshScheduled = true
         Task { @MainActor [weak self] in
@@ -1022,42 +1063,6 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             self.pendingMailboxes = false
             self.pendingOutbox = false
             self.pendingList = false
-        }
-    }
-
-    // MARK: - Sheets
-
-    /// Asks for one value in a sheet; `done` gets it trimmed, never empty
-    func promptSheet(title: String, label: String, value: String, action: String, done: @escaping (String) -> Void) {
-        guard let window = view.window else { return }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: action)
-        alert.addButton(withTitle: Words.cancel)
-        let field = NSTextField(string: value)
-        field.placeholderString = label
-        field.setAccessibilityLabel(label)
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { response in
-            let text = field.stringValue.trimmingCharacters(in: .whitespaces)
-            guard response == .alertFirstButtonReturn, !text.isEmpty else { return }
-            done(text)
-        }
-    }
-
-    func confirm(title: String, text: String, action: String, done: @escaping () -> Void) {
-        guard let window = view.window else { return }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: action)
-        alert.addButton(withTitle: Words.cancel)
-        alert.buttons[0].hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { done() }
         }
     }
 }
@@ -1158,7 +1163,7 @@ final class MessageRowView: NSTableCellView {
         sender.toolTip = message.from
         date.stringValue = listDateText(message.received)
         date.toolTip = headerDateText(message.received)
-        subject.stringValue = message.subject.isEmpty ? "(no subject)" : message.subject
+        subject.stringValue = message.subject.isEmpty ? Words.noSubject : message.subject
         size.stringValue = sizeText(message.size)
         clip.isHidden = !message.hasAttachments
         clip.setAccessibilityLabel(message.hasAttachments ? "Has attachments" : nil)
@@ -1207,21 +1212,10 @@ final class PanesSplitView: NSSplitView {
     }
 }
 
-/// The target of a menu item's closure, kept alive by the item
-private final class MenuHandler: NSObject {
-    let handler: () -> Void
-    init(_ handler: @escaping () -> Void) { self.handler = handler }
-    @objc func run() { handler() }
-}
-
-private var menuHandlerKey: UInt8 = 0
-
 extension NSMenuItem {
     /// Runs a closure when the item is chosen; the closure lives as long as the item
     func onSelect(_ handler: @escaping () -> Void) {
-        let target = MenuHandler(handler)
-        objc_setAssociatedObject(self, &menuHandlerKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        self.target = target
-        action = #selector(MenuHandler.run)
+        target = ClosureTarget.attached(to: self, handler)
+        action = #selector(ClosureTarget.run)
     }
 }

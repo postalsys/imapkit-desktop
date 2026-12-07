@@ -58,16 +58,26 @@ import Testing
     #expect(store.ordered.map(\.id) == ["imap-2"])
 }
 
-@Test func theLogNamesSessionsAsTheListDoes() {
-    #expect(sessionTitle("imap-3") == "IMAP 3")
-    #expect(sessionTitle("smtp-12") == "SMTP 12")
-    #expect(sessionTitle("app") == "app")
-    #expect(sessionTitle("oauth") == "oauth")
+@MainActor @Test func sessionsAndLinesKeepTheSidecarsTitle() {
+    let store = ConnectionsStore()
+    store.session(["id": "imap-3", "title": "IMAP 3", "kind": "imap", "type": "open"])
+    store.session(["id": "imap-3", "type": "update"])
+    #expect(store.sessions.first?.title == "IMAP 3")
+    store.trace(["id": "imap-3", "title": "IMAP 3", "direction": "in", "text": "A LOGIN\r\n"])
+    store.trace(["id": "app", "direction": "ui", "text": "Started"])
+    #expect(store.lines.map(\.title) == ["IMAP 3", "app"])
+    #expect(store.lines.first?.lower == "a login")
 }
 
-@Test func theCountersSayOneSession() {
-    let one = statsLine(["sessions": 1, "logins": 1, "commands": ["total": 1, "NO": 0, "BAD": 0]])
-    #expect(one.hasPrefix("IMAP: 1 session  \u{00B7}  1 login  \u{00B7}  1 command (0 NO, 0 BAD)"))
-    let two = statsLine(["sessions": 2, "logins": 0, "commands": ["total": 6]])
-    #expect(two.hasPrefix("IMAP: 2 sessions  \u{00B7}  0 logins  \u{00B7}  6 commands"))
+@MainActor @Test func theLogIsTrimmedInBatches() {
+    let store = ConnectionsStore()
+    let text = (0..<ConnectionsStore.maxLines).map { "line \($0)" }.joined(separator: "\n")
+    store.trace(["id": "imap-1", "text": text])
+    #expect(store.lines.count == ConnectionsStore.maxLines)
+    #expect(store.resetGeneration == 0)
+    store.trace(["id": "imap-1", "text": "one more"])
+    #expect(store.lines.count == ConnectionsStore.keptLines)
+    #expect(store.resetGeneration == 1)
+    #expect(store.lines.last?.text == "one more")
+    #expect(store.lines.last?.seq == ConnectionsStore.maxLines)
 }

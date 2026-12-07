@@ -10,6 +10,7 @@ final class FormGroupView: NSStackView {
     let box = NSStackView()
 
     let heading: NSTextField
+    private(set) var descriptionLabel: NSTextField?
 
     /// `accessoryFills` puts the accessory in the heading's place, across the group (the search of Extensions)
     init(title: String, description: String?, accessory: NSView? = nil, accessoryFills: Bool = false) {
@@ -32,6 +33,7 @@ final class FormGroupView: NSStackView {
         addArrangedSubview(top)
         if let description {
             let line = NSTextField(wrappingLabelWithString: description)
+            descriptionLabel = line
             line.textColor = .secondaryLabelColor
             line.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             addArrangedSubview(line)
@@ -129,10 +131,12 @@ final class RowView: NSView {
         }
         texts.translatesAutoresizingMaskIntoConstraints = false
         addSubview(texts)
+        // the title (with its description) is centered on the row's height, as the control is
         var constraints = [
             texts.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            texts.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+            texts.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 9),
+            texts.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -9),
+            texts.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
         ]
         if let control {
@@ -150,6 +154,10 @@ final class RowView: NSView {
         } else {
             constraints.append(texts.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12))
         }
+        // the row is as high as its texts or its control need, at least 40 points
+        let snug = heightAnchor.constraint(equalToConstant: 40)
+        snug.priority = .defaultLow
+        constraints.append(snug)
         NSLayoutConstraint.activate(constraints)
         setAccessibilityElement(false)
     }
@@ -292,6 +300,8 @@ final class SettingRow {
         }
         if row.kind != .optionalPort { field?.isEnabled = enabled }
         view.titleLabel.textColor = enabled ? .labelColor : .tertiaryLabelColor
+        // a row that waits for its switch grays out as a whole, its description too
+        view.descriptionLabel?.textColor = enabled ? .secondaryLabelColor : .tertiaryLabelColor
     }
 
     private var editing: Bool {

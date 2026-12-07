@@ -4,7 +4,7 @@
 // messageStructure gives all three from ImapKit, so they never differ from what a client reads.
 import AppKit
 
-/// A part of the tree: the sidecar's `{ part, type, parameters, encoding, size, lines, disposition, filename, parts }`
+/// A part of the tree: the sidecar's `{ part, type, encoding, size, lines, details, parts }`
 final class StructurePart: NSObject {
     let part: String
     let type: String
@@ -21,19 +21,8 @@ final class StructurePart: NSObject {
         size = data["size"] as? Int
         lines = data["lines"] as? Int
         parts = (data["parts"] as? [[String: Any]] ?? []).map(StructurePart.init)
-        details = StructurePart.details(data)
-    }
-
-    /// What else a developer looks for: the disposition and file name, the charset, the boundary of a multipart
-    static func details(_ data: [String: Any]) -> String {
-        let parameters = data["parameters"] as? [String: Any] ?? [:]
-        var items: [String] = []
-        if let disposition = data["disposition"] as? String { items.append(disposition) }
-        if let filename = data["filename"] as? String { items.append("\u{201C}\(filename)\u{201D}") }
-        if let charset = parameters["charset"] as? String { items.append("charset \(charset)") }
-        if let boundary = parameters["boundary"] as? String { items.append("boundary \(boundary)") }
-        if let id = data["id"] as? String { items.append("Content-ID \(id)") }
-        return items.joined(separator: ", ")
+        // the disposition and file name, the charset, the boundary, the Content-ID, as the sidecar joins them
+        details = data["details"] as? String ?? ""
     }
 
     /// The section number as a FETCH names it; the multipart that is the message's body has none
