@@ -1,4 +1,4 @@
-// The Overview of the shells (src/overview.js): services, client settings and their text
+// The Overview of the shells (src/overview.js): the client settings and their text
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { overview, clientHost } from '../src/overview.js';
@@ -17,14 +17,17 @@ describe('clientHost', () => {
 });
 
 describe('overview', () => {
-    it('lists the services of the running server with their security', () => {
-        const result = overview(DEFAULT_CONFIG, running);
+    it('gives the groups and rows stable ids', () => {
+        const config = { ...DEFAULT_CONFIG, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } };
+        const result = overview(config, { running: false });
+        assert.deepEqual(Object.keys(result), ['clientSettings', 'text']);
         assert.deepEqual(
-            result.services.map(service => [service.name, service.address, service.detail]),
+            result.clientSettings.map(group => [group.id, group.rows.map(row => row.id)]),
             [
-                ['IMAP', '127.0.0.1:1143', 'STARTTLS'],
-                ['IMAPS', '127.0.0.1:1993', 'SSL/TLS'],
-                ['SMTP', '127.0.0.1:1025', 'STARTTLS']
+                ['imap', ['server', 'port', 'security', 'imapsPort']],
+                ['smtp', ['server', 'port', 'security', 'login']],
+                ['account', ['username', 'password']],
+                ['oauth', ['issuer', 'discovery', 'clientId', 'scopes', 'redirect']]
             ]
         );
     });
@@ -48,10 +51,6 @@ describe('overview', () => {
 
     it('leaves out what is turned off', () => {
         const result = overview({ ...DEFAULT_CONFIG, imapsPort: 0, smtpPort: 0 }, { running: false });
-        assert.deepEqual(
-            result.services.map(service => service.id),
-            ['imap']
-        );
         assert.equal(
             result.clientSettings.some(group => group.title.startsWith('Outgoing')),
             false
@@ -66,7 +65,6 @@ describe('overview', () => {
         const port = imap.rows.find(row => row.label === 'Port');
         assert.deepEqual([port.value, port.pending], ['1143', '2143']);
         assert.equal(imap.rows.find(row => row.label === 'Server').pending, undefined);
-        assert.equal(result.services[0].address, '127.0.0.1:1143');
         // OAuth only comes with the restart: shown as pending, left out of Copy all
         const oauth = result.clientSettings.find(group => group.title.startsWith('OAuth'));
         assert.equal(oauth.pending, true);
@@ -86,20 +84,30 @@ describe('overview', () => {
         assert.ok(result.clientSettings.every(group => !group.pending && group.rows.every(row => !('pending' in row))));
     });
 
-    it('adds the OAuth sign-in and the REST API when they are on', () => {
-        const config = { ...DEFAULT_CONFIG, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true }, rest: { ...DEFAULT_CONFIG.rest, enabled: true } };
+    it('adds the OAuth sign-in when it is on, with the issuer of the running server', () => {
+        const config = { ...DEFAULT_CONFIG, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } };
         const result = overview(config, { running: false });
-        assert.deepEqual(
-            result.services.slice(3).map(service => service.address),
-            ['http://localhost:8085', 'http://127.0.0.1:8143/v1/']
-        );
         assert.equal(values(result, 'OAuth 2.0 sign-in instead of the password').Discovery, 'http://localhost:8085/.well-known/openid-configuration');
+        const live = overview(config, { ...running, oauthPort: 8085, oauthIssuer: 'http://127.0.0.1:8085' });
+        assert.equal(values(live, 'OAuth 2.0 sign-in instead of the password').Issuer, 'http://127.0.0.1:8085');
     });
 
-    it('names this computer when listening on every interface, with IPv6 in brackets', () => {
+    it('matches the pending values on ids, not on the words', () => {
+        const draft = { ...DEFAULT_CONFIG, smtpPort: 2025, users: [{ username: 'alice', password: 'secret' }] };
+        const result = overview(draft, running, { pending: true, applied: DEFAULT_CONFIG });
+        const pending = Object.fromEntries(
+            result.clientSettings.flatMap(group => group.rows.filter(row => 'pending' in row).map(row => [`${group.id}.${row.id}`, row.pending]))
+        );
+        assert.deepEqual(pending, { 'smtp.port': '2025', 'account.username': 'alice', 'account.password': 'secret' });
+    });
+
+    it('names this computer when listening on every interface, and an IPv6 issuer in brackets', () => {
         const result = overview({ ...DEFAULT_CONFIG, host: '::' }, { running: false }, { hostname: 'box' });
         assert.equal(values(result, 'Incoming mail (IMAP)').Server, 'box');
-        assert.equal(result.services[0].address, '[::]:1143');
+        const live = overview(DEFAULT_CONFIG, { ...running, host: '0.0.0.0' }, { hostname: 'box' });
+        assert.equal(values(live, 'Outgoing mail (SMTP)').Server, 'box');
+        const v6 = overview({ ...DEFAULT_CONFIG, host: 'fd00::5', oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } }, { running: false });
+        assert.equal(values(v6, 'OAuth 2.0 sign-in instead of the password').Issuer, 'http://[fd00::5]:8085');
     });
 
     it('writes every group as text for Copy all', () => {

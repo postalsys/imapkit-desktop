@@ -25,105 +25,93 @@ export function clientHost(address, hostname = os.hostname()) {
 const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`);
 
 /**
- * The overview: the services, the email client settings in groups of label and value rows, and all of them as text.
- * While the server runs, the services and the client settings are what it listens on now, and with `pending` the
- * rows that the restart changes carry their new value
+ * The overview: the email client settings in groups of label and value rows, and all of them as text. While the
+ * server runs, the client settings are what it listens on now, and with `pending` the rows that the restart changes
+ * carry their new value
  *
  * @param {Object} config The settings (the saved ones, or the ones the shell is about to apply)
  * @param {Object} status The status of the server, `{ running, host, imapPort, ... }`
  * @param {Object} [options] `{ pending, applied, hostname }`: `config` waits for a restart, `applied` is the settings
  *   the server runs with, `hostname` for tests
- * @return {Object} `{ running, services: [{ id, name, address, detail }], clientSettings: [{ title, rows: [{ label, value }] }], text }`
+ * @return {Object} `{ clientSettings: [{ id, title, pending?, rows: [{ id, label, value, pending?, note? }] }], text }`
  */
 export function overview(config, status, options = {}) {
     const running = !!status.running;
-    // the ports of the running server, or of the settings: the services follow the server while it runs, the client
-    // settings the settings the shell shows unless they are the running ones
+    // where a client connects: to the server as it listens now, or as the settings say
     const ports = live => {
-        const pick = key => (live ? status[key] : config[key]) || 0;
-        const oauth = config.oauth || {};
-        const rest = config.rest || {};
-        const listen = (live ? status.host : config.host) || '127.0.0.1';
+        const source = live ? status : config;
+        const host = clientHost(source.host || '127.0.0.1', options.hostname);
+        const oauthPort = live ? status.oauthPort : config.oauth && config.oauth.enabled ? config.oauth.port : 0;
         return {
-            listen,
-            host: clientHost(listen, options.hostname),
-            imap: pick('imapPort'),
-            imaps: pick('imapsPort'),
-            smtp: pick('smtpPort'),
-            oauthPort: live ? status.oauthPort : oauth.enabled ? oauth.port : 0,
-            restPort: live ? status.restPort : rest.enabled ? rest.port : 0
+            host,
+            imap: source.imapPort || 0,
+            imaps: source.imapsPort || 0,
+            smtp: source.smtpPort || 0,
+            issuer: (live && status.oauthIssuer) || (oauthPort ? `http://${withPort(host, oauthPort)}` : null)
         };
     };
-    const issuerOf = (p, live) => (live && status.oauthIssuer) || (p.oauthPort ? `http://${withPort(p.host, p.oauthPort)}` : null);
-
-    const now = ports(running);
-    const services = [
-        now.imap && { id: 'imap', name: 'IMAP', address: withPort(now.listen, now.imap), detail: 'STARTTLS' },
-        now.imaps && { id: 'imaps', name: 'IMAPS', address: withPort(now.listen, now.imaps), detail: 'SSL/TLS' },
-        now.smtp && { id: 'smtp', name: 'SMTP', address: withPort(now.listen, now.smtp), detail: 'STARTTLS' },
-        now.oauthPort && { id: 'oauth', name: 'OAuth', address: issuerOf(now, running), detail: 'OpenID Connect' },
-        now.restPort && { id: 'rest', name: 'REST API', address: (running && status.restUrl) || `http://${withPort(now.listen, now.restPort)}/v1/`, detail: '' }
-    ].filter(Boolean);
 
     // while the server runs, the client settings are what it listens on now; a setting that changes at the restart
     // shows as `pending` on its row (the value after the restart), a group that only comes with it as pending
-    const draft = ports(false);
-    const settingsNow = running ? groupsOf(options.applied || config, now, issuerOf(now, true)) : groupsOf(config, draft, issuerOf(draft, false));
-    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, draft, issuerOf(draft, false))) : settingsNow;
+    const settingsNow = groupsOf(running ? options.applied || config : config, ports(running));
+    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false))) : settingsNow;
 
     const text = clientSettings
         .filter(group => !group.pending)
         .map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n'))
         .join('\n\n');
-    return { running, services, clientSettings, text };
+    return { clientSettings, text };
 }
 
 /**
  * The email client settings of some settings at some ports
  *
  * @param {Object} config The settings (users, smtp.requireAuth)
- * @param {Object} p The client host and the ports, `{ host, imap, imaps, smtp }`
- * @param {String|null} issuer The OAuth issuer, null without OAuth
- * @return {Array} `[{ title, rows: [{ label, value }] }]`
+ * @param {Object} p The client host, the ports and the OAuth issuer, `{ host, imap, imaps, smtp, issuer }`
+ * @return {Array} `[{ id, title, rows: [{ id, label, value }] }]`
  */
-function groupsOf(config, p, issuer) {
-    const { host, imap, imaps, smtp } = p;
+function groupsOf(config, p) {
+    const { host, imap, imaps, smtp, issuer } = p;
     const user = (config.users || [])[0];
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
     return [
         {
+            id: 'imap',
             title: 'Incoming mail (IMAP)',
             rows: [
-                { label: 'Server', value: host },
-                { label: 'Port', value: String(imap) },
-                { label: 'Security', value: 'STARTTLS' },
-                imaps && { label: 'Or port', value: `${imaps} with SSL/TLS` }
+                { id: 'server', label: 'Server', value: host },
+                { id: 'port', label: 'Port', value: String(imap) },
+                { id: 'security', label: 'Security', value: 'STARTTLS' },
+                imaps && { id: 'imapsPort', label: 'Or port', value: `${imaps} with SSL/TLS` }
             ].filter(Boolean)
         },
         smtp && {
+            id: 'smtp',
             title: 'Outgoing mail (SMTP)',
             rows: [
-                { label: 'Server', value: host },
-                { label: 'Port', value: String(smtp) },
-                { label: 'Security', value: 'STARTTLS' },
-                { label: 'Login', value: requireAuth ? 'A test account' : 'Any user name and password', note: true }
+                { id: 'server', label: 'Server', value: host },
+                { id: 'port', label: 'Port', value: String(smtp) },
+                { id: 'security', label: 'Security', value: 'STARTTLS' },
+                { id: 'login', label: 'Login', value: requireAuth ? 'A test account' : 'Any user name and password', note: true }
             ]
         },
         user && {
+            id: 'account',
             title: 'Account',
             rows: [
-                { label: 'User name', value: user.username },
-                { label: 'Password', value: user.password }
+                { id: 'username', label: 'User name', value: user.username },
+                { id: 'password', label: 'Password', value: user.password }
             ]
         },
         issuer && {
+            id: 'oauth',
             title: 'OAuth 2.0 sign-in instead of the password',
             rows: [
-                { label: 'Issuer', value: issuer },
-                { label: 'Discovery', value: `${issuer}/.well-known/openid-configuration` },
-                { label: 'Client ID', value: 'imapkit' },
-                { label: 'Scopes', value: 'openid email offline_access mail' },
-                { label: 'Redirect', value: 'PKCE S256, to 127.0.0.1 or localhost on any port' }
+                { id: 'issuer', label: 'Issuer', value: issuer },
+                { id: 'discovery', label: 'Discovery', value: `${issuer}/.well-known/openid-configuration` },
+                { id: 'clientId', label: 'Client ID', value: 'imapkit' },
+                { id: 'scopes', label: 'Scopes', value: 'openid email offline_access mail' },
+                { id: 'redirect', label: 'Redirect', value: 'PKCE S256, to 127.0.0.1 or localhost on any port' }
             ]
         }
     ].filter(Boolean);
@@ -131,7 +119,7 @@ function groupsOf(config, p, issuer) {
 
 /**
  * The settings now with what the restart changes: `pending` on a row whose value changes, and the groups that only
- * come with the restart marked `pending`
+ * come with the restart marked `pending`. Groups and rows are matched on their ids
  *
  * @param {Array} now The client settings now
  * @param {Array} after The client settings after the restart
@@ -139,13 +127,13 @@ function groupsOf(config, p, issuer) {
  */
 function withPending(now, after) {
     const changed = now.map(group => {
-        const next = after.find(other => other.title === group.title);
+        const next = after.find(other => other.id === group.id);
         const rows = group.rows.map(row => {
-            const value = next && next.rows.find(other => other.label === row.label);
+            const value = next && next.rows.find(other => other.id === row.id);
             return value && value.value !== row.value ? { ...row, pending: value.value } : row;
         });
         return { ...group, rows };
     });
-    const added = after.filter(group => !now.some(other => other.title === group.title)).map(group => ({ ...group, pending: true }));
+    const added = after.filter(group => !now.some(other => other.id === group.id)).map(group => ({ ...group, pending: true }));
     return changed.concat(added);
 }
