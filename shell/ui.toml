@@ -288,7 +288,7 @@ openapi_document = "OpenAPI document"
 client_empty = "Choose a preset and connect, then type commands below."
 after_restart = "After restart: {value}"
 after_restart_group = "After the restart"
-openapi_off = "Turn on the REST API and start the server to open it."
+openapi_off = "Turn on the REST API and restart the server to open it."
 account_exists = "An account named {name} already exists."
 client_tls = "SSL/TLS"
 coming_soon = "This section is being built."
@@ -318,7 +318,7 @@ client_exists = "There is already a client {id}."
 
 # empty lists
 tokens_empty = "No tokens yet. They show up here when a client signs in."
-rest_address_off = "Enable the REST API and restart the server to get its address."
+rest_address_off = "Turn on the REST API and restart the server to get its address."
 
 # Messages
 no_subject = "(no subject)"

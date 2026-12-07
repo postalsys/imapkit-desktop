@@ -230,7 +230,7 @@ pub mod words {
     pub const CLIENT_EMPTY: &str = "Choose a preset and connect, then type commands below.";
     pub const AFTER_RESTART: &str = "After restart: {value}";
     pub const AFTER_RESTART_GROUP: &str = "After the restart";
-    pub const OPENAPI_OFF: &str = "Turn on the REST API and start the server to open it.";
+    pub const OPENAPI_OFF: &str = "Turn on the REST API and restart the server to open it.";
     pub const ACCOUNT_EXISTS: &str = "An account named {name} already exists.";
     pub const CLIENT_TLS: &str = "SSL/TLS";
     pub const COMING_SOON: &str = "This section is being built.";
@@ -256,7 +256,7 @@ pub mod words {
     pub const CLIENT_ID_MISSING: &str = "Enter the client ID of your app.";
     pub const CLIENT_EXISTS: &str = "There is already a client {id}.";
     pub const TOKENS_EMPTY: &str = "No tokens yet. They show up here when a client signs in.";
-    pub const REST_ADDRESS_OFF: &str = "Enable the REST API and restart the server to get its address.";
+    pub const REST_ADDRESS_OFF: &str = "Turn on the REST API and restart the server to get its address.";
     pub const NO_SUBJECT: &str = "(no subject)";
     pub const MESSAGES_EMPTY: &str = "No messages. Drop .eml files here to import them.";
     pub const OUTBOX_EMPTY: &str = "No mail sent yet. Mail that clients send after logging in shows here.";
