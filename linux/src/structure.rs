@@ -256,16 +256,60 @@ pub fn total_size(parts: &[Part]) -> u64 {
 /// The count of the Problems lane: "2 warnings, 1 note", empty without problems
 pub fn problems_count(parts: &[Part]) -> String {
     let all = parts.iter().flat_map(|part| part.problems.iter());
-    let warnings = all.clone().filter(|problem| problem.warning()).count() as u64;
-    let notes = all.filter(|problem| !problem.warning()).count() as u64;
-    let mut out = Vec::new();
-    if warnings > 0 {
-        out.push(plural(warnings, "warning"));
+    let warnings = all.clone().filter(|problem| problem.warning()).count();
+    let infos = all.filter(|problem| !problem.warning()).count();
+    let count = |count: usize, one: &str, many: &str| match count {
+        0 => None,
+        1 => Some(one.to_string()),
+        count => Some(many.replace("{n}", &count.to_string())),
+    };
+    let out: Vec<String> = [
+        count(warnings, words::PROBLEMS_WARNING_ONE, words::PROBLEMS_WARNINGS),
+        count(infos, words::PROBLEMS_INFO_ONE, words::PROBLEMS_INFOS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if out.is_empty() {
+        words::PROBLEMS_NONE.to_string()
+    } else {
+        out.join(", ")
     }
-    if notes > 0 {
-        out.push(plural(notes, "note"));
+}
+
+/// The inspector's caption of a part's content: "BINARY[2], 70 bytes, image/png, 1 × 1 px"
+pub fn inspector_caption(fetch: &str, size: u64, kind: &str, image: Option<(i32, i32)>) -> String {
+    let caption = words::INSPECTOR_CAPTION
+        .replace("{fetch}", fetch)
+        .replace("{size}", &plural(size, "byte"))
+        .replace("{type}", kind);
+    match image {
+        Some((width, height)) => format!(
+            "{caption}, {}",
+            words::INSPECTOR_IMAGE_SIZE
+                .replace("{width}", &width.to_string())
+                .replace("{height}", &height.to_string())
+        ),
+        None => caption,
     }
-    out.join(", ")
+}
+
+/// The problems of the parts as the Problems list shows them: the part's index, its number and the problem
+pub fn problem_list(parts: &[Part]) -> Vec<(usize, String, &Problem)> {
+    parts
+        .iter()
+        .enumerate()
+        .flat_map(|(index, part)| {
+            let number = if part.number.is_empty() {
+                part.section.clone()
+            } else {
+                part.number.clone()
+            };
+            part.problems
+                .iter()
+                .map(move |problem| (index, number.clone(), problem))
+        })
+        .collect()
 }
 
 /// The colors of the media types
@@ -358,36 +402,59 @@ impl WireDoc {
         self.push(&format!("\n{}", " ".repeat(indent)), Token::Plain);
     }
 
+    /// A hint, held to the value after it by a word joiner, so a line never breaks between them
     fn hint(&mut self, name: &str, with_hints: bool) {
         if with_hints {
-            self.push(&format!("{name}: "), Token::Hint);
+            self.push(&format!("{name}:{NO_BREAK_SPACE}"), Token::Hint);
         }
     }
 
     /// The text without its hints, what a copy of the whole gives
     #[cfg(test)]
     pub fn plain(&self) -> String {
-        self.runs
-            .iter()
-            .filter(|(_, token)| *token != Token::Hint)
-            .map(|(text, _)| text.as_str())
-            .collect()
+        without_joiners(
+            &self
+                .runs
+                .iter()
+                .filter(|(_, token)| *token != Token::Hint)
+                .map(|(text, _)| text.as_str())
+                .collect::<String>(),
+        )
     }
 
+    /// The text as it shows, the word joiners out (the tests read it)
     #[cfg(test)]
     pub fn text(&self) -> String {
-        self.runs.iter().map(|(text, _)| text.as_str()).collect()
+        without_joiners(&self.runs.iter().map(|(text, _)| text.as_str()).collect::<String>())
     }
 }
 
-/// A value of the list in its IMAP form: a quoted string, a number, NIL or a list
+/// A space that no line breaks at: a space and a word joiner (U+2060), which copying takes out again
+pub const NO_BREAK_SPACE: &str = " \u{2060}";
+
+/// The text as a client reads it: without the word joiners that keep units on one line
+pub fn without_joiners(text: &str) -> String {
+    text.replace('\u{2060}', "")
+}
+
+/// A value of the list in its IMAP form: a quoted string, a number, NIL or a list. A string is one unit, a line
+/// breaks only between units
 fn value(doc: &mut WireDoc, value: &Value, token: Token) {
     match value {
         Value::Null => doc.push("NIL", Token::Nil),
         Value::Number(number) => doc.push(&number.to_string(), Token::Number),
         Value::String(text) => {
             let quoted = format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
-            doc.push(&quoted, if token == Token::Plain { Token::Plain } else { token });
+            // every character joined to the next, so no line breaks inside the string
+            let joined: String = quoted
+                .chars()
+                .enumerate()
+                .flat_map(|(at, c)| {
+                    let joiner = (at + 1 < quoted.chars().count()).then_some('\u{2060}');
+                    std::iter::once(c).chain(joiner)
+                })
+                .collect();
+            doc.push(&joined, if token == Token::Plain { Token::Plain } else { token });
         }
         Value::Array(items) => {
             doc.push("(", Token::Bracket);
@@ -451,6 +518,7 @@ fn wire_part(doc: &mut WireDoc, list: &Value, parts: &[Part], path: &mut Vec<usi
             // the extension data after the subtype: the parameters, the disposition, the language, the location
             match at {
                 0 => value(doc, item, Token::Type(subtype)),
+                1 if item.is_null() => doc.hint(hints::PARAMS, with_hints),
                 2 => doc.hint(hints::DISPOSITION, with_hints),
                 3 => doc.hint(hints::LANGUAGE, with_hints),
                 4 => doc.hint(hints::LOCATION, with_hints),
@@ -475,6 +543,9 @@ fn wire_part(doc: &mut WireDoc, list: &Value, parts: &[Part], path: &mut Vec<usi
             }
             if at >= 3 {
                 doc.hint(names.get(at - 3).copied().unwrap_or(""), with_hints);
+            } else if item.is_null() {
+                // a NIL parameter list is named too, so every positional NIL has its hint
+                doc.hint(hints::PARAMS, with_hints);
             }
             if message && at == 8 {
                 // the body of the embedded message, as a block of its own
@@ -600,7 +671,16 @@ mod tests {
         assert_eq!(descendants(&parts, 0), 1..3);
         assert_eq!(parent(&parts, 2), Some(0));
         assert_eq!(total_size(&parts), 27);
-        assert_eq!(problems_count(&parts), "1 note");
+        assert_eq!(problems_count(&parts), "1 info");
+        assert_eq!(problems_count(&parts[..2]), "No problems");
+        assert_eq!(
+            inspector_caption("BINARY[2]", 70, "image/png", Some((1, 1))),
+            "BINARY[2], 70 bytes, image/png, 1 \u{d7} 1 px"
+        );
+        assert_eq!(
+            inspector_caption("BODY[1]", 1, "text/plain", None),
+            "BODY[1], 1 byte, text/plain"
+        );
         assert!(parts[2].matches("LOGO") && parts[2].matches("png") && !parts[1].matches("logo"));
     }
 
@@ -617,9 +697,30 @@ mod tests {
         // the parts: the top opens on line 0, the two leaves on lines 1 and 2
         let lines: Vec<(usize, usize)> = doc.parts.iter().map(|place| (place.part, place.line)).collect();
         assert_eq!(lines, [(1, 1), (2, 2), (0, 0)]);
+        // the offsets count the word joiners, as the text view does
+        let shown: String = doc.runs.iter().map(|(text, _)| text.as_str()).collect();
         let top = doc.parts.iter().find(|place| place.part == 0).unwrap();
-        assert_eq!(text.chars().nth(top.open), Some('('));
-        assert_eq!(text.chars().nth(top.close), Some(')'));
+        assert_eq!(shown.chars().nth(top.open), Some('('));
+        assert_eq!(shown.chars().nth(top.close), Some(')'));
+        // a hint is held to its value and a string is one unit: no break opportunity inside either
+        assert!(shown.contains("size: \u{2060}15"));
+        assert!(shown.contains("\"\u{2060}u\u{2060}t\u{2060}f\u{2060}-\u{2060}8\u{2060}\""));
         assert!(!wire_doc(&structure["list"], &parts, false).text().contains("size:"));
+    }
+
+    #[test]
+    fn wire_names_a_nil_parameter_list() {
+        let leaf = serde_json::json!(["TEXT", "PLAIN", null, null, null, "7BIT", 3, 1]);
+        assert!(
+            wire_doc(&leaf, &[], true)
+                .text()
+                .starts_with("(\"TEXT\" \"PLAIN\" params: NIL id: NIL")
+        );
+        let multipart = serde_json::json!([["TEXT", "PLAIN", null, null, null, "7BIT", 3, 1], "MIXED", null]);
+        assert!(
+            wire_doc(&multipart, &[], true)
+                .text()
+                .contains("\"MIXED\" params: NIL)")
+        );
     }
 }

@@ -929,6 +929,10 @@ impl Test {
         .await;
         self.check(self.shows("BODY[1.2.2]"), "the inspector lists the part's FETCH names");
         self.check(self.shows("UID FETCH"), "the inspector has the ready command");
+        self.check(
+            editor.inspector.caption.label().contains("[1.2.2]") && editor.inspector.caption.label().contains(" px"),
+            "the caption names the part's FETCH, size, type and picture size",
+        );
         self.shot("linux-light-structure-inspector").await;
         editor.inspector.decoded.set_active_name(Some("raw"));
         self.wait("Raw shows the part as BODY gives it", || {
@@ -937,7 +941,14 @@ impl Test {
         .await;
         editor.inspector.decoded.set_active_name(Some("decoded"));
         let text_part = editor.parts.borrow().iter().position(|part| part.kind == "text/plain");
+        let text_section = text_part
+            .and_then(|index| editor.parts.borrow().get(index).map(|part| part.section.clone()))
+            .unwrap_or_default();
         editor.select(text_part, false);
+        self.check(
+            editor.inspector.picture.paintable().is_none(),
+            "a new selection clears the content of the part before",
+        );
         self.wait("a text part shows as text", || {
             editor.inspector.content.visible_child_name().as_deref() == Some("text") && {
                 let buffer = editor.inspector.text.buffer();
@@ -945,6 +956,14 @@ impl Test {
             }
         })
         .await;
+        self.check(
+            editor
+                .inspector
+                .caption
+                .label()
+                .starts_with(&format!("BINARY[{text_section}]")),
+            "the decoded content belongs to the part selected",
+        );
 
         // the attachment links: the PDF's part marks its chip in Message, its chip selects its part
         editor.select_file("invoice.pdf");
@@ -976,7 +995,7 @@ impl Test {
         editor.mode.set_active_name(Some("wire"));
         let wire = || {
             let buffer = editor.wire.buffer();
-            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+            crate::structure::without_joiners(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false))
         };
         self.wait("Wire shows the BODYSTRUCTURE with hints", || wire().contains("size: "))
             .await;
@@ -1008,9 +1027,44 @@ impl Test {
             editor.parts.borrow().iter().any(|part| !part.problems.is_empty()),
             "the parts carry their problems",
         );
+        editor.problems.emit_clicked();
+        self.wait("the count opens the Problems list", || {
+            editor.problems_open() && editor.problem_rows.row_at_index(0).is_some_and(|row| row.is_mapped())
+        })
+        .await;
+        self.shot("linux-light-structure-problems").await;
+        if let Some(row) = editor.problem_rows.row_at_index(0) {
+            let index = row
+                .widget_name()
+                .strip_prefix("problem-")
+                .and_then(|index| index.parse::<usize>().ok());
+            row.activate();
+            self.check(
+                index.is_some() && editor.selected.get() == index,
+                "a problem selects its part",
+            );
+        }
+        // the inspector on the top part (TEXT in every message): another message shows its own content
+        let content = || {
+            let buffer = editor.inspector.text.buffer();
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+        };
+        editor.select(Some(0), false);
+        editor.open_inspector();
+        self.wait("the inspector shows the top part", || content().contains("cid:"))
+            .await;
 
         // the forward chain, every envelope open
         self.open_structure("Fwd: Fwd: Fwd: The original").await;
+        self.wait("another message shows its own top part in the inspector", || {
+            content().contains("forwarded.eml") && !content().contains("cid:")
+        })
+        .await;
+        editor.close_inspector_for_test();
+        self.check(
+            !self.shows("Message-ID") && self.shows("Fwd: Fwd: The original\u{201d}, from"),
+            "an envelope starts folded, its message's row gives the subject and sender",
+        );
         editor.expand_all_for_test();
         self.wait("the envelopes show their fields", || self.shows("Message-ID"))
             .await;
@@ -1018,8 +1072,8 @@ impl Test {
 
         // a signed message in a narrow pane: details on a line of their own
         self.open_structure("An S/MIME signed message").await;
-        main.window.set_default_size(760, 600);
-        self.wait("a narrow window narrows the editor", || editor.root.width() < 560)
+        main.window.set_default_size(720, 600);
+        self.wait("a narrow window narrows the editor", || editor.root.width() < 440)
             .await;
         self.shot("linux-light-narrow-structure").await;
         main.window.set_default_size(1040, 700);
