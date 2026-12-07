@@ -23,6 +23,7 @@
         "smtp-server": "3.21.0"
     },
     "devDependencies": {
-        "imapflow": "2.9.0"
+        "imapflow": "2.9.0",
+        "smol-toml": "1.9.1"
     }
 }

@@ -1,0 +1,235 @@
+# The sections, commands and words of ImapKit Desktop, the same on every platform. scripts/gen-shells.mjs turns this
+# file and settings.toml into host-win/src/generated/ui.h, mac/Sources/ImapKitDesktopKit/Generated/UI.swift and
+# linux/src/generated/ui.rs (committed; CI checks that they match). docs/design.md describes the result.
+#
+# Keys: "mod" is Ctrl on Windows and Linux and Command on the Mac. Icons are the names of Fluent UI System Icons
+# (shell/icons, regular 20 px), which every platform draws from the same SVGs.
+
+[groups]
+server = "Server"
+activity = "Activity"
+tools = "Tools"
+
+[[sections]]
+id = "overview"
+group = "server"
+title = "Overview"
+subtitle = "Where the server listens and what to enter in an email client."
+icon = "home"
+key = "mod+1"
+
+[[sections]]
+id = "accounts"
+group = "server"
+title = "Accounts"
+subtitle = "The test accounts, each with mailboxes of its own."
+icon = "people"
+
+[[sections]]
+id = "extensions"
+group = "server"
+title = "Extensions"
+subtitle = "The IMAP capabilities the server advertises. Turn off what a client must cope without."
+icon = "puzzle_piece"
+
+[[sections]]
+id = "limits"
+group = "server"
+title = "Limits & ID"
+subtitle = "How far the server lets a client go, and what it says about itself."
+icon = "gauge"
+
+[[sections]]
+id = "faults"
+group = "server"
+title = "Faults"
+subtitle = "Make the server misbehave on purpose, to test how a client copes."
+icon = "bug"
+
+[[sections]]
+id = "smtp"
+group = "server"
+title = "SMTP"
+subtitle = "Rules of the SMTP server, to test how a client handles refused mail."
+icon = "mail_arrow_up"
+
+[[sections]]
+id = "oauth"
+group = "server"
+title = "OAuth"
+subtitle = "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens."
+icon = "key"
+
+[[sections]]
+id = "rest"
+group = "server"
+title = "REST API"
+subtitle = "Control the server from tests: add messages, disconnect sessions and follow events while a client runs."
+icon = "code"
+
+[[sections]]
+id = "connections"
+group = "activity"
+title = "Connections"
+subtitle = "The IMAP and SMTP sessions and everything they send."
+icon = "plug_connected"
+key = "mod+2"
+
+[[sections]]
+id = "messages"
+group = "activity"
+title = "Messages"
+subtitle = "The mailboxes of the test accounts, and the Outbox of mail clients sent."
+icon = "mail"
+key = "mod+3"
+
+[[sections]]
+id = "client"
+group = "tools"
+title = "Client"
+subtitle = "Type IMAP or SMTP commands by hand, like telnet or openssl s_client."
+icon = "window_console"
+key = "mod+4"
+
+# The commands of the menus. menu is file, view, help or app (the Mac's application menu); a command without a menu
+# is only on a button or a key. A [commands.windows], [commands.mac] or [commands.linux] table replaces fields on that
+# platform, platforms limits a command to some. check ticks the command while the preference has the value.
+
+[[commands]]
+id = "start_server"
+label = "Start server"
+menu = "file"
+key = "mod+R"
+needs = "stopped"
+
+[[commands]]
+id = "restart_server"
+label = "Restart server"
+menu = "file"
+key = "mod+R"
+needs = "running"
+
+[[commands]]
+id = "stop_server"
+label = "Stop server"
+menu = "file"
+key = "mod+period"
+needs = "running"
+
+[[commands]]
+id = "import_mailboxes"
+label = "Import mailboxes…"
+menu = "file"
+separator_before = true
+
+[[commands]]
+id = "export_mailboxes"
+label = "Export mailboxes…"
+menu = "file"
+
+[[commands]]
+id = "reset_mailboxes"
+label = "Reset mailboxes…"
+menu = "file"
+
+[[commands]]
+id = "settings"
+label = "Settings…"
+menu = "app"
+key = "mod+comma"
+platforms = ["mac"]
+
+[[commands]]
+id = "quit"
+label = "Exit"
+menu = "file"
+separator_before = true
+
+[commands.mac]
+label = "Quit ImapKit Desktop"
+menu = "app"
+key = "mod+Q"
+
+[commands.linux]
+label = "Quit"
+key = "mod+Q"
+
+[[commands]]
+id = "appearance_system"
+label = "System"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "system" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "appearance_light"
+label = "Light"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "light" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "appearance_dark"
+label = "Dark"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "dark" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "messages_as_sent"
+label = "Show messages as sent"
+menu = "view"
+check = { preference = "messagesAsSent", value = true }
+separator_before = true
+
+[[commands]]
+id = "check_updates"
+label = "Check for updates…"
+menu = "help"
+
+[commands.mac]
+menu = "app"
+
+[[commands]]
+id = "third_party_notices"
+label = "Third-party notices"
+menu = "help"
+
+[[commands]]
+id = "about"
+label = "About ImapKit Desktop"
+menu = "help"
+separator_before = true
+
+[commands.mac]
+menu = "app"
+
+# Words every platform shows. Text composed from the server's data comes from the sidecar, not from here.
+[words]
+app_name = "ImapKit Desktop"
+state_running = "Running"
+state_stopped = "Stopped"
+state_starting = "Starting…"
+state_failed = "Could not start"
+start = "Start"
+stop = "Stop"
+restart = "Restart"
+discard = "Discard"
+restart_bar = "Restart the server to apply the changes. Connected clients are disconnected."
+copy = "Copy"
+copy_all = "Copy all"
+copied = "Copied"
+add = "Add…"
+edit = "Edit…"
+remove = "Remove"
+restore_defaults = "Restore defaults"
+appearance = "Appearance"
+appearance_system = "System"
+appearance_light = "Light"
+appearance_dark = "Dark"
+search = "Search"
+no_limit = "No limit"
+coming_soon = "This section is being built."

@@ -16,6 +16,17 @@ export const DEFAULT_PLUGINS = [
     'STARTTLS'
 ];
 
+export const APPEARANCES = ['system', 'light', 'dark'];
+
+// preferences of the app, which apply at once: kept apart from the settings of the server (preferences.json,
+// setPreferences), as changing them restarts nothing
+export const DEFAULT_PREFERENCES = {
+    // the appearance of the app, one of APPEARANCES
+    appearance: 'system',
+    // keeps message previews light in a dark window: the shells set the preview's color scheme to light
+    messagesAsSent: false
+};
+
 export const DEFAULT_CONFIG = {
     host: '127.0.0.1',
     imapPort: 1143,

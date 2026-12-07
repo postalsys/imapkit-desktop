@@ -22,7 +22,7 @@ import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
-import { DEFAULT_CONFIG, defaultStorage } from './defaults.js';
+import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
 // kept in step with the version of the app (package.json at the root of the repository)
@@ -40,6 +40,7 @@ const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' }, 
 const dataDir = args['data-dir'] || (process.env.APPDATA ? path.join(process.env.APPDATA, 'ImapKitDesktop') : path.join(os.homedir(), '.imapkit-desktop'));
 const configFile = path.join(dataDir, 'config.json');
 const storageFile = path.join(dataDir, 'storage.json');
+const preferencesFile = path.join(dataDir, 'preferences.json');
 const outboxFile = path.join(dataDir, 'outbox.json');
 
 function readJson(file, fallback) {
@@ -216,8 +217,25 @@ function childPath(parent, name) {
     return parent + server.control.getMailbox(parent).delimiter + name;
 }
 
+// what each preference accepts
+const PREFERENCE_CHECKS = {
+    appearance: [value => APPEARANCES.includes(value), 'appearance is one of ' + APPEARANCES.join(', ')],
+    messagesAsSent: [value => typeof value === 'boolean', 'messagesAsSent is true or false']
+};
+
+let preferences = Object.assign({}, DEFAULT_PREFERENCES, readJson(preferencesFile, {}));
+
 const methods = {
-    hello: () => ({ version: VERSION, dataDir, config: server.config, defaults: DEFAULT_CONFIG, plugins: PLUGINS, quirks: QUIRKS, status: server.status() }),
+    hello: () => ({
+        version: VERSION,
+        dataDir,
+        config: server.config,
+        defaults: DEFAULT_CONFIG,
+        preferences,
+        plugins: PLUGINS,
+        quirks: QUIRKS,
+        status: server.status()
+    }),
 
     getConfig: () => server.config,
 
@@ -226,6 +244,21 @@ const methods = {
         // saved also when the start fails (a port in use), the settings are what the user entered
         writeJson(configFile, config);
         return server.start(config);
+    },
+
+    setPreferences: params => {
+        const changed = {};
+        for (const [key, [valid, message]] of Object.entries(PREFERENCE_CHECKS)) {
+            if (params[key] !== undefined) {
+                if (!valid(params[key])) {
+                    throw Object.assign(new Error(message), { code: 'INVALID' });
+                }
+                changed[key] = params[key];
+            }
+        }
+        preferences = Object.assign({}, preferences, changed);
+        writeJson(preferencesFile, preferences);
+        return preferences;
     },
 
     stop: async () => {
@@ -284,7 +317,10 @@ const methods = {
                 logAction('Opened message ' + params.uid + ' of the Outbox, marked as read');
             }
             const message = outbox.get(params.uid);
-            return Object.assign(await parseMessage(message, !!params.remoteImages), { envelope: message.envelope, user: message.user });
+            return Object.assign(await parseMessage(message, !!params.remoteImages), {
+                envelope: message.envelope,
+                user: message.user
+            });
         }
         const message = server.control.getMessage(params.path, params.uid);
         if (params.markSeen && !message.flags.includes('\\Seen')) {

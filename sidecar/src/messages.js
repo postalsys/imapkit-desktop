@@ -5,20 +5,16 @@ import { simpleParser } from 'mailparser';
 import emailContent from '@postalsys/email-content';
 import { parse as parseHtml } from 'node-html-parser';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
+import { darkLook, markDarkText, lookHead } from './dark.js';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 
 // the preview loads nothing from the network and runs no scripts, embedded images are data: URLs. Remote images
 // load only when the user asks for them, a sender could tell from them when and where the message was read
 const policy = remoteImages =>
     "default-src 'none'; img-src data: cid:" + (remoteImages ? ' http: https:' : '') + "; style-src 'unsafe-inline' data:; font-src data:";
-// email HTML is written for a white page, also when Windows uses dark mode
-const meta = remoteImages =>
-    '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
-    policy(remoteImages) +
-    '"><meta name="color-scheme" content="light"><style>:root{color-scheme:light}html{background:#fff;color:#000}</style>';
-const META = meta(false);
 // an image, a background or a CSS url() from the network
 const REMOTE_IMAGE = /\b(?:src|background|srcset)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
+// plain text messages, which bring no styles of their own
 const BASE_STYLE = '<style>body{font:10pt Arial,sans-serif;margin:8px;}pre{white-space:pre-wrap;word-wrap:break-word;}</style>';
 // the toggle of the folded reply history, a <details> element that needs no script
 const FOLD_STYLE =
@@ -33,12 +29,28 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 
 const escapeHtml = text => text.replace(/[&<>"]/g, char => HTML_ESCAPES[char]);
 
-const document = body => '<!doctype html><html><head>' + META + BASE_STYLE + '</head><body>' + body + '</body></html>';
-
 /**
  * A complete HTML document for the preview pane. The Content-Security-Policy goes first, before anything of the
  * message: a browser keeps the policy of the first meta tag it parses, and a message can not move or hide a tag
- * that comes before it (looking for the <head> of the message could be fooled by comments, attributes or <header>)
+ * that comes before it (looking for the <head> of the message could be fooled by comments, attributes or <header>).
+ * Then the look in a dark window (dark.js) and the styles of the app
+ *
+ * @param {String} body The body, the message's HTML or text the app made
+ * @param {Object} options `{ remoteImages, look, styles }`
+ * @return {String} document
+ */
+const document = (body, { remoteImages = false, look, styles = '' }) =>
+    '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
+    policy(remoteImages) +
+    '">' +
+    lookHead(look) +
+    styles +
+    '</head><body>' +
+    body +
+    '</body></html>';
+
+/**
+ * The document of a message for the preview pane
  *
  * @param {Object} parsed A message of mailparser
  * @param {Boolean} [remoteImages] true lets images from the network load
@@ -46,16 +58,19 @@ const document = body => '<!doctype html><html><head>' + META + BASE_STYLE + '</
  * @return {String} document
  */
 export function previewDocument(parsed, remoteImages = false, fold = null) {
+    const foldStyle = fold ? FOLD_STYLE : '';
     if (typeof parsed.html === 'string' && parsed.html) {
+        const look = darkLook(parsed.html);
         const body = fold ? fold.visible + foldedHistory(fold) : parsed.html;
-        return '<!doctype html><html><head>' + meta(remoteImages) + (fold ? FOLD_STYLE : '') + '</head><body>' + body + '</body></html>';
+        return document(look === 'dark' ? markDarkText(body) : body, { remoteImages, look, styles: foldStyle });
     }
+    const look = darkLook('');
     if (fold) {
         const pre = text => '<pre style="font:10pt Arial,sans-serif;margin:0">' + escapeHtml(text) + '</pre>';
-        return document(pre(fold.visible) + foldedHistory({ label: fold.label, hidden: pre(fold.hidden) })).replace('</head>', FOLD_STYLE + '</head>');
+        return document(pre(fold.visible) + foldedHistory({ label: fold.label, hidden: pre(fold.hidden) }), { look, styles: BASE_STYLE + foldStyle });
     }
     // mailparser escapes the text and turns links into anchors
-    return document(parsed.textAsHtml || '');
+    return document(parsed.textAsHtml || '', { look, styles: BASE_STYLE });
 }
 
 const foldedHistory = fold =>
@@ -156,7 +171,7 @@ export async function findHistory(parsed) {
  * @return {String} document
  */
 export function sourceDocument(raw) {
-    return document('<pre style="font:9pt Courier New,monospace">' + escapeHtml(raw.toString('utf8')) + '</pre>');
+    return document('<pre style="font:9pt Courier New,monospace">' + escapeHtml(raw.toString('utf8')) + '</pre>', { look: 'dark', styles: BASE_STYLE });
 }
 
 /**
