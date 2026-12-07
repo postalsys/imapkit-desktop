@@ -597,7 +597,12 @@ void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& 
     bool dark = Dark();
     int radius = Scale(4, dpi);
     COLORREF ink;
-    if (kind == ButtonKind::Accent) {
+    if (kind == ButtonKind::Subtle) {
+        if (state.pressed || (state.hot && !state.disabled)) {
+            canvas.Fill(face, state.pressed ? fill::Selected(dark) : fill::Hot(dark), radius);
+        }
+        ink = Color(state.disabled ? Role::GrayText : Role::Text);
+    } else if (kind == ButtonKind::Accent) {
         COLORREF accent = state.disabled ? Color(Role::GrayText) : Color(Role::Accent);
         int alpha = state.pressed ? fill::kAccentPressed : state.hot ? fill::kAccentHot : fill::kAccentRest;
         canvas.Fill(face, Argb(alpha, accent), radius);

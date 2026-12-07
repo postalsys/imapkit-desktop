@@ -165,6 +165,8 @@ void SectionView::Show(gen::Section section) {
         full_ = std::make_unique<ConnectionsView>(hwnd_, fonts_);
     } else if (section == gen::Section::Client) {
         full_ = std::make_unique<ClientView>(hwnd_, fonts_);
+    } else if (section == gen::Section::Messages) {
+        full_ = std::make_unique<MessagesView>(hwnd_, fonts_);
     } else if (!BuildSection(*this, section)) {
         body_ = ui::Label(hwnd_, gen::words::ComingSoon, IDC_BODY);
         SetInk(body_, look::Role::GrayText);
@@ -483,6 +485,7 @@ void SectionView::Paint(HDC dc, const RECT& area) {
         for (HWND field : full_->Fields()) {
             ui::FieldFrame(canvas, field, hwnd_);
         }
+        full_->Paint(canvas);
     }
     for (HWND field : fields_) {
         ui::FieldFrame(canvas, field, hwnd_);
@@ -532,12 +535,25 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
                 back = look::Role::Card;
             }
         }
+        if (full_) {
+            for (const RECT& card : full_->Cards()) {
+                if (PtInRect(&card, middle)) {
+                    back = look::Role::Card;
+                }
+            }
+            if (full_->OnNote(control)) {
+                back = look::Role::Note;
+            }
+        }
         if (bar_.bottom > bar_.top && PtInRect(&bar_, middle)) {
             back = look::Role::Note;
         }
     }
     auto ink = inks_.find(control);
     look::Role role = ink != inks_.end() ? ink->second : (GetDlgCtrlID(control) == IDC_COUNTERS || GetDlgCtrlID(control) == IDC_CLIENT_STATE) ? look::Role::GrayText : look::Role::Text;
+    if (full_ && full_->Quiet(control)) {
+        role = look::Role::GrayText;
+    }
     if (back == look::Role::Field && !IsWindowEnabled(control)) {
         role = look::Role::GrayText;
     }
@@ -577,6 +593,9 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             return reinterpret_cast<LRESULT>(look::Brush(look::Role::Card));
         case WM_DRAWITEM:
             if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
+                return TRUE;
+            }
+            if (auto* messages = dynamic_cast<MessagesView*>(view->full_.get()); messages && messages->DrawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
                 return TRUE;
             }
             break;

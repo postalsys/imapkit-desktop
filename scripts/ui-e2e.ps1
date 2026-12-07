@@ -14,7 +14,10 @@ param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\build\ImapKitDesktop.exe'),
     [string]$Out = (Join-Path $PSScriptRoot '..\build\ui-e2e-win'),
     # the scaling the desktop runs at, in DPI (96 is 100 percent, 144 150 percent); the window's sizes follow it
-    [int]$Dpi = 96
+    [int]$Dpi = 96,
+    # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
+    # client or messages
+    [string]$Only = ''
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -223,6 +226,134 @@ function ClientSteps {
     Check ([bool](WaitFor { (& $state) -eq 'Not connected' } 10)) 'Disconnect closes it'
 }
 
+# mail for the SMTP server: as incoming mail, or as a client sends it after a login over STARTTLS (the Outbox)
+function Deliver([string]$subject, [string]$html, [switch]$Login, [string[]]$Bcc = @()) {
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+    $client = New-Object System.Net.Mail.SmtpClient '127.0.0.1', $smtp
+    if ($Login) {
+        $client.EnableSsl = $true
+        $client.Credentials = New-Object System.Net.NetworkCredential 'testuser', 'testpass'
+    }
+    $mail = New-Object System.Net.Mail.MailMessage 'Picture Sender <sender@example.com>', 'Test User <testuser@example.com>', $subject, $html
+    $mail.IsBodyHtml = $true
+    foreach ($address in $Bcc) { $mail.Bcc.Add($address) }
+    try { $client.Send($mail) } finally { $mail.Dispose(); $client.Dispose() }
+}
+
+# Messages: the welcome message, remote pictures, a flag, Delete to the Trash, the Outbox's envelope, the source, a new
+# folder and a new message
+function MessagesSteps {
+    Say '-- Messages'
+    [void](ClickRow 'Messages')
+    $item = { param($id) [Native.Win]::GetDlgItem((Section), $id) }
+    $rowsOf = { param($id) $box = & $item $id; $count = [int][Native.Win]::SendMessage($box, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero); if ($count -le 0) { return @() }; @(0..($count - 1) | ForEach-Object { ListText $box $_ }) }
+    $rowOf = { param($id, $words) $all = @(& $rowsOf $id); for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i].StartsWith($words)) { return $i } }; return -1 }
+    $clickRow = { param($id, $words)
+        $box = & $item $id
+        $index = & $rowOf $id $words
+        if ($index -lt 0) { return $false }
+        $rect = New-Object Native.Win+RECT
+        [void][Native.Win]::SendMessage($box, $LB_GETITEMRECT, [IntPtr]$index, [ref]$rect)
+        $point = New-Object Native.Win+POINT
+        $point.X = [int](($rect.Left + $rect.Right) / 2); $point.Y = [int](($rect.Top + $rect.Bottom) / 2)
+        [void][Native.Win]::ClientToScreen($box, [ref]$point)
+        [Native.Win]::Click($point.X, $point.Y)
+        return $true
+    }
+    $open = { param($subject)
+        if (-not (& $clickRow 462 $subject)) { Check $false "the list has $subject"; return }
+        Check ([bool](WaitFor { (TextOf (& $item 481)) -eq $subject } 10)) "$subject opens ($(TextOf (& $item 481)))"
+    }
+    $welcome = 'Welcome to ImapKit Desktop'
+    Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 15)) 'the Inbox shows the welcome message'
+    Check (@(& $rowsOf 461).Count -ge 7) "the folder list has the mailboxes and the Outbox ($(@(& $rowsOf 461) -join ', '))"
+    & $open $welcome
+    Check ([bool](WaitFor { -not @(& $rowsOf 462)[(& $rowOf 462 $welcome)].Contains('unread') } 5)) 'opening the message marks it read'
+    Check (-not [Native.Win]::IsWindowVisible((& $item 484))) 'a message without remote pictures has no bar'
+    MouseAway
+    Start-Sleep -Milliseconds 800
+    [void](Shot 'win-light-messages-reading')
+
+    $remote = 'Remote pictures'
+    Deliver $remote '<p>A picture from the internet:</p><p><img src="https://example.com/x.png" alt="x" width="64" height="64"></p>'
+    Check ([bool](WaitFor { (& $rowOf 462 $remote) -ge 0 } 10)) 'mail from SMTP shows in the list'
+    & $open $remote
+    Check ([bool](WaitFor { [Native.Win]::IsWindowVisible((& $item 484)) } 5)) 'the bar says pictures from the internet are blocked'
+    MouseAway
+    Start-Sleep -Milliseconds 800
+    [void](Shot 'win-light-messages-remote')
+    ClickWindow (& $item 485)
+    Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible((& $item 484)) } 5)) 'Show pictures loads the message again without the bar'
+
+    & $open $welcome
+    ClickWindow (& $item 474)
+    Check ([bool](WaitFor { @(& $rowsOf 462)[(& $rowOf 462 $welcome)].Contains('flagged') } 5)) 'Flag flags the message'
+
+    & $open $remote
+    ClickWindow (& $item 472)
+    Check ([bool](WaitFor { (& $rowOf 462 $remote) -lt 0 } 5)) 'Delete takes the message out of the Inbox'
+    [void](& $clickRow 461 'Trash')
+    Check ([bool](WaitFor { (& $rowOf 462 $remote) -ge 0 } 5)) 'the deleted message is in the Trash'
+
+    # a client logs in and sends: the Outbox keeps it with its SMTP envelope, the Bcc recipient only there
+    $sent = 'Sent by a client'
+    Deliver $sent '<p>Hello from the client under test.</p>' -Login -Bcc 'hidden@example.com'
+    Check ([bool](WaitFor { @(& $rowsOf 461) | Where-Object { $_.StartsWith('Outbox, 1 unread') } } 10)) 'the Outbox counts the sent message'
+    Start-Sleep -Milliseconds 300
+    [void](& $clickRow 461 'Outbox')
+    Check ([bool](WaitFor { (TextOf (& $item 465)).StartsWith('Outbox') } 5)) "a click opens the Outbox ($(TextOf (& $item 465)))"
+    Check ([bool](WaitFor { (& $rowOf 462 $sent) -ge 0 } 10)) 'the Outbox shows the sent message'
+    & $open $sent
+    $details = TextOf (& $item 482)
+    Check ($details.Contains('RCPT TO: testuser@example.com, hidden@example.com')) "the header shows the SMTP envelope with the Bcc ($details)"
+    Check ($details.Contains('Logged in as: testuser')) 'the header shows who logged in'
+    MouseAway
+    Start-Sleep -Milliseconds 800
+    [void](Shot 'win-light-messages-outbox')
+    ClickWindow (& $item 477)
+    $source = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopSource', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    Check ([bool]$source) 'Source opens a window'
+    if (-not $source) { [void](Shot 'debug-source' -Keep) }
+    if ($source) {
+        Start-Sleep -Milliseconds 1500
+        [void](Shot 'win-light-messages-source' -Keep)
+        [void][Native.Win]::PostMessage($source, $WM_COMMAND, [IntPtr]2, [IntPtr]::Zero)
+        Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($source) } 5)) 'Close closes the source'
+    }
+    [void](& $clickRow 461 'Inbox')
+    Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 5)) 'back in the Inbox'
+
+    # New folder from the folder list's menu (the menu key, then N)
+    [Native.Win]::Press(0x79, 0x10)
+    Start-Sleep -Milliseconds 400
+    [Native.Win]::Press(0x4E, 0)
+    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    if ($editor) {
+        SetText (@([Native.Win]::Children($editor, 'Edit'))[0]) 'Test results'
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, [Native.Win]::GetDlgItem($editor, 1))
+        Check ([bool](WaitFor { (& $rowOf 461 'Test results') -ge 0 } 10)) 'the new folder shows in the folder list'
+    } else {
+        Check $false 'New folder asks for a name'
+    }
+
+    ClickWindow (& $item 470)
+    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    if ($editor) {
+        $fields = @([Native.Win]::Children($editor, 'Edit'))
+        Check ((TextOf $fields[0]) -eq 'testuser@imapkit.local') "From is the account's address ($(TextOf $fields[0]))"
+        SetText $fields[1] 'Alice Example <alice@example.com>'
+        SetText $fields[3] 'Notes from the test'
+        SetText $fields[4] "The client showed every folder.`r`n`r`nThanks"
+        [void](Shot 'win-light-messages-compose' -Keep)
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, [Native.Win]::GetDlgItem($editor, 1))
+        Check ([bool](WaitFor { (& $rowOf 462 'Notes from the test') -ge 0 } 10)) 'the new message shows in the list'
+    } else {
+        Check $false 'New message opens a form'
+    }
+    & $open $welcome
+}
+
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
 function MouseAway {
     $rect = New-Object Native.Win+RECT
@@ -296,12 +427,19 @@ foreach ($appearance in 'light', 'dark') {
         $names = [Native.Win]::AccessibleNames($list)
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
+        if ($Only) {
+            & "$($Only)Steps"
+            [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+            [void]$process.WaitForExit(15000)
+            break
+        }
         if ($appearance -eq 'light') {
             OverviewSteps
             ExtensionsSteps
             AccountsSteps
             ConnectionsSteps
             ClientSteps
+            MessagesSteps
         }
         $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections
@@ -324,6 +462,24 @@ foreach ($appearance in 'light', 'dark') {
                 $pixel = $bitmap.GetPixel($bitmap.Width - 120, $bitmap.Height - 120)
                 $dark = ($pixel.R + $pixel.G + $pixel.B) / 3 -lt 128
                 Check ($dark -eq ($appearance -eq 'dark')) "the window is $appearance (the layer is $($pixel.R),$($pixel.G),$($pixel.B))"
+            }
+        }
+
+        if ($appearance -eq 'dark') {
+            # the welcome message in dark
+            [void](ClickRow 'Messages')
+            $messagesList = [Native.Win]::GetDlgItem((Section), 462)
+            if (WaitFor { [int][Native.Win]::SendMessage($messagesList, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0 } 10) {
+                $rect = New-Object Native.Win+RECT
+                [void][Native.Win]::SendMessage($messagesList, $LB_GETITEMRECT, [IntPtr]0, [ref]$rect)
+                $point = New-Object Native.Win+POINT
+                $point.X = [int](($rect.Left + $rect.Right) / 2); $point.Y = [int](($rect.Top + $rect.Bottom) / 2)
+                [void][Native.Win]::ClientToScreen($messagesList, [ref]$point)
+                [Native.Win]::Click($point.X, $point.Y)
+                Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem((Section), 481))) -ne '' } 10)) 'the welcome message opens in dark'
+                MouseAway
+                Start-Sleep -Milliseconds 1000
+                [void](Shot 'win-dark-messages-reading')
             }
         }
 

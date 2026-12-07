@@ -13,6 +13,34 @@ const wchar_t* const kKind = L"ImapKitDesktopKind";
 const wchar_t* const kHot = L"ImapKitDesktopHot";
 // the mouse gave the control the focus: no focus ring then, as Fluent's focus visuals
 const wchar_t* const kPointer = L"ImapKitDesktopPointer";
+// the icon of an icon button: the address of its name, which lives as long as the program (a literal)
+const wchar_t* const kIcon = L"ImapKitDesktopIcon";
+
+// the tooltip of a window's icon buttons, one for each window
+HWND TooltipOf(HWND parent) {
+    static std::map<HWND, HWND> tips;
+    HWND& tip = tips[parent];
+    if (!tip || !IsWindow(tip)) {
+        tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                              CW_USEDEFAULT, parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+    }
+    return tip;
+}
+
+void SetTip(HWND button, const std::wstring& text) {
+    HWND tip = TooltipOf(GetParent(button));
+    TTTOOLINFOW info = {sizeof(info)};
+    info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    info.hwnd = GetParent(button);
+    info.uId = reinterpret_cast<UINT_PTR>(button);
+    info.lpszText = const_cast<wchar_t*>(text.c_str());
+    if (!SendMessageW(tip, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&info))) {
+        SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&info));
+    } else {
+        info.lpszText = const_cast<wchar_t*>(text.c_str());
+        SendMessageW(tip, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&info));
+    }
+}
 
 int Px(HWND window, int pixels) {
     return look::Scale(pixels, GetDpiForWindow(window));
@@ -57,6 +85,7 @@ LRESULT CALLBACK TrackProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             RemovePropW(hwnd, kHot);
             RemovePropW(hwnd, kPointer);
             RemovePropW(hwnd, kKind);
+            RemovePropW(hwnd, kIcon);
             RemoveWindowSubclass(hwnd, TrackProc, 0);
             break;
     }
@@ -138,7 +167,8 @@ HWND Switch(HWND parent, const std::wstring& name, int id) {
 }
 
 HWND Field(HWND parent, int id, DWORD style) {
-    return Make(parent, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | style, id);
+    // a field of one line scrolls sideways, one of several wraps its words
+    return Make(parent, L"EDIT", L"", WS_TABSTOP | ((style & ES_MULTILINE) ? 0 : ES_AUTOHSCROLL) | style, id);
 }
 
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style) {
@@ -156,11 +186,30 @@ void SetButtonKind(HWND button, look::ButtonKind kind) {
     }
 }
 
+HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id) {
+    HWND button = Button(parent, name, id, look::ButtonKind::Subtle);
+    SetPropW(button, kIcon, const_cast<char*>(icon));
+    SetTip(button, name);
+    return button;
+}
+
+void SetIcon(HWND button, const char* icon, const std::wstring& name) {
+    SetPropW(button, kIcon, const_cast<char*>(icon));
+    if (GetWindowString(button) != name) {
+        SetWindowTextW(button, name.c_str());
+        SetTip(button, name);
+    }
+    InvalidateRect(button, nullptr, FALSE);
+}
+
 bool IsButton(HWND control) {
     return GetPropW(control, kKind) != nullptr;
 }
 
 int ButtonWidth(HWND button) {
+    if (GetPropW(button, kIcon)) {
+        return Px(button, 36) + 2 * Px(button, kRingSpace);
+    }
     HDC dc = GetDC(button);
     int words = look::TextWidth(dc, FontOf(button), GetWindowString(button));
     ReleaseDC(button, dc);
@@ -186,8 +235,15 @@ bool DrawButton(const DRAWITEMSTRUCT& item) {
     int ring = Px(item.hwndItem, kRingSpace);
     InflateRect(&face, -ring, -ring);
     look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
-    look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, GetWindowString(item.hwndItem), FontOf(item.hwndItem),
-                     GetDpiForWindow(item.hwndItem), ring);
+    auto* icon = static_cast<const char*>(GetPropW(item.hwndItem, kIcon));
+    UINT dpi = GetDpiForWindow(item.hwndItem);
+    look::DrawButton(canvas, face, static_cast<look::ButtonKind>(kind - 1), state, icon ? std::wstring() : GetWindowString(item.hwndItem),
+                     FontOf(item.hwndItem), dpi, ring);
+    if (icon) {
+        const look::AlphaMask& mask = CachedIcon(icon, look::Scale(20, dpi));
+        canvas.Mask(mask, (face.left + face.right - mask.size) / 2, (face.top + face.bottom - mask.size) / 2,
+                    look::Color(state.disabled ? look::Role::GrayText : look::Role::Text));
+    }
     return true;
 }
 
