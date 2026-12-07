@@ -207,7 +207,7 @@ final class SectionContent: NSObject {
                 field.widthAnchor.constraint(equalToConstant: 240).isActive = true
                 control = field
             }
-            control.setAccessibilityLabel(label)
+            control.setAccessibilityName(label)
             grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
             controls.append((key, control, choices))
         }
@@ -284,8 +284,8 @@ final class SectionContent: NSObject {
                     self.setItems("users", users)
                 }
                 remove.isEnabled = users.count > 1
-                edit.setAccessibilityLabel("\(Words.edit) \(name)")
-                remove.setAccessibilityLabel("\(Words.remove) \(name)")
+                edit.setAccessibilityName("\(Words.edit) \(name)")
+                remove.setAccessibilityName("\(Words.remove) \(name)")
                 return self.itemRow(name + (index == 0 ? "  (receives mail that names no account)" : ""), detail, buttons: [edit, remove])
             }
         }
@@ -322,7 +322,7 @@ final class SectionContent: NSObject {
                 let name = quirk["name"] as? String ?? ""
                 let toggle = NSSwitch()
                 toggle.state = selected.contains(name) ? .on : .off
-                toggle.setAccessibilityLabel(name)
+                toggle.setAccessibilityName(name)
                 toggle.identifier = NSUserInterfaceItemIdentifier(name)
                 toggle.target = self
                 toggle.action = #selector(self.toggleQuirk(_:))
@@ -430,7 +430,7 @@ final class SectionContent: NSObject {
     private func oauthQueueGroup(_ form: FormGroupView) {
         reloadOAuth()
         let popup = NSPopUpButton()
-        popup.setAccessibilityLabel("Outcome of the next sign-in")
+        popup.setAccessibilityName("Outcome of the next sign-in")
         let queue = button("Queue") { [weak self, weak popup] in
             guard let self, let popup, let outcomes = self.oauth?["outcomes"] as? [[String: String]], popup.indexOfSelectedItem >= 0 else { return }
             self.oauthCall("oauthQueue", ["decision": outcomes[popup.indexOfSelectedItem]["value"] ?? "deny"])
@@ -549,13 +549,14 @@ final class SectionContent: NSObject {
     private func extensionsAccessory() -> NSView {
         let search = NSSearchField()
         search.placeholderString = Words.search
+        search.setAccessibilityName("Search extensions")
         search.widthAnchor.constraint(equalToConstant: 200).isActive = true
         search.sendsSearchStringImmediately = true
         let presets = NSPopUpButton(frame: .zero, pullsDown: true)
         presets.addItem(withTitle: "Presets")
         presets.target = self
         presets.action = #selector(applyPreset(_:))
-        presets.setAccessibilityLabel("Presets")
+        presets.setAccessibilityName("Presets")
         let defaults = NSButton(title: Words.restoreDefaults, target: nil, action: nil)
         defaults.bezelStyle = .push
         defaults.onClick { [weak self] in self?.applyPlugins(nil) }
@@ -643,7 +644,7 @@ final class SectionContent: NSObject {
         toggle.state = selected || info["loadedBy"] is String ? .on : .off
         // an extension another one loads is on while that one is
         toggle.isEnabled = !(info["loadedBy"] is String)
-        toggle.setAccessibilityLabel(label)
+        toggle.setAccessibilityName(label)
         let help = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About \(label)") ?? NSImage(), target: nil, action: nil)
         help.isBordered = false
         help.toolTip = info["help"] as? String
@@ -690,7 +691,7 @@ final class SectionContent: NSObject {
                     let copyButton = NSButton(title: Words.copy, target: nil, action: nil)
                     copyButton.bezelStyle = .push
                     copyButton.controlSize = .small
-                    copyButton.setAccessibilityLabel("\(Words.copy) \(row["label"] ?? "")")
+                    copyButton.setAccessibilityName("\(Words.copy) \(row["label"] ?? "")")
                     copyButton.onClick {
                         copyToClipboard(value)
                         copyButton.flash(Words.copied, restore: Words.copy)
@@ -741,7 +742,7 @@ final class RestartBar: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(Words.restartBar)
+        setAccessibilityName(Words.restartBar)
     }
 
     @available(*, unavailable)
@@ -753,6 +754,15 @@ final class RestartBar: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
         }
+    }
+}
+
+extension NSView {
+    /// Names the view for VoiceOver. A control is read through its cell, which does not take a label set on the
+    /// control, so both get it
+    func setAccessibilityName(_ name: String?) {
+        setAccessibilityLabel(name)
+        (self as? NSControl)?.cell?.setAccessibilityLabel(name)
     }
 }
 

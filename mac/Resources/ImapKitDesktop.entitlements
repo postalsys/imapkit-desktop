@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- the app: the hardened runtime with nothing relaxed. It starts node as a process of its own, which needs no
+	     entitlement, and WebKit's processes have their own. Not sandboxed (Developer ID distribution). -->
+</dict>
+</plist>

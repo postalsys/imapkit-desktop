@@ -213,7 +213,7 @@ final class SettingRow {
         for control in [toggle as NSControl?, field, popup].compactMap({ $0 }) {
             control.target = self
             control.action = #selector(changed(_:))
-            control.setAccessibilityLabel(row.title)
+            control.setAccessibilityName(row.title)
         }
         field?.delegate = FieldDelegate.shared
         refresh()
