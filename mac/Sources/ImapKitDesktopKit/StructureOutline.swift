@@ -116,6 +116,8 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
     let scroll = NSScrollView()
     private(set) var rows: [OutlineRow] = []
     private(set) var metrics = OutlineMetrics()
+    /// the message the metrics were measured for (StructureView.generation)
+    private var measured = -1
     private var syncing = false
     private let emptyLabel = NSTextField(labelWithString: Words.structureNoMatch)
 
@@ -171,7 +173,12 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
             return
         }
         rows = document.rows(folded: owner.folded, openEnvelopes: owner.openEnvelopes, filter: owner.filter)
-        metrics = OutlineMetrics(document, width: max(scroll.contentView.bounds.width, 200))
+        // the columns depend on the message and the width only, not on the folding or the filter
+        let width = max(scroll.contentView.bounds.width, 200)
+        if measured != owner.generation || abs(metrics.width - width) > 0.5 {
+            metrics = OutlineMetrics(document, width: width)
+            measured = owner.generation
+        }
         table.tableColumns.first?.width = metrics.width
         table.reloadData()
         emptyLabel.isHidden = !rows.isEmpty
@@ -236,7 +243,6 @@ final class StructureRowCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("structureRow")
     private var item = OutlineRow.part(0)
     private var node: StructureNode?
-    private var totalSize = 1
     var metrics = OutlineMetrics() { didSet { needsDisplay = true } }
     private var folded = false
     private var envelopeOpen = false
@@ -261,13 +267,12 @@ final class StructureRowCell: NSTableCellView {
     func configure(row: OutlineRow, document: StructureDocument, metrics: OutlineMetrics, folded: Bool, envelopeOpen: Bool, dimmed: Bool) {
         item = row
         node = document.nodes[row.node]
-        totalSize = document.totalSize
         self.metrics = metrics
         self.folded = folded
         self.envelopeOpen = envelopeOpen
         self.dimmed = dimmed
         switch row {
-        case .part: setAccessibilityName(node?.spoken)
+        case .part: setAccessibilityName(node?.label)
         case .envelope: setAccessibilityName(Words.structureEnvelope + ", " + (envelopeOpen ? "open" : "folded"))
         case .field(_, let field):
             let entry = node?.envelope?[field]
@@ -277,6 +282,8 @@ final class StructureRowCell: NSTableCellView {
     }
 
     private var selectedLook: Bool { backgroundStyle == .emphasized }
+    /// how the row's inks look, for the cached symbol images: selected, dimmed by the filter, or plain
+    private var look: String { selectedLook ? "selected" : dimmed ? "dimmed" : "plain" }
 
     private func ink(_ color: NSColor) -> NSColor {
         let base = selectedLook ? NSColor.alternateSelectedControlTextColor : color
@@ -356,8 +363,8 @@ final class StructureRowCell: NSTableCellView {
         let chipPath = NSBezierPath(roundedRect: chip, xRadius: 4, yRadius: 4)
         (selectedLook ? NSColor.white.withAlphaComponent(0.25) : color.withAlphaComponent(0.16)).setFill()
         chipPath.fill()
-        if let symbol = NSImage(systemSymbolName: StructurePalette.symbol(node.majorType), accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold).applying(.init(paletteColors: [ink(color)]))) {
+        if let symbol = StructurePalette.symbolImage(StructurePalette.symbol(node.majorType), pointSize: 9, weight: .semibold, color: ink(color),
+                                                     key: "\(node.majorType)|\(look)") {
             let size = symbol.size
             symbol.draw(in: NSRect(x: chip.midX - size.width / 2, y: chip.midY - size.height / 2, width: size.width, height: size.height).integral)
         }
@@ -376,7 +383,7 @@ final class StructureRowCell: NSTableCellView {
             let track = NSRect(x: metrics.barX, y: lineHeight / 2 - 1.5, width: OutlineMetrics.barWidth, height: 3)
             (selectedLook ? NSColor.white.withAlphaComponent(0.25) : NSColor.labelColor.withAlphaComponent(0.08)).setFill()
             NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
-            let share = max(2, (OutlineMetrics.barWidth * CGFloat(size) / CGFloat(max(totalSize, 1))).rounded())
+            let share = max(2, (OutlineMetrics.barWidth * CGFloat(node.share)).rounded())
             ink(color).setFill()
             NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: min(share, track.width), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
@@ -392,8 +399,8 @@ final class StructureRowCell: NSTableCellView {
     }
 
     private func drawArrow(open: Bool, at rect: NSRect) {
-        guard let image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .bold).applying(.init(paletteColors: [ink(.secondaryLabelColor)]))) else { return }
+        guard let image = StructurePalette.symbolImage(open ? "chevron.down" : "chevron.right", pointSize: 9, weight: .bold, color: ink(.secondaryLabelColor),
+                                                       key: look) else { return }
         let size = image.size
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: min(rect.height, 26) / 2 - size.height / 2, width: size.width, height: size.height).integral)
     }
