@@ -69,7 +69,8 @@ struct OutlineMetrics {
     }
 
     /// The height of a part's row: the details are never cut off, they wrap in their column (or under the type)
-    func height(of node: StructureNode) -> CGFloat {
+    func height(of node: StructureNode, width: CGFloat? = nil) -> CGFloat {
+        let width = width ?? self.width
         let under = under(node)
         if !under.isEmpty { return Self.rowHeight - 4 + Self.wrappedHeight(under, width: width - 8 - underX(node)) + 4 }
         guard !node.details.isEmpty else { return Self.rowHeight }
@@ -255,6 +256,8 @@ final class StructureRowCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The row is laid out at the width of the pane (OutlineMetrics), whatever width the table gave the reused view:
+    /// the heights are measured at that width, the text wraps at it
     func configure(row: OutlineRow, document: StructureDocument, metrics: OutlineMetrics, folded: Bool, envelopeOpen: Bool, dimmed: Bool) {
         item = row
         node = document.nodes[row.node]
@@ -297,6 +300,12 @@ final class StructureRowCell: NSTableCellView {
         }
     }
 
+    /// The height the row needs for its wrapped details, for the UI test: the row must be as tall
+    var neededHeight: CGFloat {
+        guard case .part = item, let node else { return 0 }
+        return metrics.height(of: node)
+    }
+
     func isArrow(at point: NSPoint) -> Bool {
         switch item {
         case .part: node?.canFold == true && arrowRect.insetBy(dx: -2, dy: 0).contains(point)
@@ -318,7 +327,7 @@ final class StructureRowCell: NSTableCellView {
         case .envelope:
             drawArrow(open: envelopeOpen, at: arrowRect)
             draw(Words.structureEnvelope, x: metrics.content(depth) + 14, y: 0, height: bounds.height, font: OutlineMetrics.smallFont, color: .secondaryLabelColor,
-                 maxX: bounds.width - 8)
+                 maxX: metrics.width - 8)
         case .field(_, let field):
             guard let entry = node.envelope?[field] else { return }
             let x = metrics.content(depth)
@@ -326,7 +335,7 @@ final class StructureRowCell: NSTableCellView {
             // NIL as Wire writes it: monospaced, in the NIL color
             draw(entry.value ?? "NIL", x: x + 92, y: 0, height: bounds.height,
                  font: entry.value == nil ? NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) : OutlineMetrics.smallFont,
-                 color: entry.value == nil ? StructureColors.nil.color : .labelColor, maxX: bounds.width - 8)
+                 color: entry.value == nil ? StructureColors.nil.color : .labelColor, maxX: metrics.width - 8)
         }
     }
 
@@ -353,7 +362,7 @@ final class StructureRowCell: NSTableCellView {
             symbol.draw(in: NSRect(x: chip.midX - size.width / 2, y: chip.midY - size.height / 2, width: size.width, height: size.height).integral)
         }
         let typeX = x + OutlineMetrics.chip + 4
-        let typeMax = metrics.foldEncoding || node.encoding == nil ? (metrics.foldDetails ? bounds.width - 8 : metrics.detailsX - 8) : metrics.encodingX - 8
+        let typeMax = metrics.foldEncoding || node.encoding == nil ? (metrics.foldDetails ? metrics.width - 8 : metrics.detailsX - 8) : metrics.encodingX - 8
         draw(node.type, x: typeX, y: 0, height: lineHeight, font: OutlineMetrics.typeFont, color: color, maxX: max(typeX + 40, typeMax))
         // the encoding, the size and its bar
         if !metrics.foldEncoding, let encoding = node.encoding {
@@ -375,10 +384,10 @@ final class StructureRowCell: NSTableCellView {
         // the details in their column, wrapped, or with the encoding under the type
         let under = metrics.under(node)
         if !metrics.foldDetails, !node.details.isEmpty {
-            drawWrapped(node.details, x: metrics.detailsX, y: (lineHeight - OutlineMetrics.smallLine) / 2, maxX: bounds.width - 8)
+            drawWrapped(node.details, x: metrics.detailsX, y: (lineHeight - OutlineMetrics.smallLine) / 2, maxX: metrics.width - 8)
         }
         if !under.isEmpty {
-            drawWrapped(under, x: metrics.underX(node), y: lineHeight - 4, maxX: bounds.width - 8)
+            drawWrapped(under, x: metrics.underX(node), y: lineHeight - 4, maxX: metrics.width - 8)
         }
     }
 

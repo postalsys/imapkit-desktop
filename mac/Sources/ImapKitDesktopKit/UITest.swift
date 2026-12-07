@@ -903,6 +903,14 @@ final class UITest {
         window.setContentSize(NSSize(width: 1040, height: 700))
         await wait("a narrow pane folds the details under the type") { structure.outline.metrics.foldDetails }
         await pause(0.3)
+        // every row is as tall as its wrapped details need, at the width it has
+        let table = structure.outline.table
+        let clipped = (0..<table.numberOfRows).compactMap { row -> String? in
+            guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? StructureRowCell, cell.neededHeight > cell.bounds.height + 0.5 else { return nil }
+            return "row \(row): \(cell.bounds.width) x \(cell.bounds.height), needs \(cell.neededHeight), metrics width \(structure.outline.metrics.width), column \(table.tableColumns[0].width), table \(table.frame.width), clip \(table.enclosingScrollView?.contentView.bounds.width ?? 0)"
+        }
+        check(clipped.isEmpty, "every row's details fit inside the row in the narrow layout" + (clipped.isEmpty ? "" : ": " + clipped.joined(separator: "; ")))
+        await pause(0.3)
         await shot(window, "mac-light-narrow-structure")
 
         view.reader.setMode(.message)
