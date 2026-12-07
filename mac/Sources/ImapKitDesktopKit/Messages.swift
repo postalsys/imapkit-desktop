@@ -65,7 +65,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private let sortButton = NSPopUpButton(frame: .zero, pullsDown: true)
     private var allMessages: [MessageSummary] = []
     private(set) var rows: [MessageSummary] = []
-    private var sortKey = MessageSort.date
+    private var sortKey = SortKey.date
     private var sortAscending = false
     private var reloading = false
     private var listLoaded = false
@@ -163,11 +163,11 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     // MARK: - Layout
 
-    /// The bars follow the layout: the picker over the list while the folders are not beside it, the way back and the
-    /// place in the list over the reading pane in focus mode and in the narrow tier
     /// whether the list got the keys since the section showed
     private var listFocused = false
 
+    /// The bars follow the layout: the picker over the list while the folders are not beside it, the way back and the
+    /// place in the list over the reading pane in focus mode and in the narrow tier
     private func layoutChanged() {
         // the list has the keys when Messages shows (its selection in the accent color, not the sidebar's row); it is
         // in the window only once the layout placed it
@@ -184,13 +184,16 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func updatePicker() {
-        let folder = isOutbox ? "Outbox" : currentMailbox?.name ?? place.path
+        let folder = currentFolderName
         picker.title = "\(place.account ?? "") \u{00B7} \(folder)"
         picker.setAccessibilityLabel("Folder: \(place.account ?? ""), \(folder)")
     }
 
+    /// The open folder's name: the mailbox's, or Outbox
+    private var currentFolderName: String { isOutbox ? "Outbox" : currentMailbox?.name ?? place.path }
+
     private func updateNavigation() {
-        let folder = isOutbox ? "Outbox" : currentMailbox?.name ?? place.path
+        let folder = currentFolderName
         let index = selectedUids.first.flatMap { uid in rows.firstIndex { $0.uid == uid } }
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader) ? "\u{2039} \(folder)" : nil
         let place = layout.focus ? index.map { "\($0 + 1) of \(rows.count)" } : nil
@@ -228,14 +231,12 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         folders.tile()
         let rows = folders.numberOfRows > 0 ? folders.rect(ofRow: folders.numberOfRows - 1).maxY : 0
         let top = 8 + accountPopup.intrinsicContentSize.height + 6
-        let height = min(Self.pickerMaxHeight, (top + rows + 8).rounded(.up))
+        let height = min(MessagesLayoutMetrics.pickerMaxHeight, (top + rows + 8).rounded(.up))
         if abs(holder.bounds.height - height) > 0.5 {
             pickerPopover.contentSize = NSSize(width: 260, height: height)
         }
     }
 
-    /// the folder picker's popover is at most this high, more folders scroll
-    private static let pickerMaxHeight: CGFloat = 520
 
     /// Focus on message: the reading pane over the whole section, or back to the panes
     func toggleFocus() {
@@ -282,16 +283,13 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
     }
 
-    /// The keys of the layout: Escape and Command-[ go back, Shift-Command-Return focuses, Up and Down step in focus
+    /// The keys of the layout: Escape and Command-[ go back, Up and Down step in focus (Shift-Command-Return is the
+    /// View menu's Focus on message)
     private func layoutKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader)
         if back, (modifiers.isEmpty && event.keyCode == 53) || (modifiers == [.command] && event.charactersIgnoringModifiers == "[") {
             goBack()
-            return true
-        }
-        if modifiers == [.command, .shift], event.keyCode == 36 || event.keyCode == 76 {
-            toggleFocus()
             return true
         }
         if layout.focus, modifiers.isEmpty || modifiers == [.function] || modifiers == [.numericPad],
@@ -489,31 +487,26 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     // MARK: sort
 
-    private static let sortNames: [(MessageSort, String)] = [
-        (.date, "Date"), (.sender, "Sender"), (.subject, "Subject"), (.size, "Size"), (.flagged, "Flagged"), (.unread, "Unread"),
-    ]
+    /// The key in use, as the table describes it (sortKeys)
+    private var sortInfo: SortInfo { sortKeys.first { $0.id == sortKey } ?? sortKeys[0] }
 
-    private var sortTitle: String {
-        Words.sortBy.replacingOccurrences(of: "{key}", with: (Self.sortNames.first { $0.0 == sortKey }?.1 ?? "Date").lowercased())
-    }
+    private var sortTitle: String { Words.sortBy.replacingOccurrences(of: "{key}", with: sortInfo.label.lowercased()) }
 
     private func updateSortTitle() {
-        let name = Self.sortNames.first { $0.0 == sortKey }?.1 ?? "Date"
         sortButton.removeAllItems()
         sortButton.addItem(withTitle: sortTitle)
-        sortButton.toolTip = "Sorted by \(name.lowercased()), \(sortAscending ? "ascending" : "descending")"
+        sortButton.toolTip = "Sorted by \(sortInfo.label.lowercased()), \(sortAscending ? "ascending" : "descending")"
     }
 
     /// The sort menu: the keys, then the direction, each with a check mark on the one in use
     private func buildSortMenu(_ menu: NSMenu) {
         menu.addItem(withTitle: sortTitle, action: nil, keyEquivalent: "")
-        for (key, name) in Self.sortNames {
-            let item = menu.addItem(withTitle: name, action: nil, keyEquivalent: "")
-            item.state = key == sortKey ? .on : .off
-            item.onSelect { [weak self] in
-                // a new key sorts the way people look first: newest, largest, flagged and unread on top
-                self?.sort(by: key, ascending: [.sender, .subject].contains(key))
-            }
+        for info in sortKeys {
+            let item = menu.addItem(withTitle: info.label, action: nil, keyEquivalent: "")
+            item.state = info.id == sortKey ? .on : .off
+            // a new key sorts the way people look first (the table's direction): newest, largest, flagged and unread
+            // on top, names from A
+            item.onSelect { [weak self] in self?.sort(by: info.id, ascending: info.ascending) }
         }
         menu.addItem(.separator())
         for (ascending, name) in [(true, "Ascending"), (false, "Descending")] {
@@ -526,11 +519,12 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
     }
 
-    func sort(by key: MessageSort, ascending: Bool) {
+    /// The sidecar sorts the list (messages with sort and ascending): a new order asks for it again
+    func sort(by key: SortKey, ascending: Bool) {
         sortKey = key
         sortAscending = ascending
         updateSortTitle()
-        applyRows(keeping: selectedUids)
+        loadMessages()
     }
 
     // MARK: - Sidecar
@@ -827,7 +821,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     func loadMessages() {
         let path = place.path
         let account = place.account
-        call("messages", ["path": path]) { [weak self] reply in
+        call("messages", ["path": path, "sort": sortInfo.name, "ascending": sortAscending]) { [weak self] reply in
             guard let self, path == self.place.path, account == self.place.account else { return }
             let keep = self.listLoaded ? self.selectedUids : self.place.uid.map { [$0] } ?? []
             if case .success(let value) = reply {
@@ -857,7 +851,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     /// Fills the list from the messages, the search and the sort, with the messages of `uids` selected again
     private func applyRows(keeping uids: [Int]) {
-        rows = sortMessages(filterMessages(allMessages, search.stringValue), by: sortKey, ascending: sortAscending)
+        // in the sidecar's order, which sorted them
+        rows = filterMessages(allMessages, search.stringValue)
         reloading = true
         table.reloadData()
         let indexes = IndexSet(uids.compactMap { uid in rows.firstIndex { $0.uid == uid } })
@@ -1108,7 +1103,6 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         reader.setMode(.structure)
     }
 
-    /// The keys of the list: Delete and Backspace delete, Shift-Command-U marks read or unread, Shift-Command-L flags
     /// A click on a row in the narrow tier opens the message, there is no reading pane beside the list
     @objc private func openClicked() {
         guard table.clickedRow >= 0, layout.tier == .narrow, selectedUids.count == 1 else { return }
@@ -1120,6 +1114,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         if layout.tier == .narrow { layout.set(narrowReader: true) } else { setFocus(true) }
     }
 
+    /// The keys of the list: Delete and Backspace delete, Shift-Command-U marks read or unread, Shift-Command-L flags
     private func key(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
         // Return opens the message where the reading pane is off or the section is narrow
