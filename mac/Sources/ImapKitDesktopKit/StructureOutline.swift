@@ -299,7 +299,9 @@ final class StructureRowCell: NSTableCellView {
             guard let entry = node.envelope?[field] else { return }
             let x = metrics.content(depth)
             draw(entry.label, x: x, y: 0, height: bounds.height, font: OutlineMetrics.smallFont, color: .secondaryLabelColor, maxX: x + 84)
-            draw(entry.value ?? "NIL", x: x + 92, y: 0, height: bounds.height, font: OutlineMetrics.smallFont,
+            // NIL as Wire writes it: monospaced, in the NIL color
+            draw(entry.value ?? "NIL", x: x + 92, y: 0, height: bounds.height,
+                 font: entry.value == nil ? NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) : OutlineMetrics.smallFont,
                  color: entry.value == nil ? StructureColors.nil.color : .labelColor, maxX: bounds.width - 8)
         }
     }

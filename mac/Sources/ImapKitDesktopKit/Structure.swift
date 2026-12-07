@@ -91,7 +91,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     let problemsButton = NSButton(title: "", target: nil, action: nil)
     let expandAllButton = NSButton(title: Words.expandAll, target: nil, action: nil)
     let collapseAllButton = NSButton(title: Words.collapseAll, target: nil, action: nil)
-    let filterButton = NSButton(title: "", target: nil, action: nil)
+    let filterButton = NSButton(title: "Filter", target: nil, action: nil)
     let copyButton = NSButton(title: Words.copyBodystructure, target: nil, action: nil)
     let filterField = NSSearchField()
     private let filterBar = NSView()
@@ -165,7 +165,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         problemsButton.controlSize = .small
         problemsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         problemsButton.imagePosition = .imageLeading
-        problemsButton.toolTip = "The problems of the message, a row each"
+        problemsButton.toolTip = "Show problems"
         problemsButton.onClick { [weak self] in self?.showProblems(self?.problemsButton.state == .on) }
         problemsList.orientation = .vertical
         problemsList.alignment = .leading
@@ -188,7 +188,33 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         problemsScroll.autohidesScrollers = true
         problemsScroll.drawsBackground = false
         problemsScroll.setAccessibilityName(Words.structureProblemsTitle)
-        for item in [inspector.view, problemsScroll] as [NSView] {
+        // the list's header in the inspector's header style, its close button where the inspector has its own
+        let problemsTitle = NSTextField(labelWithString: Words.structureProblemsTitle)
+        problemsTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let closeProblems = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: nil) ?? NSImage(), target: nil, action: nil)
+        closeProblems.bezelStyle = .texturedRounded
+        closeProblems.showsBorderOnlyWhileMouseInside = true
+        closeProblems.imagePosition = .imageOnly
+        closeProblems.toolTip = "Close the problems"
+        closeProblems.setAccessibilityName("Close the problems")
+        closeProblems.onClick { [weak self] in self?.showProblems(false) }
+        for item in [problemsTitle, closeProblems] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            problemsPane.addSubview(item)
+        }
+        problemsScroll.translatesAutoresizingMaskIntoConstraints = false
+        problemsPane.addSubview(problemsScroll)
+        NSLayoutConstraint.activate([
+            problemsTitle.topAnchor.constraint(equalTo: problemsPane.topAnchor, constant: 8),
+            problemsTitle.leadingAnchor.constraint(equalTo: problemsPane.leadingAnchor, constant: 12),
+            closeProblems.centerYAnchor.constraint(equalTo: problemsTitle.centerYAnchor),
+            closeProblems.trailingAnchor.constraint(equalTo: problemsPane.trailingAnchor, constant: -16),
+            problemsScroll.topAnchor.constraint(equalTo: problemsTitle.bottomAnchor, constant: 4),
+            problemsScroll.leadingAnchor.constraint(equalTo: problemsPane.leadingAnchor),
+            problemsScroll.trailingAnchor.constraint(equalTo: problemsPane.trailingAnchor),
+            problemsScroll.bottomAnchor.constraint(equalTo: problemsPane.bottomAnchor),
+        ])
+        for item in [inspector.view, problemsPane] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             lowerPane.addSubview(item)
             NSLayoutConstraint.activate([
@@ -211,7 +237,6 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
             button.toolTip = tip
             button.setAccessibilityName(button.title.isEmpty ? tip : button.title)
         }
-        filterButton.imagePosition = .imageOnly
         filterButton.setButtonType(.pushOnPushOff)
         expandAllButton.onClick { [weak self] in self?.setAllFolded(false) }
         collapseAllButton.onClick { [weak self] in self?.setAllFolded(true) }
@@ -431,6 +456,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
 
     let problemsList = NSStackView()
     private let problemsScroll = NSScrollView()
+    private let problemsPane = NSView()
     private(set) var problemsShown = false
 
     /// The problems list takes the inspector's place under the editor while the count in the bar is on
@@ -506,7 +532,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
             lowerPane.removeFromSuperview()
         }
         lowerPane.isHidden = !shown
-        problemsScroll.isHidden = !problemsShown
+        problemsPane.isHidden = !problemsShown
         inspector.view.isHidden = problemsShown
         split.adjustSubviews()
         placeInspector()
@@ -574,7 +600,7 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         let isNarrow = view.bounds.width < 600
         guard isNarrow != narrow else { return }
         narrow = isNarrow
-        for button in [expandAllButton, collapseAllButton, copyButton] { button.imagePosition = isNarrow ? .imageOnly : .noImage }
+        for button in [expandAllButton, collapseAllButton, filterButton, copyButton] { button.imagePosition = isNarrow ? .imageOnly : .noImage }
     }
 
     // MARK: - Inspector
