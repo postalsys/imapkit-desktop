@@ -78,8 +78,8 @@ std::string GoldenText(const Model& model);
 // `problemWords` (id to words)
 std::string Spoken(const Part& part, const std::vector<std::pair<std::string, std::string>>& problemWords);
 
-// "2 warnings, 1 note" for the editor bar, "" without problems
-std::string ProblemCount(const Model& model);
+// the problems of a message by level, for the count in the editor bar ("2 warnings, 1 info")
+void CountProblems(const Model& model, int& warnings, int& infos);
 
 // ---- Wire ----
 

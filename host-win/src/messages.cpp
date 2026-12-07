@@ -1798,8 +1798,9 @@ struct MessagesView::Impl {
         remoteBar = {};
         preview.SetVisible(false);
         y += Px(4);
-        structureCard = {pane.left + Px(12), y, pane.right - Px(12), std::max<int>(y, pane.bottom - Px(12))};
-        RECT box = {structureCard.left + 1, structureCard.top + 1, structureCard.right - 1, structureCard.bottom - 1};
+        // on the reading pane's own card, framed once: from the pane's edges, under the switcher's line
+        structureCard = {pane.left + 1, y, pane.right - 1, std::max<int>(y, pane.bottom - 1)};
+        RECT box = structureCard;
         editor.Place(box, IsWindowVisible(editor.hwnd()));
         InvalidateRect(parent, &pane, FALSE);
     }
@@ -2607,11 +2608,7 @@ void MessagesView::Paint(look::Canvas& canvas) {
         // the selected items of the switchers
         COLORREF accent = look::Color(look::Role::Accent);
         canvas.Fill(v.viewPill, look::Argb(255, accent), v.Px(2));
-        if (v.view == ReaderView::Structure) {
-            if (v.structureCard.bottom > v.structureCard.top) {
-                canvas.Stroke(v.structureCard, look::Argb(255, line), v.Px(4));
-            }
-        }
+
     }
     if (v.message.is_object() && v.view == ReaderView::Message) {
         // the sender's initials in a circle of the accent's tint
