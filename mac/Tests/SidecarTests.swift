@@ -22,3 +22,18 @@ import Testing
     let keyed = sections.filter { $0.key != nil }.map(\.id)
     #expect(keyed == [.overview, .connections, .messages, .client])
 }
+
+@Test func settingsAreReadAndWrittenByTheirPath() {
+    var config: [String: Any] = ["imapPort": 1143, "limits": ["appendLimit": NSNull()], "id": ["values": ["name": "x"]]]
+    #expect(config.value(at: "imapPort") as? Int == 1143)
+    #expect(config.value(at: "limits.appendLimit") == nil)
+    #expect(config.value(at: "id.values.name") as? String == "x")
+    #expect(config.value(at: "nowhere.deep") == nil)
+    config.setValue(5000, at: "limits.appendLimit")
+    config.setValue("y", at: "id.values.version")
+    config.setValue(nil, at: "smtp.maxSize")
+    #expect(config.value(at: "limits.appendLimit") as? Int == 5000)
+    #expect(config.value(at: "id.values.name") as? String == "x")
+    #expect(config.value(at: "id.values.version") as? String == "y")
+    #expect((config["smtp"] as? [String: Any])?["maxSize"] is NSNull)
+}

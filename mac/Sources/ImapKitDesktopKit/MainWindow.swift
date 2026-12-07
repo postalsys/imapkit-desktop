@@ -58,9 +58,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     public var selectedSection: Section { content.section }
 
+    /// Draws the section's content again with the app's state (the overview came)
+    func refreshSection() { content.refresh() }
+
     private func show(_ section: Section) {
         guard let info = sections.first(where: { $0.id == section }) else { return }
         content.show(info, app: app)
+        content.refresh()
         window?.title = info.title
         window?.subtitle = ""
     }
@@ -333,27 +337,28 @@ final class DotView: NSView {
     }
 }
 
-/// The selected section: the line that says what it is for, and its content. Its title is the window's title, in the
-/// toolbar, as System Settings shows its panes
+/// The selected section: the restart bar while the settings changed, the line that says what it is for, and its
+/// content. Its title is the window's title, in the toolbar, as System Settings shows its panes
 @MainActor
 final class SectionContainerController: NSViewController {
     private(set) var section: Section = .overview
     private let scroll = NSScrollView()
     private let subtitle = NSTextField(wrappingLabelWithString: "")
     private let body = NSStackView()
+    private var restartBar: RestartBar?
+    private var content: SectionContent?
+    private weak var app: AppController?
 
     override func loadView() {
         subtitle.textColor = .secondaryLabelColor
         subtitle.font = .systemFont(ofSize: NSFont.systemFontSize)
         body.orientation = .vertical
         body.alignment = .leading
-        body.spacing = 18
 
         let stack = NSStackView(views: [subtitle, body])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.setCustomSpacing(22, after: subtitle)
+        stack.spacing = 20
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 28, right: 28)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -372,9 +377,11 @@ final class SectionContainerController: NSViewController {
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
+            body.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
             body.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -28),
+            // the forms read best up to about 720 points wide
+            body.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
         ])
-        // the content starts under the toolbar, where the window's title is
         let container = NSView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(scroll)
@@ -388,13 +395,36 @@ final class SectionContainerController: NSViewController {
     }
 
     func show(_ info: SectionInfo, app: AppController) {
+        if self.app == nil {
+            self.app = app
+            let bar = RestartBar(app: app)
+            bar.isHidden = true
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(bar)
+            NSLayoutConstraint.activate([
+                bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+                bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+                bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            ])
+            restartBar = bar
+            app.state.observe { [weak self] in self?.refresh() }
+        }
         section = info.id
         subtitle.stringValue = info.subtitle
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let note = NSTextField(wrappingLabelWithString: Words.comingSoon)
-        note.textColor = .tertiaryLabelColor
-        body.addArrangedSubview(note)
+        let content = SectionContent(section: info.id, app: app)
+        self.content = content
+        body.addArrangedSubview(content.view)
+        content.view.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
         scroll.contentView.scroll(to: .zero)
+    }
+
+    func refresh() {
+        content?.refresh()
+        let changed = app?.state.changed ?? false
+        restartBar?.isHidden = !changed
+        // the bar floats over the top of the content, which moves down while it shows
+        scroll.contentInsets.top = changed ? (restartBar?.fittingSize.height ?? 0) + 12 : 0
     }
 }
 

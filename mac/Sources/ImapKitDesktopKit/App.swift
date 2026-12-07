@@ -31,13 +31,19 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private var settingsWindow: SettingsWindowController?
     private var sessions = Set<String>()
     private var quitting = false
+    /// The overview of the server (the sidecar's overview method): services and email client settings
+    public private(set) var overview: [String: Any]?
+    private var overviewPending = false
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     public var onReady: (() -> Void)?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
         mainWindow = MainWindowController(app: self)
-        state.observe { [weak self] in self?.applyAppearance() }
+        state.observe { [weak self] in
+            self?.applyAppearance()
+            self?.refreshOverview()
+        }
         startSidecar()
         mainWindow.showWindow(nil)
     }
@@ -139,11 +145,43 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
+    // MARK: - Settings
+
+    /// A setting changed in a form: the draft keeps it until Restart
+    func edit(_ key: String, _ value: Any?) {
+        state.set(key, value)
+    }
+
+    func discardChanges() {
+        state.discard()
+    }
+
+    /// Asks the sidecar for the overview of the draft (or the running server), one request at a time
+    private func refreshOverview() {
+        guard let sidecar, state.version != "", !overviewPending else { return }
+        overviewPending = true
+        let params: [String: Any] = state.changed ? ["config": state.draft] : [:]
+        sidecar.send("overview", params) { [weak self] reply in
+            guard let self else { return }
+            self.overviewPending = false
+            if case .success(let value) = reply, let overview = value as? [String: Any], !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
+                self.overview = overview
+                self.mainWindow.refreshSection()
+            }
+        }
+    }
+
     // MARK: - Server
 
+    /// Starts (or restarts) the server with the draft, which becomes the saved settings
     public func startServer() {
         state.starting()
-        sidecar.send("start") { [weak self] reply in self?.serverReply(reply) }
+        let config = state.draft
+        sidecar.send("start", ["config": config]) { [weak self] reply in
+            guard let self else { return }
+            if case .success = reply { self.state.applied() }
+            self.serverReply(reply)
+        }
     }
 
     public func stopServer() {

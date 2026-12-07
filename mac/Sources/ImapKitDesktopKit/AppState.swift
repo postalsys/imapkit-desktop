@@ -24,6 +24,8 @@ public final class AppState {
     public private(set) var server: ServerState = .notStarted
     public private(set) var status: [String: Any] = [:]
     public private(set) var config: [String: Any] = [:]
+    /// The settings as the user has changed them, applied with a restart (the restart bar)
+    public private(set) var draft: [String: Any] = [:]
     public private(set) var preferences: [String: Any] = [:]
     public private(set) var version = ""
     public private(set) var openSessions = 0
@@ -44,7 +46,7 @@ public final class AppState {
         observer()
     }
 
-    private func changed() {
+    private func notify() {
         for observer in observers {
             observer()
         }
@@ -54,11 +56,12 @@ public final class AppState {
     func hello(_ hello: [String: Any]) {
         version = hello["version"] as? String ?? ""
         config = hello["config"] as? [String: Any] ?? [:]
+        draft = config
         preferences = hello["preferences"] as? [String: Any] ?? [:]
         if let status = hello["status"] as? [String: Any] {
             apply(status: status)
         } else {
-            changed()
+            notify()
         }
     }
 
@@ -69,28 +72,74 @@ public final class AppState {
         } else {
             server = (status["running"] as? Bool ?? false) ? .running : .stopped
         }
-        changed()
+        notify()
+    }
+
+    /// Whether the draft differs from the saved settings
+    public var changed: Bool { !NSDictionary(dictionary: draft).isEqual(to: config) }
+
+    public func value(_ key: String) -> Any? { draft.value(at: key) }
+
+    func set(_ key: String, _ value: Any?) {
+        draft.setValue(value, at: key)
+        notify()
+    }
+
+    /// The draft became the saved settings (the server started with it)
+    func applied() {
+        config = draft
+        notify()
+    }
+
+    func discard() {
+        draft = config
+        notify()
     }
 
     func starting() {
         server = .starting
-        changed()
+        notify()
     }
 
     func apply(preferences: [String: Any]) {
         self.preferences = preferences
-        changed()
+        notify()
     }
 
     func apply(openSessions: Int) {
         guard openSessions != self.openSessions else { return }
         self.openSessions = openSessions
-        changed()
+        notify()
     }
 
     func apply(outboxUnread: Int) {
         guard outboxUnread != self.outboxUnread else { return }
         self.outboxUnread = outboxUnread
-        changed()
+        notify()
+    }
+}
+
+extension Dictionary where Key == String, Value == Any {
+    /// The value at a dotted path, `limits.appendLimit`; nil when it is missing or JSON null
+    func value(at path: String) -> Any? {
+        let parts = path.split(separator: ".").map(String.init)
+        var current: Any? = self
+        for part in parts {
+            current = (current as? [String: Any])?[part]
+        }
+        return current is NSNull ? nil : current
+    }
+
+    /// Sets the value at a dotted path, making the levels on the way; nil stores JSON null
+    mutating func setValue(_ value: Any?, at path: String) {
+        let parts = path.split(separator: ".").map(String.init)
+        guard let first = parts.first else { return }
+        if parts.count == 1 {
+            self[first] = value ?? NSNull()
+            return
+        }
+        var inner = self[first] as? [String: Any] ?? [:]
+        inner.setValue(value, at: parts.dropFirst().joined(separator: "."))
+        self[first] = inner
     }
 }

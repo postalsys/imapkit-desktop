@@ -25,7 +25,9 @@ export function clientHost(address, hostname = os.hostname()) {
 const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`);
 
 /**
- * The overview: the services, the email client settings in groups of label and value rows, and all of them as text
+ * The overview: the services, the email client settings in groups of label and value rows, and all of them as text.
+ * The services are where the server listens now (while it runs), the client settings follow the settings given,
+ * which may be ones the shell has not applied yet
  *
  * @param {Object} config The settings (the saved ones, or the ones the shell is about to apply)
  * @param {Object} status The status of the server, `{ running, host, imapPort, ... }`
@@ -33,28 +35,38 @@ const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${
  * @return {Object} `{ running, services: [{ id, name, address, detail }], clientSettings: [{ title, rows: [{ label, value }] }], text }`
  */
 export function overview(config, status, options = {}) {
-    // the running server's ports, unless the shell shows settings it has not applied yet
-    const live = !!status.running && !options.pending;
-    const pick = key => (live ? status[key] : config[key]) || 0;
-    const listen = (live ? status.host : config.host) || '127.0.0.1';
-    const host = clientHost(listen, options.hostname);
-    const imap = pick('imapPort');
-    const imaps = pick('imapsPort');
-    const smtp = pick('smtpPort');
-    const oauth = config.oauth || {};
-    const rest = config.rest || {};
-    const oauthPort = live ? status.oauthPort : oauth.enabled ? oauth.port : 0;
-    const restPort = live ? status.restPort : rest.enabled ? rest.port : 0;
-    const issuer = (live && status.oauthIssuer) || (oauthPort ? `http://${withPort(host, oauthPort)}` : null);
+    const running = !!status.running;
+    // the ports of the running server, or of the settings: the services follow the server while it runs, the client
+    // settings the settings the shell shows unless they are the running ones
+    const ports = live => {
+        const pick = key => (live ? status[key] : config[key]) || 0;
+        const oauth = config.oauth || {};
+        const rest = config.rest || {};
+        const listen = (live ? status.host : config.host) || '127.0.0.1';
+        return {
+            listen,
+            host: clientHost(listen, options.hostname),
+            imap: pick('imapPort'),
+            imaps: pick('imapsPort'),
+            smtp: pick('smtpPort'),
+            oauthPort: live ? status.oauthPort : oauth.enabled ? oauth.port : 0,
+            restPort: live ? status.restPort : rest.enabled ? rest.port : 0
+        };
+    };
+    const issuerOf = (p, live) => (live && status.oauthIssuer) || (p.oauthPort ? `http://${withPort(p.host, p.oauthPort)}` : null);
 
+    const now = ports(running);
     const services = [
-        imap && { id: 'imap', name: 'IMAP', address: withPort(listen, imap), detail: 'STARTTLS' },
-        imaps && { id: 'imaps', name: 'IMAPS', address: withPort(listen, imaps), detail: 'SSL/TLS' },
-        smtp && { id: 'smtp', name: 'SMTP', address: withPort(listen, smtp), detail: 'STARTTLS' },
-        oauthPort && { id: 'oauth', name: 'OAuth', address: issuer, detail: 'OpenID Connect' },
-        restPort && { id: 'rest', name: 'REST API', address: (live && status.restUrl) || `http://${withPort(listen, restPort)}/v1/`, detail: '' }
+        now.imap && { id: 'imap', name: 'IMAP', address: withPort(now.listen, now.imap), detail: 'STARTTLS' },
+        now.imaps && { id: 'imaps', name: 'IMAPS', address: withPort(now.listen, now.imaps), detail: 'SSL/TLS' },
+        now.smtp && { id: 'smtp', name: 'SMTP', address: withPort(now.listen, now.smtp), detail: 'STARTTLS' },
+        now.oauthPort && { id: 'oauth', name: 'OAuth', address: issuerOf(now, running), detail: 'OpenID Connect' },
+        now.restPort && { id: 'rest', name: 'REST API', address: (running && status.restUrl) || `http://${withPort(now.listen, now.restPort)}/v1/`, detail: '' }
     ].filter(Boolean);
 
+    const live = running && !options.pending;
+    const { host, imap, imaps, smtp } = live ? now : ports(false);
+    const issuer = issuerOf(live ? now : ports(false), live);
     const user = (config.users || [])[0];
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
     const clientSettings = [
@@ -96,5 +108,5 @@ export function overview(config, status, options = {}) {
     ].filter(Boolean);
 
     const text = clientSettings.map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n')).join('\n\n');
-    return { running: !!status.running, services, clientSettings, text };
+    return { running, services, clientSettings, text };
 }

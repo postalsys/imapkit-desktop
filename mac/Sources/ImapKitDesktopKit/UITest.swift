@@ -67,6 +67,44 @@ final class UITest {
         return texts
     }
 
+    /// The views under `view` of a type, in order
+    func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        (view as? T).map { [$0] } ?? [] + view.subviews.flatMap { views(type, in: $0) }
+    }
+
+    /// The field of a settings row, by the row's title
+    func field(_ title: String, in window: NSWindow) -> NSTextField? {
+        views(NSTextField.self, in: window.contentView!).first { $0.isEditable && $0.accessibilityLabel() == title }
+    }
+
+    /// Types into a field as a user does: the text, then the field's action
+    func type(_ text: String, into field: NSTextField) {
+        field.window?.makeFirstResponder(field)
+        field.stringValue = text
+        if let action = field.action { NSApp.sendAction(action, to: field.target, from: field) }
+        field.window?.makeFirstResponder(nil)
+    }
+
+    /// Overview: where it listens, the client settings, a changed port with the restart bar, Restart
+    func overview(_ window: NSWindow) async {
+        app.mainWindow.select(.overview)
+        await wait("Overview lists the client settings") { text(in: window.contentView!).contains("testuser") }
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        check(text(in: window.contentView!).contains("127.0.0.1:\(port)"), "Overview shows where IMAP listens")
+        guard let imap = field("IMAP port", in: window) else {
+            check(false, "Overview has the IMAP port field")
+            return
+        }
+        let changed = freePort()
+        type(String(changed), into: imap)
+        await wait("a changed port shows the restart bar") { app.state.changed && text(in: window.contentView!).contains(Words.restartBar) }
+        await wait("the client settings show the new port") { text(in: window.contentView!).contains(String(changed)) }
+        await shot(window, "mac-light-overview-changed")
+        app.run(.restartServer)
+        await wait("Restart applies the change") { !app.state.changed && app.state.status["imapPort"] as? Int == changed }
+        check(app.state.config["imapPort"] as? Int == changed, "the new port is saved")
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -77,6 +115,8 @@ final class UITest {
         check(sections.count == 11, "the sidebar lists 11 sections")
         await wait("the server runs with the saved settings") { app.state.server == .running }
         check(text(in: app.mainWindow.sidebar.status).contains(Words.stateRunning), "the sidebar says Running")
+
+        await overview(window)
 
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])
@@ -109,6 +149,18 @@ final class UITest {
         say(failures == 0 ? "PASS" : "\(failures) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
+}
+
+/// A TCP port nothing listens on, from the system
+func freePort() -> Int {
+    let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(socket) }
+    var address = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET), sin_port: 0,
+                              sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length) } }
+    _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socket, $0, &length) } }
+    return Int(UInt16(bigEndian: address.sin_port))
 }
 
 /// Runs the app with the UI end-to-end test, the entry point of the test's executable

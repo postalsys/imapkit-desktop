@@ -59,9 +59,10 @@ describe('overview', () => {
         assert.equal('Or port' in values(result, 'Incoming mail (IMAP)'), false);
     });
 
-    it('shows the settings a shell is about to apply, not the running ports', () => {
+    it('gives the client settings a shell is about to apply, the services stay those of the running server', () => {
         const result = overview({ ...DEFAULT_CONFIG, imapPort: 2143 }, running, { pending: true });
-        assert.equal(result.services[0].address, '127.0.0.1:2143');
+        assert.equal(values(result, 'Incoming mail (IMAP)').Port, '2143');
+        assert.equal(result.services[0].address, '127.0.0.1:1143');
     });
 
     it('adds the OAuth sign-in and the REST API when they are on', () => {
