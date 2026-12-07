@@ -124,6 +124,8 @@ final class UITest {
         let headings = text(in: window.contentView!)
         check(headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
         check(!headings.contains("Status"), "Overview has no Status group")
+        let copies = views(NSButton.self, in: window.contentView!).compactMap { $0.accessibilityLabel() }
+        check(copies.contains("\(Words.copy) User name") && !copies.contains("\(Words.copy) Login"), "the Login note has no Copy")
         guard let imap = field("IMAP port", in: window) else {
             check(false, "Overview has the IMAP port field")
             return
@@ -199,7 +201,7 @@ final class UITest {
         client.standardInput = input
         client.standardOutput = FileHandle.nullDevice
         try? client.run()
-        input.fileHandleForWriting.write(Data("a LOGIN testuser testpass\r\nb SELECT INBOX\r\n".utf8))
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN testuser testpass\r\nb SELECT INBOX\r\n".utf8))
         await wait("the session shows with its user") { text(in: window.contentView!).contains("testuser") }
         await wait("the log shows the client's LOGIN") {
             views(NSTextView.self, in: window.contentView!).contains { $0.string.contains("C: a LOGIN testuser testpass") }
@@ -211,7 +213,7 @@ final class UITest {
         check(toolbar().contains("Disconnect") && toolbar().contains("Clear closed"), "the session's actions are in the toolbar")
         await wait("Disconnect is enabled for the open session") { window.toolbar?.items.first { $0.label == "Disconnect" }?.isEnabled == true }
         await shot(window, "mac-light-connections-session")
-        input.fileHandleForWriting.write(Data("c LOGOUT\r\n".utf8))
+        try? input.fileHandleForWriting.write(contentsOf: Data("c LOGOUT\r\n".utf8))
         await wait("the session closes") { text(in: window.contentView!).contains("Closed") }
         app.mainWindow.select(.client)
         check(!toolbar().contains("Disconnect"), "the toolbar leaves the actions to Connections")
@@ -243,28 +245,34 @@ final class UITest {
         await wait("Disconnect closes it") { text(in: window.contentView!).contains("Not connected") }
     }
 
-    /// Sends a message to the app's SMTP server one command at a time: without a login it is incoming mail for the
-    /// INBOX, with one (after STARTTLS, through openssl) it goes to the Outbox like mail a client sent
+    /// Sends a message to the app's SMTP server one command at a time, each after the server answered the one before:
+    /// without a login it is incoming mail for the INBOX, with one (after STARTTLS, through openssl) it goes to the
+    /// Outbox like mail a client sent
     func deliver(subject: String, html: String, login: Bool = false, recipients: [String] = ["testuser@example.com"]) async {
         let port = app.state.status["smtpPort"] as? Int ?? 0
         let client = Process()
         if login {
             client.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
             client.arguments = ["s_client", "-starttls", "smtp", "-connect", "127.0.0.1:\(port)", "-quiet"]
-            // openssl gives up when its output goes to the null device; a pipe holds the few lines it writes
-            let output = Pipe()
-            client.standardError = output
         } else {
             client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
             client.arguments = ["127.0.0.1", String(port)]
         }
         let input = Pipe()
+        let output = Pipe()
+        let replies = SMTPReplies()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            // the end of the output: no more calls
+            if data.isEmpty { handle.readabilityHandler = nil } else { replies.add(data) }
+        }
         client.standardInput = input
-        client.standardOutput = login ? client.standardError : FileHandle.nullDevice
+        client.standardOutput = output
+        client.standardError = output
         do {
             try client.run()
         } catch {
-            check(false, "nc runs")
+            check(false, "the SMTP client runs")
             return
         }
         let date = DateFormatter()
@@ -278,12 +286,16 @@ final class UITest {
         // lowercase, so openssl never reads a line as one of its own commands
         let commands = ["ehlo test.example.com"] + (login ? ["auth plain \(auth)"] : []) + ["mail from:<sender@example.com>"]
             + recipients.map { "rcpt to:<\($0)>" } + ["data", message, "quit"]
+        // openssl answers the greeting and the STARTTLS itself and shows neither; nc shows the greeting
+        var expected = login ? 0 : 1
         for line in commands {
-            await pause(0.3)
+            await wait("the SMTP server answered (\(expected))", timeout: 10) { replies.count >= expected }
             // a client that went away fails the steps after, not the test process
             try? input.fileHandleForWriting.write(contentsOf: Data((line + "\r\n").utf8))
+            expected += 1
         }
-        await pause(login ? 1 : 0.5)
+        await wait("the SMTP server said goodbye", timeout: 10) { replies.count >= expected }
+        output.fileHandleForReading.readabilityHandler = nil
         client.terminate()
     }
 
@@ -377,13 +389,12 @@ final class UITest {
         await shot(window, "mac-light-messages-structure")
         structure.switcher.selectedSegment = 1
         structure.switchTab()
-        await pause(0.3)
-        check(text(in: structure.view).contains("Subject"), "Headers lists the header fields")
+        await wait("Headers lists the header fields") { text(in: structure.view).contains("Subject") }
         structure.switcher.selectedSegment = 2
         structure.switchTab()
-        await pause(0.3)
-        let list = views(NSTextView.self, in: structure.view).map(\.string).joined()
-        check(list.contains("\"TEXT\" \"HTML\""), "BODYSTRUCTURE shows the list a FETCH sends")
+        await wait("BODYSTRUCTURE shows the list a FETCH sends") {
+            views(NSTextView.self, in: structure.view).map(\.string).joined().contains("\"TEXT\" \"HTML\"")
+        }
         structure.switcher.selectedSegment = 0
         structure.switchTab()
         view.reader.setMode(.message)
@@ -423,6 +434,50 @@ final class UITest {
         await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
     }
 
+    /// The window grows to 1600 points and its content with it, narrows until the sidebar collapses, and the toolbar's
+    /// sidebar button and View > Show Sidebar bring the sidebar back
+    func resizing(_ window: NSWindow) async {
+        app.mainWindow.select(.overview)
+        window.setContentSize(NSSize(width: 1600, height: 700))
+        await wait("the window grows to 1600 points") { abs(window.frame.width - 1600) < 2 }
+        await wait("the window shows the section at its width") { window.contentView!.frame.width >= 1598 }
+        await wait("the section follows the window's width") {
+            let section = window.contentViewController?.children.last?.view.frame.width ?? 0
+            let sidebar = app.mainWindow.sidebarShown ? app.mainWindow.sidebar.view.frame.width : 0
+            // the divider between them takes a few points
+            return section + sidebar >= 1588
+        }
+        await shot(window, "mac-light-wide")
+        app.mainWindow.select(.connections)
+        await wait("Connections fills the wide window") { (app.mainWindow.fullSection?.view.frame.width ?? 0) >= 1600 - app.mainWindow.sidebar.view.frame.width - 40 }
+        app.mainWindow.select(.overview)
+
+        let toggle = window.toolbar?.items.first { $0.itemIdentifier == .toggleSidebar }
+        check(toggle != nil, "the toolbar has the sidebar button")
+        let menuItem = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.action == #selector(NSSplitViewController.toggleSidebar(_:)) }
+        // the View menu checks its item as it does when it opens
+        let validate = { (item: NSMenuItem?) in
+            _ = item.map { (window.contentViewController as? NSSplitViewController)?.validateUserInterfaceItem($0) }
+        }
+        // the button's action goes up the responder chain to the split view controller, as a click sends it
+        let click = { (toggle: NSToolbarItem) in
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        if let toggle {
+            click(toggle)
+            await wait("the sidebar button hides the sidebar") { !app.mainWindow.sidebarShown }
+            validate(menuItem)
+            check(menuItem?.title == "Show Sidebar", "View says Show Sidebar while it is hidden")
+            click(toggle)
+            await wait("the sidebar button shows it again") { app.mainWindow.sidebarShown }
+            validate(menuItem)
+            check(menuItem?.title == "Hide Sidebar", "View says Hide Sidebar while it shows")
+        }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        await wait("the window is back at its usual size") { abs(window.frame.width - 1040) < 2 }
+        await shot(window, "mac-light-sidebar-back")
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -450,7 +505,7 @@ final class UITest {
         client.standardInput = input
         client.standardOutput = FileHandle.nullDevice
         try? client.run()
-        input.fileHandleForWriting.write(Data("a LOGIN testuser testpass\r\n".utf8))
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN testuser testpass\r\n".utf8))
         await wait("Connections counts the open session") { app.state.openSessions == 1 }
 
         for appearance in [Appearance.light, .dark] {
@@ -463,12 +518,13 @@ final class UITest {
                 app.mainWindow.select(section)
                 check(window.title == sections.first { $0.id == section }!.title, "\(section) is shown")
                 if section == .connections, let table = views(NSTableView.self, in: window.contentView!).first {
-                    await pause(0.3)
                     let closed = app.connections.ordered.filter { $0.closed && $0.kind == "imap" }.count
-                    check(closed >= 2 && table.rows(in: table.visibleRect).length >= app.connections.ordered.count,
-                          "the list shows every session, the closed IMAP ones too")
+                    check(closed >= 2, "the closed IMAP sessions stay in the list")
+                    await wait("the list shows every session, the closed IMAP ones too") {
+                        table.numberOfRows == app.connections.ordered.count && table.rows(in: table.visibleRect).length >= table.numberOfRows
+                    }
                     if let log = views(NSTextView.self, in: window.contentView!).first, let clip = log.enclosingScrollView?.contentView {
-                        check(clip.bounds.maxY >= log.frame.height - 30, "the log shows its newest line")
+                        await wait("the log shows its newest line") { clip.bounds.maxY >= log.frame.height - 30 }
                     }
                 }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
@@ -486,10 +542,12 @@ final class UITest {
         app.run(.startServer)
         await wait("Start starts it again") { app.state.server == .running }
 
+        await resizing(window)
+
         app.run(.messagesAsSent)
         await wait("Show messages as sent is saved") { app.state.messagesAsSent }
         app.run(.settings)
-        await pause(0.3)
+        await wait("Settings opens") { NSApp.windows.contains { $0.title == "Settings" && $0.isVisible } }
         await shot(NSApp.windows.first { $0.title == "Settings" }, "mac-light-settings")
 
         say(failures == 0 ? "PASS" : "\(failures) checks failed")
@@ -525,4 +583,30 @@ public func runUITest() {
     let test = UITest(app: controller, out: out)
     controller.onReady = { Task { await test.run() } }
     withExtendedLifetime((controller, test)) { app.run() }
+}
+
+/// The final reply lines an SMTP client has read (`250 OK`, not `250-SIZE`), collected from its output on another
+/// thread
+final class SMTPReplies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = ""
+    private var finals = 0
+
+    func add(_ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        buffer += String(decoding: data, as: UTF8.self)
+        // CRLF is one Character in Swift, isNewline finds it
+        while let end = buffer.firstIndex(where: \.isNewline) {
+            let line = buffer[..<end]
+            if line.count >= 4, line.prefix(3).allSatisfy(\.isNumber), line.dropFirst(3).first == " " { finals += 1 }
+            buffer.removeSubrange(...end)
+        }
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return finals
+    }
 }

@@ -33,9 +33,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private var settingsWindow: SettingsWindowController?
     private var quitting = false
     private var appliedAppearance: Appearance?
-    /// The overview of the server (the sidecar's overview method): services and email client settings
+    /// The overview of the server (the sidecar's overview method): the email client settings
     public private(set) var overview: [String: Any]?
-    private var overviewPending = false
+    private let overviewRequest = SingleRequest()
+    /// what the last overview was asked for: the draft, the saved settings and the status
+    private var overviewAsked: String?
     /// The client events of the plaintext client, to the Client section while it shows
     var onClientEvent: (([String: Any]) -> Void)?
     /// The store events of the sidecar (mailboxes and messages changed), to the Messages section while it shows
@@ -78,6 +80,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
             do {
                 let hello = try await sidecar.call("hello") as? [String: Any] ?? [:]
                 state.hello(hello)
+                MessagePreview.rules = state.previewRules
                 onReady?()
             } catch {
                 fatal("The sidecar did not answer: \(error)")
@@ -146,17 +149,24 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         state.discard()
     }
 
-    /// Asks the sidecar for the overview of the draft (or the running server), one request at a time
+    /// Asks the sidecar for the overview of the draft (or the running server) when the draft, the saved settings or
+    /// the status changed (not for counts or preferences); one request at a time, asked again with what is current
+    /// when something changed while one was out
     private func refreshOverview() {
-        guard let sidecar, state.version != "", !overviewPending else { return }
-        overviewPending = true
-        let params: [String: Any] = state.changed ? ["config": state.draft] : [:]
-        sidecar.send("overview", params) { [weak self] reply in
-            guard let self else { return }
-            self.overviewPending = false
-            if case .success(let value) = reply, let overview = value as? [String: Any], !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
-                self.overview = overview
-                self.mainWindow.refreshSection()
+        guard sidecar != nil, state.version != "" else { return }
+        let asked = fingerprint([state.draft, state.config, state.status])
+        guard asked != overviewAsked else { return }
+        overviewAsked = asked
+        overviewRequest.run { [weak self] done in
+            guard let self else { return done() }
+            let params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
+            self.sidecar.send("overview", params) { [weak self] reply in
+                if let self, case .success(let value) = reply, let overview = value as? [String: Any],
+                   !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
+                    self.overview = overview
+                    self.mainWindow.refreshSection()
+                }
+                done()
             }
         }
     }
@@ -369,14 +379,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     private func resetMailboxes() {
-        let alert = NSAlert()
-        alert.messageText = Words.resetTitle
-        alert.informativeText = Words.resetText
-        alert.addButton(withTitle: Words.resetAction)
-        alert.addButton(withTitle: Words.cancel)
-        alert.buttons[0].hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        sidecar.send("reset") { [weak self] reply in self?.report(reply) }
+        showMainWindow(nil)
+        mainWindow.window?.confirm(title: Words.resetTitle, text: Words.resetText, action: Words.resetAction) { [weak self] in
+            self?.sidecar.send("reset") { reply in self?.report(reply) }
+        }
     }
 
     func report(_ reply: Sidecar.Reply) {

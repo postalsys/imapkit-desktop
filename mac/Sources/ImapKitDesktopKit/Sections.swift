@@ -16,10 +16,8 @@ final class SectionContent: NSObject {
         view.orientation = .vertical
         view.alignment = .leading
         view.spacing = 26
-        guard let page = pages.first(where: { $0.section == section }) else {
-            placeholder()
-            return
-        }
+        // every section of the table has a page; Connections, Messages and Client fill the area themselves
+        guard let page = pages.first(where: { $0.section == section }) else { return }
         for group in page.groups {
             // the search of Extensions takes the heading's place (the section's title says it already)
             let form = FormGroupView(title: group.title, description: group.description, accessory: accessory(group), accessoryFills: group.custom == "extensions")
@@ -35,12 +33,6 @@ final class SectionContent: NSObject {
             view.addArrangedSubview(form)
             form.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
         }
-    }
-
-    private func placeholder() {
-        let note = NSTextField(wrappingLabelWithString: Words.comingSoon)
-        note.textColor = .tertiaryLabelColor
-        view.addArrangedSubview(note)
     }
 
     func refresh() {
@@ -103,7 +95,7 @@ final class SectionContent: NSObject {
         case "oauth_tokens": oauthTokensGroup(form)
         case "rest_address": restAddressGroup(form)
         case "rest_reference": restReferenceGroup(form)
-        default: form.add(RowView(title: Words.comingSoon, description: nil, control: nil))
+        default: assertionFailure("shell/settings.toml has a custom group the Mac does not draw: \(custom)")
         }
     }
 
@@ -123,11 +115,16 @@ final class SectionContent: NSObject {
         return RowView(title: title, description: detail, control: buttons.isEmpty ? nil : stack)
     }
 
-    /// A group whose rows are rebuilt from a list on every refresh; `empty` says what the list is for when it has none
-    private func listGroup(_ form: FormGroupView, empty: String, rows: @escaping () -> [RowView]) {
+    /// A group whose rows are rebuilt from a list when its `signature` (what the rows show) changed; `empty` says what
+    /// the list is for when it has none
+    private func listGroup(_ form: FormGroupView, empty: String, signature: @escaping () -> Any?, rows: @escaping () -> [RowView]) {
         var built: [NSView] = []
+        var shown: String?
         refreshers.append { [weak form] in
             guard let form else { return }
+            let now = fingerprint(signature())
+            guard now != shown else { return }
+            shown = now
             built.forEach { $0.removeFromSuperview() }
             built = []
             var made = rows()
@@ -157,7 +154,7 @@ final class SectionContent: NSObject {
         let alert = NSAlert()
         alert.messageText = title
         alert.addButton(withTitle: primary)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: Words.cancel)
         var controls: [(String, NSControl, [Choice]?)] = []
         let grid = NSGridView(numberOfColumns: 2, rows: 0)
         grid.rowSpacing = 8
@@ -235,7 +232,8 @@ final class SectionContent: NSObject {
 
     private func accountsGroup(_ form: FormGroupView) {
         var asked = false
-        listGroup(form, empty: "No test accounts. Add one, clients need it to log in.") { [weak self] in
+        listGroup(form, empty: "No test accounts. Add one, clients need it to log in.",
+                  signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:]] }) { [weak self] in
             guard let self else { return [] }
             if !asked {
                 asked = true
@@ -289,11 +287,12 @@ final class SectionContent: NSObject {
                   ready: validName,
                   check: { values in
                       let name = values["username"] as? String ?? ""
-                      if !validName(values) { return "A user name has no spaces, like alice@example.com." }
+                      if name.isEmpty { return Words.userNameMissing }
+                      if !validName(values) { return Words.userNameSpaces }
                       if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) {
                           return Words.accountExists.replacingOccurrences(of: "{name}", with: name)
                       }
-                      if (values["password"] as? String ?? "").isEmpty { return "The account needs a password." }
+                      if (values["password"] as? String ?? "").isEmpty { return Words.passwordMissing }
                       return nil
                   }) { [weak self] values in
             guard let self else { return }
@@ -307,7 +306,8 @@ final class SectionContent: NSObject {
     // MARK: Faults
 
     private func quirksGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "ImapKit has no quirk presets.") { [weak self] in
+        listGroup(form, empty: "ImapKit has no quirk presets.",
+                  signature: { [weak self] in self?.app.state.value("quirks") }) { [weak self] in
             guard let self else { return [] }
             let selected = Set(self.app.state.value("quirks") as? [String] ?? [])
             return self.app.state.quirks.map { quirk in
@@ -338,7 +338,7 @@ final class SectionContent: NSObject {
     }
 
     private func scriptGroup(_ form: FormGroupView) {
-        listGroup(form, empty: Words.scriptEmpty) { [weak self] in
+        listGroup(form, empty: Words.scriptEmpty, signature: { [weak self] in self?.items("script") }) { [weak self] in
             guard let self else { return [] }
             return self.items("script").enumerated().map { index, rule in
                 let on = rule["on"] as? String ?? "command"
@@ -370,7 +370,8 @@ final class SectionContent: NSObject {
     // MARK: SMTP
 
     private func rejectedGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "No rejected recipients, every address is accepted. Add one to refuse it.") { [weak self] in
+        listGroup(form, empty: "No rejected recipients, every address is accepted. Add one to refuse it.",
+                  signature: { [weak self] in self?.items("smtp.rejectRecipients") }) { [weak self] in
             guard let self else { return [] }
             return self.items("smtp.rejectRecipients").enumerated().map { index, row in
                 let address = row["address"] as? String ?? ""
@@ -395,8 +396,8 @@ final class SectionContent: NSObject {
                   fields: [("Address", "address", nil, false), ("Reply code", "code", nil, false), ("Reply text", "message", nil, false)],
                   values: current,
                   check: { values in
-                      if (values["address"] as? String ?? "").isEmpty { return "Enter an address, * matches anything." }
-                      guard let code = Int(values["code"] as? String ?? ""), (400...599).contains(code) else { return "The reply code is a 4xx or 5xx code." }
+                      if (values["address"] as? String ?? "").isEmpty { return Words.addressMissing }
+                      guard let code = Int(values["code"] as? String ?? ""), (400...599).contains(code) else { return Words.replyCode }
                       return nil
                   }) { [weak self] values in
             guard let self else { return }
@@ -438,8 +439,8 @@ final class SectionContent: NSObject {
         controls.spacing = 8
         let head = RowView(title: "Outcome", description: nil, control: controls)
         form.add(head)
-        listGroup(form, empty: "Nothing queued, sign-ins go as set above.") { [weak self] in
-            guard let self else { return [] }
+        refreshers.append { [weak self] in
+            guard let self else { return }
             let running = self.oauth?["running"] as? Bool ?? false
             if popup.numberOfItems == 0, let outcomes = self.oauth?["outcomes"] as? [[String: String]] {
                 outcomes.forEach { popup.addItem(withTitle: $0["label"] ?? "") }
@@ -448,7 +449,11 @@ final class SectionContent: NSObject {
             queue.isEnabled = running
             // the title grays out with its controls, as a row that depends on a switch does
             head.titleLabel.textColor = running ? .labelColor : .tertiaryLabelColor
-            if !running {
+        }
+        listGroup(form, empty: "Nothing queued, sign-ins go as set above.",
+                  signature: { [weak self] in [self?.oauth?["running"] ?? false, self?.oauth?["queued"] ?? []] }) { [weak self] in
+            guard let self else { return [] }
+            if self.oauth?["running"] as? Bool != true {
                 let note = RowView(title: Words.oauthQueueOff, description: nil, control: nil)
                 note.titleLabel.textColor = .secondaryLabelColor
                 return [note]
@@ -461,7 +466,7 @@ final class SectionContent: NSObject {
     }
 
     private func oauthClientsGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "No clients.") { [weak self] in
+        listGroup(form, empty: "No clients.", signature: { [weak self] in [self?.items("oauth.clients") ?? [], self?.oauth?["consents"] ?? []] }) { [weak self] in
             guard let self else { return [] }
             let consents = self.oauth?["consents"] as? [[String: String]] ?? []
             return self.items("oauth.clients").enumerated().map { index, client in
@@ -489,8 +494,10 @@ final class SectionContent: NSObject {
                   values: index.map { clients[$0] } ?? ["consent": "default"],
                   check: { values in
                       let id = values["id"] as? String ?? ""
-                      if id.isEmpty { return "Enter the client ID of your app." }
-                      if clients.enumerated().contains(where: { $0.offset != index && $0.element["id"] as? String == id }) { return "There is already a client \(id)." }
+                      if id.isEmpty { return Words.clientIdMissing }
+                      if clients.enumerated().contains(where: { $0.offset != index && $0.element["id"] as? String == id }) {
+                          return Words.clientExists.replacingOccurrences(of: "{id}", with: id)
+                      }
                       return nil
                   }) { [weak self] values in
             guard let self else { return }
@@ -505,14 +512,12 @@ final class SectionContent: NSObject {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        listGroup(form, empty: "No tokens yet. They show up here when a client signs in.") { [weak self] in
+        listGroup(form, empty: Words.tokensEmpty, signature: { [weak self] in self?.oauth?["tokens"] }) { [weak self] in
             guard let self else { return [] }
             return (self.oauth?["tokens"] as? [[String: Any]] ?? []).map { token in
                 let state = token["state"] as? String ?? "valid"
                 var detail = token["detail"] as? String ?? ""
-                if state == "valid", let expires = (token["expiresAt"] as? String).flatMap(iso.date(from:)) {
+                if state == "valid", let expires = (token["expiresAt"] as? String).flatMap(parseISODate) {
                     detail += ", valid until \(formatter.string(from: expires))"
                 } else if state != "valid" {
                     detail += ", \(state)"
@@ -527,18 +532,17 @@ final class SectionContent: NSObject {
     // MARK: REST API
 
     private func restAddressGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "Enable the REST API and restart the server to get its address.") { [weak self] in
-            guard let self else { return [] }
-            guard let address = self.restAddress else { return [] }
+        listGroup(form, empty: Words.restAddressOff, signature: { [weak self] in self?.restAddress }) { [weak self] in
+            guard let self, let address = self.restAddress else { return [] }
             let copy = self.button(Words.copy) { copyToClipboard(address) }
             return [self.itemRow(address, "Requests from other computers need the token.", buttons: [copy])]
         }
     }
 
-    /// The address the REST API listens on, nil while it does not
+    /// The address the REST API listens on (the status has it only then), nil while it does not
     private var restAddress: String? {
-        let services = app.overview?["services"] as? [[String: Any]] ?? []
-        return services.first { $0["id"] as? String == "rest" }?["address"] as? String
+        guard let url = app.state.status["restUrl"] as? String, !url.isEmpty else { return nil }
+        return url
     }
 
     /// The reference of the REST API on imapkit.com, and the OpenAPI document of the server while the REST API listens:
@@ -575,7 +579,7 @@ final class SectionContent: NSObject {
 
     /// The OpenAPI document of the REST API, nil while it does not listen (the status has its URL only then)
     private var openapiURL: URL? {
-        guard app.state.server == .running, let base = app.state.status["restUrl"] as? String, !base.isEmpty else { return nil }
+        guard let base = restAddress else { return nil }
         return URL(string: (base.hasSuffix("/") ? base : base + "/") + "openapi.json")
     }
 
@@ -640,16 +644,24 @@ final class SectionContent: NSObject {
         // the hidden box leaves the stack, the boxes start under the heading
         form.setCustomSpacing(18, after: form.arrangedSubviews[0])
         categories.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        // the boxes are built when the filter or the catalog changes; a changed selection updates the switches and
+        // the notes of the rows in place
         var requested: [String]?
+        var built: String?
+        var shown: [String: (row: RowView, toggle: NSSwitch)] = [:]
         refreshers.append { [weak self] in
             guard let self else { return }
-            let selection = self.plugins
-            if requested != selection {
-                requested = selection
-                self.app.sidecar.send("extensions", ["plugins": selection]) { [weak self] reply in
-                    guard let self, case .success(let value) = reply else { return }
-                    self.extensionsData = value as? [String: Any]
-                    self.refreshers.forEach { $0() }
+            if requested != self.plugins {
+                requested = self.plugins
+                self.extensionsRequest.run { [weak self] done in
+                    guard let self else { return done() }
+                    self.app.sidecar.send("extensions", ["plugins": self.plugins]) { [weak self] reply in
+                        if let self, case .success(let value) = reply {
+                            self.extensionsData = value as? [String: Any]
+                            self.refreshers.forEach { $0() }
+                        }
+                        done()
+                    }
                 }
             }
             guard let data = self.extensionsData else { return }
@@ -660,37 +672,48 @@ final class SectionContent: NSObject {
                     presets.lastItem?.representedObject = preset["extensions"]
                 }
             }
-            categories.arrangedSubviews.forEach { $0.removeFromSuperview() }
             let filter = self.extensionsFilter
-            for group in data["groups"] as? [[String: Any]] ?? [] {
-                let extensions = (group["extensions"] as? [[String: Any]] ?? []).filter { extensionInfo in
-                    filter.isEmpty || ["label", "name", "summary", "help"].contains { (extensionInfo[$0] as? String ?? "").lowercased().contains(filter) }
+            let groups = (data["groups"] as? [[String: Any]] ?? []).map { group in
+                (title: group["title"] as? String ?? "", extensions: (group["extensions"] as? [[String: Any]] ?? []).filter { info in
+                    filter.isEmpty || (info["search"] as? String ?? "").contains(filter)
+                })
+            }.filter { !$0.extensions.isEmpty }
+            let layout = fingerprint([filter, groups.map { [$0.title] + $0.extensions.map { $0["name"] as? String ?? "" } }])
+            if layout != built {
+                built = layout
+                shown = [:]
+                categories.arrangedSubviews.forEach { $0.removeFromSuperview() }
+                for group in groups {
+                    let box = FormGroupView(title: group.title, description: nil)
+                    for info in group.extensions {
+                        let made = self.extensionRow(info)
+                        shown[info["name"] as? String ?? ""] = made
+                        box.add(made.row)
+                    }
+                    categories.addArrangedSubview(box)
+                    box.widthAnchor.constraint(equalTo: categories.widthAnchor).isActive = true
                 }
-                guard !extensions.isEmpty else { continue }
-                let box = FormGroupView(title: group["title"] as? String ?? "", description: nil)
-                extensions.forEach { box.add(self.extensionRow($0)) }
-                categories.addArrangedSubview(box)
-                box.widthAnchor.constraint(equalTo: categories.widthAnchor).isActive = true
+                if groups.isEmpty {
+                    let note = NSTextField(wrappingLabelWithString: "No extension matches \u{201C}\(filter)\u{201D}.")
+                    note.textColor = .secondaryLabelColor
+                    categories.addArrangedSubview(note)
+                }
             }
-            if categories.arrangedSubviews.isEmpty {
-                let note = NSTextField(wrappingLabelWithString: "No extension matches \u{201C}\(filter)\u{201D}.")
-                note.textColor = .secondaryLabelColor
-                categories.addArrangedSubview(note)
+            for info in groups.flatMap(\.extensions) {
+                guard let row = shown[info["name"] as? String ?? ""] else { continue }
+                self.update(row.row, row.toggle, info)
             }
         }
     }
 
-    private func extensionRow(_ info: [String: Any]) -> NSView {
+    private let extensionsRequest = SingleRequest()
+
+    /// A row of an extension: its name and RFC, a help button and its switch; `update` fills in what the selection
+    /// changes
+    private func extensionRow(_ info: [String: Any]) -> (row: RowView, toggle: NSSwitch) {
         let name = info["name"] as? String ?? ""
         let label = info["label"] as? String ?? name
-        let selected = info["selected"] as? Bool ?? false
-        var lines = [info["summary"] as? String ?? ""]
-        if let loadedBy = info["loadedBy"] as? String { lines.append("Loaded by \(loadedBy).") }
-        if let other = info["conflictsWith"] as? String { lines.append("Can not run together with \(other), the server refuses to start.") }
         let toggle = SettingRow.switchControl()
-        toggle.state = selected || info["loadedBy"] is String ? .on : .off
-        // an extension another one loads is on while that one is
-        toggle.isEnabled = !(info["loadedBy"] is String)
         toggle.setAccessibilityLabel(label)
         let help = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About \(label)") ?? NSImage(), target: nil, action: nil)
         help.isBordered = false
@@ -703,10 +726,21 @@ final class SectionContent: NSObject {
         toggle.identifier = NSUserInterfaceItemIdentifier(name)
         let controls = NSStackView(views: [help, toggle])
         controls.spacing = 10
-        let title = info["rfc"] as? String != nil ? "\(label)  \u{00B7}  RFC \(info["rfc"] as! String)" : label
-        let row = RowView(title: title, description: lines.joined(separator: " "), control: controls)
-        if info["conflictsWith"] is String { row.descriptionLabel?.textColor = .systemRed }
-        return row
+        let title = (info["rfc"] as? String).map { "\(label)  \u{00B7}  RFC \($0)" } ?? label
+        let row = RowView(title: title, description: "", control: controls)
+        update(row, toggle, info)
+        return (row, toggle)
+    }
+
+    /// The switch and the line under an extension: its summary, then the sidecar's note (what loads it, what it
+    /// conflicts with)
+    private func update(_ row: RowView, _ toggle: NSSwitch, _ info: [String: Any]) {
+        let loaded = info["loadedBy"] is String
+        toggle.state = (info["selected"] as? Bool ?? false) || loaded ? .on : .off
+        // an extension another one loads is on while that one is
+        toggle.isEnabled = !loaded
+        row.descriptionLabel?.stringValue = [info["summary"] as? String, info["note"] as? String].compactMap { $0 }.joined(separator: " ")
+        row.descriptionLabel?.textColor = info["conflictsWith"] is String ? .systemRed : .secondaryLabelColor
     }
 
     @objc private func toggleExtension(_ sender: NSSwitch) {
@@ -716,45 +750,63 @@ final class SectionContent: NSObject {
         app.edit("plugins", names)
     }
 
-    /// What to enter in an email client, a row a value with its own Copy button
+    /// What to enter in an email client: a box for each group under its heading, as System Settings groups its
+    /// rows, a row a value with its own Copy button (a note has none). A value the restart changes shows the new one
+    /// under the row's title; a group that only comes with the restart says so under its heading
     private func clientSettingsGroup(_ form: FormGroupView) {
-        var built: [NSView] = []
-        refreshers.append { [weak app, weak form] in
-            guard let app, let form else { return }
-            built.forEach { $0.removeFromSuperview() }
-            built = []
+        form.box.isHidden = true
+        let boxes = NSStackView()
+        boxes.orientation = .vertical
+        boxes.alignment = .leading
+        boxes.spacing = 18
+        form.addArrangedSubview(boxes)
+        form.setCustomSpacing(14, after: form.arrangedSubviews[form.arrangedSubviews.count - 3])
+        boxes.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        var shown: String?
+        refreshers.append { [weak app] in
+            guard let app else { return }
             let groups = app.overview?["clientSettings"] as? [[String: Any]] ?? []
+            let now = fingerprint(groups)
+            guard now != shown else { return }
+            shown = now
+            boxes.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for group in groups {
-                // a group that only comes with the restart says so, quieter
-                let pendingGroup = group["pending"] as? Bool == true
-                let heading = RowView(title: group["title"] as? String ?? "", description: pendingGroup ? Words.afterRestartGroup : nil, control: nil)
-                heading.titleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-                heading.titleLabel.textColor = .secondaryLabelColor
-                heading.descriptionLabel?.textColor = .tertiaryLabelColor
-                form.add(heading)
-                built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
-                for row in group["rows"] as? [[String: String]] ?? [] {
-                    let value = row["value"] ?? ""
-                    let text = NSTextField(labelWithString: value)
-                    text.isSelectable = true
-                    text.lineBreakMode = .byTruncatingMiddle
-                    let copyButton = NSButton(title: Words.copy, target: nil, action: nil)
-                    copyButton.bezelStyle = .push
-                    copyButton.controlSize = .small
-                    copyButton.setAccessibilityLabel("\(Words.copy) \(row["label"] ?? "")")
-                    copyButton.onClick {
-                        copyToClipboard(value)
-                        copyButton.flash(Words.copied, restore: Words.copy)
-                    }
-                    let control = NSStackView(views: [text, copyButton])
-                    control.spacing = 10
-                    // the value the server listens on now, and under the title the one the restart brings
-                    let pending = row["pending"].map { Words.afterRestart.replacingOccurrences(of: "{value}", with: $0) }
-                    form.add(RowView(title: row["label"] ?? "", description: pending, control: control))
-                    built.append(contentsOf: form.box.arrangedSubviews.suffix(2))
+                let pending = group["pending"] as? Bool == true
+                let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil)
+                box.heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+                box.heading.textColor = .secondaryLabelColor
+                if pending { box.descriptionLabel?.textColor = .tertiaryLabelColor }
+                for row in group["rows"] as? [[String: Any]] ?? [] {
+                    box.add(Self.clientSettingRow(row))
                 }
+                boxes.addArrangedSubview(box)
+                box.widthAnchor.constraint(equalTo: boxes.widthAnchor).isActive = true
             }
         }
+    }
+
+    private static func clientSettingRow(_ row: [String: Any]) -> RowView {
+        let label = row["label"] as? String ?? ""
+        let value = row["value"] as? String ?? ""
+        let text = NSTextField(labelWithString: value)
+        text.isSelectable = true
+        text.lineBreakMode = .byTruncatingMiddle
+        var views: [NSView] = [text]
+        if row["note"] as? Bool != true {
+            let copyButton = NSButton(title: Words.copy, target: nil, action: nil)
+            copyButton.bezelStyle = .push
+            copyButton.controlSize = .small
+            copyButton.setAccessibilityLabel("\(Words.copy) \(label)")
+            copyButton.onClick {
+                copyToClipboard(value)
+                copyButton.flash(Words.copied, restore: Words.copy)
+            }
+            views.append(copyButton)
+        }
+        let control = NSStackView(views: views)
+        control.spacing = 10
+        let pending = (row["pending"] as? String).map { Words.afterRestart.replacingOccurrences(of: "{value}", with: $0) }
+        return RowView(title: label, description: pending, control: control)
     }
 }
 
@@ -809,22 +861,27 @@ final class RestartBar: NSView {
     }
 }
 
-/// The target of a button's closure, kept alive by the button
-private final class ClickHandler: NSObject {
+/// The target of a control's or a menu item's closure, kept alive by its owner
+final class ClosureTarget: NSObject {
     let handler: () -> Void
     init(_ handler: @escaping () -> Void) { self.handler = handler }
     @objc func run() { handler() }
-}
 
-private var clickHandlerKey: UInt8 = 0
+    private static var key: UInt8 = 0
+
+    /// A target for the closure that lives as long as `owner`
+    static func attached(to owner: AnyObject, _ handler: @escaping () -> Void) -> ClosureTarget {
+        let target = ClosureTarget(handler)
+        objc_setAssociatedObject(owner, &key, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return target
+    }
+}
 
 extension NSButton {
     /// Runs a closure when the button is clicked; the closure lives as long as the button
     func onClick(_ handler: @escaping () -> Void) {
-        let target = ClickHandler(handler)
-        objc_setAssociatedObject(self, &clickHandlerKey, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        self.target = target
-        action = #selector(ClickHandler.run)
+        target = ClosureTarget.attached(to: self, handler)
+        action = #selector(ClosureTarget.run)
     }
 
     /// Shows other words for a moment, Copied after Copy
@@ -845,3 +902,70 @@ private final class SheetObserver {
 }
 
 private var sheetObserverKey: UInt8 = 0
+
+extension NSWindow {
+    /// Asks for one value in a sheet; `done` gets it trimmed, never empty
+    func prompt(title: String, text: String? = nil, label: String, value: String, action: String, width: CGFloat = 260, done: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        if let text { alert.informativeText = text }
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: Words.cancel)
+        let field = NSTextField(string: value)
+        field.placeholderString = label
+        field.setAccessibilityLabel(label)
+        field.frame = NSRect(x: 0, y: 0, width: width, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: self) { response in
+            let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard response == .alertFirstButtonReturn, !text.isEmpty else { return }
+            done(text)
+        }
+    }
+
+    /// Asks before something that can not be undone, in a sheet with the action as its destructive button
+    func confirm(title: String, text: String, action: String, done: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: Words.cancel)
+        alert.buttons[0].hasDestructiveAction = true
+        alert.beginSheetModal(for: self) { response in
+            if response == .alertFirstButtonReturn { done() }
+        }
+    }
+}
+
+/// One request at a time: asked again while one is out, it runs once more when that comes back, with what is current
+/// then. `start` gets the function to call when its request is done
+@MainActor
+final class SingleRequest {
+    private var busy = false
+    private var again = false
+
+    func run(_ start: @escaping (@escaping () -> Void) -> Void) {
+        guard !busy else {
+            again = true
+            return
+        }
+        busy = true
+        start { [weak self] in
+            guard let self else { return }
+            self.busy = false
+            if self.again {
+                self.again = false
+                self.run(start)
+            }
+        }
+    }
+}
+
+/// A text that is the same for the same JSON value, to tell whether what a group shows changed
+func fingerprint(_ value: Any?) -> String {
+    guard let value, JSONSerialization.isValidJSONObject([value]),
+          let data = try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys]) else { return "\(String(describing: value))" }
+    return String(decoding: data, as: UTF8.self)
+}

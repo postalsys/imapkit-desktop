@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     private unowned let app: AppController
-    private let split = NSSplitViewController()
+    private let split = MainSplitController()
     let sidebar: SidebarViewController
     private let content = SectionContainerController()
 
@@ -53,17 +53,21 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: toolbar
 
+    /// the sidebar button over the sidebar, as in Mail and Finder, and the separator that follows the sidebar's edge
+    private static let fixedItems: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
+
     /// the section's items in the toolbar, after a flexible space so they sit at its trailing end
     private var sectionItems: [NSToolbarItem] = []
 
     private func showToolbarItems(_ items: [NSToolbarItem]) {
         guard let toolbar = window?.toolbar else { return }
-        while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
+        let fixed = Self.fixedItems.count
+        while toolbar.items.count > fixed { toolbar.removeItem(at: fixed) }
         sectionItems = items
         guard !items.isEmpty else { return }
-        toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: 0)
+        toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: fixed)
         for (index, item) in items.enumerated() {
-            toolbar.insertItem(withItemIdentifier: item.itemIdentifier, at: index + 1)
+            toolbar.insertItem(withItemIdentifier: item.itemIdentifier, at: fixed + index + 1)
         }
     }
 
@@ -71,11 +75,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         sectionItems.first { $0.itemIdentifier == itemIdentifier }
     }
 
-    public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
+    public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.fixedItems }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.flexibleSpace] + sectionItems.map(\.itemIdentifier)
+        Self.fixedItems + [.flexibleSpace] + sectionItems.map(\.itemIdentifier)
     }
+
+    /// Whether the sidebar shows (it collapses when the window gets narrow, and with the toolbar's sidebar button)
+    var sidebarShown: Bool { !(split.splitViewItems.first?.isCollapsed ?? false) }
 
     /// Shows a section and selects it in the sidebar
     public func select(_ section: Section) {
@@ -272,6 +279,36 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 }
 
+/// The split of the window. A sidebar that collapsed because the window got narrow comes back when the window is wide
+/// enough again, as in Mail; one the user hid (the toolbar's button, View > Hide Sidebar) stays hidden
+@MainActor
+final class MainSplitController: NSSplitViewController {
+    /// the window's width from which a sidebar that the narrowing hid shows again
+    static let roomForSidebar: CGFloat = 900
+    private var hiddenByUser = false
+
+    override func toggleSidebar(_ sender: Any?) {
+        let item = splitViewItems.first
+        hiddenByUser = !(item?.isCollapsed ?? true)
+        super.toggleSidebar(sender)
+    }
+
+    /// View > Show Sidebar says what it does: Hide Sidebar while the sidebar shows
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(toggleSidebar(_:)), let menuItem = item as? NSMenuItem {
+            menuItem.title = splitViewItems.first?.isCollapsed ?? true ? "Show Sidebar" : "Hide Sidebar"
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard let item = splitViewItems.first, item.isCollapsed, !hiddenByUser,
+              (view.window?.frame.width ?? 0) >= Self.roomForSidebar else { return }
+        item.animator().isCollapsed = false
+    }
+}
+
 /// The server's state at the top of the sidebar: a dot, Running or Stopped, and Start or Stop
 @MainActor
 final class ServerStatusView: NSView {
@@ -411,9 +448,16 @@ final class SectionContainerController: NSViewController {
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
             body.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
-            body.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -28),
-            // the forms read best up to about 720 points wide
+            // the forms read best up to about 720 points wide, at the leading edge as in System Settings; a wider
+            // window leaves room after them (the trailing edge only limits them, it does not hold the window)
+            body.trailingAnchor.constraint(lessThanOrEqualTo: stack.trailingAnchor, constant: -28),
             body.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
+            {
+                // below the priority of a window resize (510), so it never holds the window's width
+                let fill = body.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -28)
+                fill.priority = .defaultLow
+                return fill
+            }(),
         ])
         let container = NSView()
         scroll.translatesAutoresizingMaskIntoConstraints = false

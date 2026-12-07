@@ -212,7 +212,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     private func append(_ kind: String, _ text: String) {
         if transcript.isEmpty { session.string = "" }
         transcript.append((kind, text))
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let font = Self.sessionFont
         let (marker, color): (String, NSColor) = switch kind {
         case "sent": ("C: ", .systemBlue)
         case "data": ("S: ", .labelColor)
@@ -220,12 +220,15 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         default: ("   ", .secondaryLabelColor)
         }
         let atEnd = session.visibleRect.maxY >= session.bounds.maxY - 20
-        // a wrapped line goes on under the text, not under the marker
-        let paragraph = hangingIndent(marker, font: font)
+        // a wrapped line goes on under the text, not under the marker (every marker is three characters wide)
+        let paragraph = Self.paragraph
         session.textStorage?.append(NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
         session.textStorage?.append(NSAttributedString(string: text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         if atEnd { session.scrollToEndOfDocument(nil) }
     }
+
+    private static let sessionFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private static let paragraph = hangingIndent("C: ", font: sessionFont)
 
     private func saveSession() {
         let panel = NSSavePanel()

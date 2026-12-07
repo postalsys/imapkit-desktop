@@ -1,6 +1,6 @@
 // The logic of the Messages section that needs no window: the sidecar's mailboxes and message summaries as values,
-// the folder tree, the search and the order of the list, the texts of the dates, sizes and the SMTP envelope, and the
-// content rules of the preview's web view. Unit tests cover them (mac/Tests).
+// the folder tree, the search and the order of the list, and the texts of the dates and sizes. Unit tests cover them
+// (mac/Tests).
 import Foundation
 
 /// The path the sidecar takes for the Outbox in the methods that take a mailbox path (OUTBOX in sidecar/src/outbox.js)
@@ -15,6 +15,8 @@ struct MailboxInfo: Equatable {
     var messages: Int
     var unseen: Int
     var specialUse: String?
+    /// the icon of shell/icons the sidecar picked by the special use (mail_inbox for INBOX)
+    var icon: String
     var selectable: Bool
     var canRename: Bool
     var canDelete: Bool
@@ -28,22 +30,10 @@ struct MailboxInfo: Equatable {
         messages = data["messages"] as? Int ?? 0
         unseen = data["unseen"] as? Int ?? 0
         specialUse = data["specialUse"] as? String
+        icon = data["icon"] as? String ?? "folder"
         selectable = data["selectable"] as? Bool ?? true
         canRename = data["canRename"] as? Bool ?? false
         canDelete = data["canDelete"] as? Bool ?? false
-    }
-
-    /// The icon of shell/icons for the mailbox: by its special use, the Inbox by its path
-    var icon: String {
-        if path.uppercased() == "INBOX" { return "mail_inbox" }
-        switch specialUse {
-        case "\\Sent": return "send"
-        case "\\Drafts": return "drafts"
-        case "\\Trash": return "delete"
-        case "\\Junk": return "mail_prohibited"
-        case "\\Archive", "\\All": return "archive"
-        default: return "folder"
-        }
     }
 }
 
@@ -83,6 +73,8 @@ struct MessageSummary: Equatable {
     var subject: String
     var received: Date?
     var hasAttachments: Bool
+    /// the file name of Save as .eml, from the subject
+    var emlName: String
 
     init?(_ data: [String: Any]) {
         guard let uid = data["uid"] as? Int else { return nil }
@@ -95,6 +87,7 @@ struct MessageSummary: Equatable {
         subject = data["subject"] as? String ?? ""
         received = (data["received"] as? String).flatMap(parseISODate)
         hasAttachments = data["hasAttachments"] as? Bool ?? false
+        emlName = data["emlName"] as? String ?? "message.eml"
     }
 
     var seen: Bool { flags.contains("\\Seen") }
@@ -196,25 +189,9 @@ func sizeText(_ bytes: Int) -> String {
     return formatter.string(fromByteCount: Int64(bytes))
 }
 
-/// The SMTP envelope of an Outbox message as the header shows it: MAIL FROM and RCPT TO, where the recipients of a
-/// Bcc are the only trace of them. Nil without an envelope (a message of a mailbox)
-func envelopeLines(_ envelope: [String: Any]?) -> (mailFrom: String, rcptTo: String)? {
-    guard let envelope else { return nil }
-    let from = envelope["from"] as? String ?? ""
-    let to = envelope["to"] as? [String] ?? []
-    return (from.isEmpty ? "<>" : from, to.isEmpty ? "none" : to.joined(separator: ", "))
-}
-
-/// The address a test account writes from: its user name when that is an address, else the name at imapkit.local,
-/// the domain of the welcome message
-func accountAddress(_ user: String) -> String {
-    user.contains("@") ? user : "\(user)@imapkit.local"
-}
-
 /// The initials of a sender for the reading pane: the first letters of the first two words of the name, or the first
 /// letter of the address
-func senderInitials(_ from: String) -> String {
-    let (name, address) = splitAddress(from)
+func senderInitials(name: String, address: String) -> String {
     let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "_" }).filter { $0.first?.isLetter == true }
     if words.isEmpty {
         return address.first.map { String($0).uppercased() } ?? "?"
@@ -222,55 +199,10 @@ func senderInitials(_ from: String) -> String {
     return words.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
 }
 
-/// A file name for a message saved as .eml: its subject without the characters a file name can not have
-func emlFileName(_ subject: String) -> String {
-    let cleaned = subject.components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)).joined(separator: " ")
-        .trimmingCharacters(in: .whitespaces)
-    let name = cleaned.isEmpty ? "message" : String(cleaned.prefix(120))
-    return name + ".eml"
-}
-
-/// The content rules of the preview's web view (WKContentRuleList): every load is blocked but the document itself
-/// (about:blank of loadHTMLString) and embedded data: URLs. With remote pictures allowed, http and https images load
-/// too. The document's own Content-Security-Policy says the same; the rules hold even if a message got past it
-enum PreviewRules {
-    static let blocked = "imapkit-preview-blocked-v1"
-    static let remoteImages = "imapkit-preview-remote-images-v1"
-
-    static func rules(remoteImages: Bool) -> [[String: Any]] {
-        var rules: [[String: Any]] = [
-            ["trigger": ["url-filter": ".*"], "action": ["type": "block"]],
-            ["trigger": ["url-filter": "^data:"], "action": ["type": "ignore-previous-rules"]],
-            ["trigger": ["url-filter": "^about:"], "action": ["type": "ignore-previous-rules"]],
-        ]
-        if remoteImages {
-            rules.append(["trigger": ["url-filter": "^https?://", "resource-type": ["image"]], "action": ["type": "ignore-previous-rules"]])
-        }
-        return rules
-    }
-
-    /// The rules as the JSON WebKit compiles
-    static func json(remoteImages: Bool) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: rules(remoteImages: remoteImages), options: [.sortedKeys])) ?? Data("[]".utf8)
-        return String(decoding: data, as: UTF8.self)
-    }
-}
-
 /// Whether a link of a message opens in the default browser or mail app: http, https and mailto only
 func opensExternally(_ url: URL?) -> Bool {
     guard let scheme = url?.scheme?.lowercased() else { return false }
     return ["http", "https", "mailto"].contains(scheme)
-}
-
-/// A sender or recipient split into its display name and address: `"Name" <a@b>` is (Name, a@b), a bare address has
-/// no name
-func splitAddress(_ text: String) -> (name: String, address: String) {
-    let trimmed = text.trimmingCharacters(in: .whitespaces)
-    guard let open = trimmed.lastIndex(of: "<"), let close = trimmed.lastIndex(of: ">"), open < close else {
-        return ("", trimmed)
-    }
-    let name = trimmed[..<open].trimmingCharacters(in: CharacterSet(charactersIn: "\"").union(.whitespaces))
-    return (name, String(trimmed[trimmed.index(after: open)..<close]))
 }
 
 /// The reader's default look for a document of the sidecar: the system font and margins like the header's, put right
