@@ -56,6 +56,51 @@ fn note_row(text: &str) -> adw::ActionRow {
         .build()
 }
 
+/// A group's heading of its own, over `rows` (its boxed list): the title in the heading style with `buttons` at the
+/// end of its line, then the description on a line of its own, dim and wrapping, laid out as a preferences group
+/// lays out its header (a 34 px title line, 6 px between the lines, 12 px over the card). The group's own title
+/// and description go, so it draws no header
+fn own_heading(form: &adw::PreferencesGroup, buttons: &[&gtk::Widget], rows: &gtk::ListBox) -> gtk::Box {
+    let title = form.title();
+    let description = form.description();
+    form.set_title("");
+    form.set_description(None);
+    let heading = gtk::Label::builder()
+        .label(title.as_str())
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .valign(gtk::Align::Center)
+        .css_classes(["heading", "h4"])
+        .build();
+    let suffix = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+    for button in buttons {
+        suffix.append(*button);
+    }
+    let line = gtk::Box::builder().height_request(34).build();
+    line.append(&heading);
+    line.append(&suffix);
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    column.append(&line);
+    if let Some(description) = description {
+        let label = gtk::Label::builder()
+            .label(description.as_str())
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .margin_bottom(6)
+            .css_classes(["dim-label"])
+            .build();
+        column.append(&label);
+    }
+    rows.update_property(&[gtk::accessible::Property::Label(title.as_str())]);
+    column.append(rows);
+    column
+}
+
 /// Opens a link in the browser
 fn open_link(widget: &impl IsA<gtk::Widget>, link: &str) {
     let window = widget.root().and_downcast::<gtk::Window>();
@@ -71,15 +116,25 @@ fn link_row(title: &str) -> adw::ActionRow {
 
 /// The rows of a group made from data: built again only when the data they show changed
 struct ListGroup {
-    group: adw::PreferencesGroup,
+    target: ListTarget,
     built: RefCell<Vec<gtk::Widget>>,
     shown: RefCell<Option<Value>>,
 }
 
+/// Where a list's rows go: the card of a preferences group, or a boxed list of a section's own
+enum ListTarget {
+    Group(adw::PreferencesGroup),
+    List(gtk::ListBox),
+}
+
 impl ListGroup {
     fn new(group: &adw::PreferencesGroup) -> ListGroup {
+        ListGroup::with(ListTarget::Group(group.clone()))
+    }
+
+    fn with(target: ListTarget) -> ListGroup {
         ListGroup {
-            group: group.clone(),
+            target,
             built: RefCell::default(),
             shown: RefCell::default(),
         }
@@ -92,14 +147,20 @@ impl ListGroup {
         }
         self.shown.replace(Some(data));
         for widget in self.built.take() {
-            self.group.remove(&widget);
+            match &self.target {
+                ListTarget::Group(group) => group.remove(&widget),
+                ListTarget::List(list) => list.remove(&widget),
+            }
         }
         let mut rows = build();
         if rows.is_empty() && !empty.is_empty() {
             rows.push(note_row(empty).upcast());
         }
         for row in &rows {
-            self.group.add(row);
+            match &self.target {
+                ListTarget::Group(group) => group.add(row),
+                ListTarget::List(list) => list.append(row),
+            }
         }
         self.built.replace(rows);
     }
@@ -718,11 +779,21 @@ impl SectionContent {
         let reference = button(words::RULE_REFERENCE);
         let clear = button("Clear");
         let load = button("Load\u{2026}");
-        Self::header(form, &[reference.upcast_ref(), clear.upcast_ref(), load.upcast_ref()]);
+        // the heading drawn here, as a preferences group draws its own, so the description gets the line under the
+        // title and the buttons
+        let rows = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        form.add(&own_heading(
+            form,
+            &[reference.upcast_ref(), clear.upcast_ref(), load.upcast_ref()],
+            &rows,
+        ));
         reference.connect_clicked(|button| open_link(button, words::RULE_REFERENCE_URL));
         self.connect(&clear, |_, app| app.edit("script", json!([])));
         self.connect(&load, |_, app| load_script(app));
-        let list = ListGroup::new(form);
+        let list = ListGroup::with(ListTarget::List(rows));
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
             let rules = app.state.borrow().items("script");

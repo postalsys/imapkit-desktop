@@ -1661,6 +1661,8 @@ impl MessagesView {
         }
         self.selection.set_selected(selected);
         self.reloading.set(false);
+        // opening a message marks it read: the count over the list follows
+        self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
         self.update_buttons();
     }
 
