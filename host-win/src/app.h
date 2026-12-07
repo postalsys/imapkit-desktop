@@ -49,11 +49,47 @@ std::wstring JsonWords(const json& value);
 void CopyToClipboard(HWND owner, const std::wstring& text);
 // "1 session", "2 sessions"
 std::wstring Plural(long long count, const wchar_t* word);
+// `text` with each {name} of `values` filled in
+std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values);
+// text in an RTF document, and a color of its color table
+std::string Rtf(const std::wstring& text);
+std::string RtfColor(COLORREF color);
+// "2026-12-07T11:05:00.123Z" in local time, false when it is not such a date
+bool IsoToLocal(const std::string& iso, SYSTEMTIME& local);
+// a size as Explorer writes it (StrFormatByteSizeW): 298 bytes, 1.95 KB
+std::wstring SizeText(long long bytes);
 // a rich edit's words replaced with an RTF document: it follows its newest line while the reader is at the end, else
 // it keeps the reader's place
 void ShowRtf(HWND edit, const std::string& rtf);
+// RTF added at the end, the same way
+void AppendRtf(HWND edit, const std::string& rtf);
 // writes text as UTF-8, false on failure
 bool WriteTextFile(const std::wstring& file, const std::wstring& text);
+
+// one request at a time: asked again while one is out, it runs once more after the answer, with the latest request
+class SingleFlight {
+public:
+    // `request` starts the work and calls the function it is given once the answer came
+    void Run(std::function<void(std::function<void()> done)> request) {
+        if (busy_) {
+            next_ = std::move(request);
+            return;
+        }
+        busy_ = true;
+        request([this] {
+            busy_ = false;
+            if (next_) {
+                auto again = std::move(next_);
+                next_ = nullptr;
+                Run(std::move(again));
+            }
+        });
+    }
+
+private:
+    bool busy_ = false;
+    std::function<void(std::function<void()>)> next_;
+};
 
 // ---- file dialogs (dialog.cpp) ----
 
@@ -141,6 +177,8 @@ struct AppState {
     json quirks = json::array();
     // where the server listens and what to enter in an email client (the overview method)
     json overview;
+    // where the REST API listens (status.restUrl), empty while it does not
+    std::wstring restUrl;
     bool Changed() const { return draft != config; }
     // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
     int openSessions = 0;
@@ -203,6 +241,9 @@ namespace ui {
 HWND Button(HWND parent, const std::wstring& text, int id, look::ButtonKind kind = look::ButtonKind::Standard);
 // WinUI's toggle switch: a check box the app paints; `name` is what screen readers read
 HWND Switch(HWND parent, const std::wstring& name, int id);
+// WinUI's check box with its words after it, and the width it needs
+HWND CheckBox(HWND parent, const std::wstring& text, int id);
+int CheckBoxWidth(HWND box);
 // a text field without a frame, its window draws the frame around it (FieldFrame)
 HWND Field(HWND parent, int id, DWORD style = 0);
 HWND Label(HWND parent, const std::wstring& text, int id, DWORD style = SS_LEFT);
@@ -233,7 +274,6 @@ enum ControlId {
     IDC_SECTION = 400,   // the section on the right
     IDC_TITLE = 401,     // its title
     IDC_SUBTITLE = 402,  // what it is for
-    IDC_BODY = 403,      // the words of a section still being built
     IDC_RESTART = 410,   // the restart bar's Restart
     IDC_DISCARD = 411,   // and Discard
     IDC_BAR_TEXT = 412,  // its words
@@ -407,10 +447,16 @@ public:
     Row& AddRow(Group& group, RowKind kind, const std::wstring& title, const std::wstring& description, std::vector<HWND> controls);
     // the width a control takes in a row, at 96 DPI; buttons and labels measure themselves
     void SetWidth(HWND control, int width);
+    // a width for a heading line's field: the width the other controls leave
+    static constexpr int kFill = -1;
     // the color a label's words are drawn in
     void SetInk(HWND label, look::Role role);
     // a name in monospace after the row's title, dim (a quirk's preset name)
     void SetCode(Row& row, const std::wstring& code);
+    // the rows' words changed in place: laid out again with the next refresh
+    void RequestLayout() { relayout_ = true; }
+    // a group without the words of its heading (its controls stay on the heading's line)
+    void DropHeading(Group& group);
     // asks the sidecar, the reply goes to `done` while the section shows; then the section is refreshed
     void Ask(const std::string& method, const json& params, std::function<void(const json&)> done);
     // data the custom groups asked the sidecar for (accounts, extensions, oauthView), kept while the section shows
@@ -420,6 +466,14 @@ private:
     void Clear();
     void DestroyRows(Group& group);
     void LayoutChildren();
+    // the parts of LayoutChildren: the restart bar, a group's heading line, a row; the bottom of what they placed
+    struct Placer;
+    int LayoutRestartBar(Placer& placer, int left, int width);
+    int LayoutGroupHeading(Placer& placer, Group& group, int left, int width, int y);
+    int LayoutRow(Placer& placer, Row& row, int left, int width, int y);
+    void PlaceControl(Placer& placer, HWND control, int x, int middle, int width);
+    // a label's height for its words at a width, measured once (scrolling moves the controls without measuring)
+    int TextHeightOf(HWND label, int width);
     void Paint(HDC dc, const RECT& area);
     void Scroll(int to);
     void EnsureVisible(HWND control);
@@ -431,7 +485,6 @@ private:
     HWND hwnd_ = nullptr;
     HWND title_ = nullptr;
     HWND subtitle_ = nullptr;
-    HWND body_ = nullptr;
     HWND barText_ = nullptr;
     HWND restart_ = nullptr;
     HWND discard_ = nullptr;
@@ -449,6 +502,12 @@ private:
     int scroll_ = 0;
     int contentHeight_ = 0;
     bool refreshPosted_ = false;
+    // the restart bar as the last layout showed it
+    bool barShown_ = false;
+    // a group changed its rows' words in place: the next refresh lays the section out again
+    bool relayout_ = false;
+    // the measured heights of labels: (label, width) to (words, height)
+    std::map<std::pair<HWND, int>, std::pair<std::wstring, int>> heights_;
     // which Show the replies of Ask belong to
     int generation_ = 0;
 };
@@ -536,8 +595,6 @@ private:
 
 // ---- Structure of a message (structure.cpp): list views of the reading pane ----
 
-// what else a developer looks for in a part: disposition, "filename", charset, boundary, Content-ID, joined with ", "
-std::wstring StructureDetails(const json& part);
 // the Parts list (Part, Type, Encoding, Size, Lines, Details) and the Headers list (Name, Value)
 HWND MakePartsList(HWND parent, int id, UINT dpi);
 HWND MakeHeadersList(HWND parent, int id, UINT dpi);
@@ -545,8 +602,6 @@ HWND MakeHeadersList(HWND parent, int id, UINT dpi);
 void FillStructure(HWND parts, HWND headers, const json& structure);
 // their last columns take the rest of `width`
 void SizeStructureColumns(HWND parts, HWND headers, int width);
-// a list's colors and theme for the app's look
-void ThemeStructureList(HWND list);
 
 // ---- Client (client.cpp) ----
 

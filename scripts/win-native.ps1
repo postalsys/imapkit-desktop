@@ -51,6 +51,8 @@ public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
 [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr hwnd);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd, string name);
+[DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
 public static string ClassOf(IntPtr hwnd) {
     var name = new System.Text.StringBuilder(64);
     GetClassName(hwnd, name, 64);

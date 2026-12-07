@@ -4,15 +4,10 @@
 // sends it). The sidecar's messageStructure gives all of it from ImapKit, so it never differs from what a client reads.
 #include "app.h"
 
-#include <uxtheme.h>
-
 #include <algorithm>
 
 namespace {
 
-std::wstring Text(const json& value, const char* key) {
-    return value.is_object() && value.contains(key) && value[key].is_string() ? Widen(value[key].get<std::string>()) : L"";
-}
 
 std::wstring Number(const json& value, const char* key) {
     return value.is_object() && value.contains(key) && value[key].is_number_integer() ? std::to_wstring(value[key].get<long long>()) : L"";
@@ -38,41 +33,9 @@ HWND MakeList(HWND parent, int id, const wchar_t* name) {
     return list;
 }
 
-// the parts in tree order with their depth
-void Flatten(const json& part, int depth, std::vector<std::pair<int, json>>& out) {
-    out.emplace_back(depth, part);
-    if (part.is_object() && part.contains("parts") && part["parts"].is_array()) {
-        for (const auto& child : part["parts"]) {
-            Flatten(child, depth + 1, out);
-        }
-    }
-}
 
 }  // namespace
 
-std::wstring StructureDetails(const json& part) {
-    std::vector<std::wstring> items;
-    if (std::wstring disposition = Text(part, "disposition"); !disposition.empty()) {
-        items.push_back(disposition);
-    }
-    if (std::wstring filename = Text(part, "filename"); !filename.empty()) {
-        items.push_back(L"“" + filename + L"”");
-    }
-    const json parameters = part.is_object() && part.contains("parameters") ? part["parameters"] : json();
-    for (const char* key : {"charset", "boundary"}) {
-        if (std::wstring value = Text(parameters, key); !value.empty()) {
-            items.push_back(Widen(key) + L" " + value);
-        }
-    }
-    if (std::wstring id = Text(part, "id"); !id.empty()) {
-        items.push_back(L"Content-ID " + id);
-    }
-    std::wstring text;
-    for (const auto& item : items) {
-        text += (text.empty() ? L"" : L", ") + item;
-    }
-    return text;
-}
 
 HWND MakePartsList(HWND parent, int id, UINT dpi) {
     HWND list = MakeList(parent, id, L"Parts");
@@ -99,41 +62,38 @@ void FillStructure(HWND parts, HWND headers, const json& structure) {
     SendMessageW(headers, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(parts);
     ListView_DeleteAllItems(headers);
-    std::vector<std::pair<int, json>> flat;
-    if (structure.is_object() && structure.contains("structure") && structure["structure"].is_object()) {
-        Flatten(structure["structure"], 0, flat);
-    }
+    // the parts in tree order with their depth and details, as the sidecar lists them (flat)
     int row = 0;
-    for (const auto& [depth, part] : flat) {
+    for (const json& part : structure.is_object() ? structure.value("flat", json::array()) : json::array()) {
         // the multipart that is the message's body has no section number
-        std::wstring section = Text(part, "part");
+        std::wstring section = JsonText(part, "part");
         if (section.empty()) {
             section = L"Body";
         }
         LVITEMW item = {};
         item.mask = LVIF_TEXT | LVIF_INDENT | LVIF_IMAGE;
         item.iItem = row;
-        item.iIndent = depth;
+        item.iIndent = part.value("depth", 0);
         item.iImage = I_IMAGENONE;
         item.pszText = section.data();
         ListView_InsertItem(parts, &item);
-        SetCell(parts, row, 1, Text(part, "type"));
-        SetCell(parts, row, 2, Text(part, "encoding"));
-        SetCell(parts, row, 3, Number(part, "size"));
+        SetCell(parts, row, 1, JsonText(part, "type"));
+        SetCell(parts, row, 2, JsonText(part, "encoding"));
+        SetCell(parts, row, 3, part.contains("size") && part["size"].is_number_integer() ? SizeText(part["size"].get<long long>()) : L"");
         SetCell(parts, row, 4, Number(part, "lines"));
-        SetCell(parts, row, 5, StructureDetails(part));
+        SetCell(parts, row, 5, JsonText(part, "details"));
         row++;
     }
     row = 0;
     if (structure.is_object() && structure.contains("headers") && structure["headers"].is_array()) {
         for (const auto& field : structure["headers"]) {
-            std::wstring name = Text(field, "name");
+            std::wstring name = JsonText(field, "name");
             LVITEMW item = {};
             item.mask = LVIF_TEXT;
             item.iItem = row;
             item.pszText = name.data();
             ListView_InsertItem(headers, &item);
-            SetCell(headers, row, 1, Text(field, "value"));
+            SetCell(headers, row, 1, JsonText(field, "value"));
             row++;
         }
     }
@@ -153,14 +113,3 @@ void SizeStructureColumns(HWND parts, HWND headers, int width) {
     ListView_SetColumnWidth(headers, 1, std::max<int>(look::Scale(200, dpi), width - ListView_GetColumnWidth(headers, 0) - scroll));
 }
 
-void ThemeStructureList(HWND list) {
-    bool dark = look::Dark();
-    SetWindowTheme(list, dark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
-    if (HWND header = ListView_GetHeader(list)) {
-        SetWindowTheme(header, dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
-    }
-    COLORREF back = look::Color(look::Role::Card);
-    ListView_SetBkColor(list, back);
-    ListView_SetTextBkColor(list, back);
-    ListView_SetTextColor(list, look::Color(look::Role::Text));
-}

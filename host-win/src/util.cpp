@@ -117,7 +117,10 @@ DWORD CALLBACK StreamRtf(DWORD_PTR cookie, LPBYTE buffer, LONG size, LONG* read)
 
 }  // namespace
 
-void ShowRtf(HWND edit, const std::string& rtf) {
+namespace {
+
+// streams RTF into a rich edit (all of it, or at the end with `append`), then follows the end when the reader was there
+void StreamInto(HWND edit, const std::string& rtf, bool append) {
     // at the end (or with nothing to scroll) before: at the end after
     SCROLLINFO info = {sizeof(info), SIF_ALL};
     bool scrolls = GetScrollInfo(edit, SB_VERT, &info) && info.nPage > 0 && info.nMax >= static_cast<int>(info.nPage);
@@ -127,7 +130,10 @@ void ShowRtf(HWND edit, const std::string& rtf) {
     SendMessageW(edit, WM_SETREDRAW, FALSE, 0);
     std::pair<const std::string*, size_t> source = {&rtf, 0};
     EDITSTREAM stream = {reinterpret_cast<DWORD_PTR>(&source), 0, StreamRtf};
-    SendMessageW(edit, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+    if (append) {
+        SendMessageW(edit, EM_SETSEL, static_cast<WPARAM>(-1), -1);
+    }
+    SendMessageW(edit, EM_STREAMIN, append ? SF_RTF | SFF_SELECTION : SF_RTF, reinterpret_cast<LPARAM>(&stream));
     SendMessageW(edit, WM_SETREDRAW, TRUE, 0);
     if (atEnd) {
         // the caret to the end scrolls the newest line into view
@@ -138,6 +144,65 @@ void ShowRtf(HWND edit, const std::string& rtf) {
         SendMessageW(edit, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&place));
     }
     InvalidateRect(edit, nullptr, TRUE);
+}
+
+}  // namespace
+
+void ShowRtf(HWND edit, const std::string& rtf) {
+    StreamInto(edit, rtf, false);
+}
+
+void AppendRtf(HWND edit, const std::string& rtf) {
+    StreamInto(edit, rtf, true);
+}
+
+std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values) {
+    for (const auto& [name, value] : values) {
+        for (size_t at = 0; (at = text.find(name, at)) != std::wstring::npos; at += value.size()) {
+            text.replace(at, wcslen(name), value);
+        }
+    }
+    return text;
+}
+
+std::string Rtf(const std::wstring& text) {
+    std::string out;
+    for (wchar_t c : text) {
+        if (c == L'\\' || c == L'{' || c == L'}') {
+            out += '\\';
+            out += static_cast<char>(c);
+        } else if (c < 0x80 && c >= 0x20) {
+            out += static_cast<char>(c);
+        } else if (c == L'\t') {
+            out += "\\tab ";
+        } else if (c >= 0x80) {
+            out += "\\u" + std::to_string(static_cast<short>(c)) + "?";
+        }
+    }
+    return out;
+}
+
+std::string RtfColor(COLORREF color) {
+    return "\\red" + std::to_string(GetRValue(color)) + "\\green" + std::to_string(GetGValue(color)) + "\\blue" + std::to_string(GetBValue(color)) + ";";
+}
+
+bool IsoToLocal(const std::string& iso, SYSTEMTIME& local) {
+    int year, month, day, hour, minute, second, millis = 0;
+    if (sscanf_s(iso.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millis) < 6) {
+        return false;
+    }
+    SYSTEMTIME utc = {static_cast<WORD>(year), static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
+                      static_cast<WORD>(second), static_cast<WORD>(millis)};
+    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
+        local = utc;
+    }
+    return true;
+}
+
+std::wstring SizeText(long long bytes) {
+    wchar_t buffer[32] = L"";
+    StrFormatByteSizeW(bytes, buffer, static_cast<UINT>(std::size(buffer)));
+    return buffer;
 }
 
 std::wstring Plural(long long count, const wchar_t* word) {

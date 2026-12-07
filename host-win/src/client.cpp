@@ -8,6 +8,8 @@
 
 #include <richedit.h>
 
+#include <deque>
+
 #include <algorithm>
 
 namespace {
@@ -16,15 +18,21 @@ struct Entry {
     // sent (C:), data (S:), info or error notes
     std::string kind;
     std::wstring text;
+    // the entry's number: the session view appends the entries after the last one it shows
+    long long seq = 0;
 };
 
-// at most this many lines, the oldest go first
+// past this many lines the oldest go, in a batch down to the second number
 constexpr size_t kMaxLines = 20000;
+constexpr size_t kKeptLines = 18000;
 
 struct Store {
-    std::vector<Entry> transcript;
-    // whether the session is shown up to date
-    int generation = 0;
+    std::deque<Entry> transcript;
+    long long nextSeq = 0;
+    // changes when entries went away (trimmed, cleared): the view then shows the session anew
+    int dropped = 0;
+    // the view is told at most every 100 milliseconds
+    UINT_PTR timer = 0;
     bool connected = false;
     std::wstring state = L"Not connected";
     std::vector<std::wstring> history;
@@ -40,37 +48,18 @@ struct Store {
 Store g_client;
 
 void Append(const std::string& kind, const std::wstring& text) {
-    g_client.transcript.push_back({kind, text});
+    g_client.transcript.push_back({kind, text, g_client.nextSeq++});
     if (g_client.transcript.size() > kMaxLines) {
-        g_client.transcript.erase(g_client.transcript.begin(), g_client.transcript.begin() + static_cast<long long>(g_client.transcript.size() - kMaxLines));
+        g_client.transcript.erase(g_client.transcript.begin(), g_client.transcript.begin() + static_cast<std::ptrdiff_t>(g_client.transcript.size() - kKeptLines));
+        g_client.dropped++;
     }
-    g_client.generation++;
 }
 
 const wchar_t* Marker(const std::string& kind) {
     return kind == "sent" ? L"C: " : kind == "data" ? L"S: " : kind == "error" ? L"!  " : L"   ";
 }
 
-std::string Rtf(const std::wstring& text) {
-    std::string out;
-    for (wchar_t c : text) {
-        if (c == L'\\' || c == L'{' || c == L'}') {
-            out += '\\';
-            out += static_cast<char>(c);
-        } else if (c < 0x80 && c >= 0x20) {
-            out += static_cast<char>(c);
-        } else if (c == L'\t') {
-            out += "\\tab ";
-        } else if (c >= 0x80) {
-            out += "\\u" + std::to_string(static_cast<short>(c)) + "?";
-        }
-    }
-    return out;
-}
 
-std::string RtfColor(COLORREF color) {
-    return "\\red" + std::to_string(GetRValue(color)) + "\\green" + std::to_string(GetGValue(color)) + "\\blue" + std::to_string(GetBValue(color)) + ";";
-}
 
 enum { kSave = 450, kClear };
 
@@ -102,19 +91,28 @@ void ClientEvent(const json& data) {
             start = end + 1;
         }
     }
-    if (g_client.view) {
-        g_client.view->Refresh();
+    // what comes in a burst is shown together
+    if (!g_client.timer) {
+        g_client.timer = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            KillTimer(nullptr, timer);
+            g_client.timer = 0;
+            if (g_client.view) {
+                g_client.view->Refresh();
+            }
+        });
     }
 }
 
 struct ClientView::Impl {
     HWND parent = nullptr;
     Fonts fonts;
-    HWND preset = nullptr, host = nullptr, port = nullptr, tlsLabel = nullptr, tls = nullptr, connect = nullptr, save = nullptr, clear = nullptr;
+    HWND preset = nullptr, host = nullptr, port = nullptr, tls = nullptr, connect = nullptr, save = nullptr, clear = nullptr;
     HWND state = nullptr, session = nullptr, command = nullptr, send = nullptr;
     RECT card = {};
     json presets = json::array();
-    int shownGeneration = -1;
+    // what the session shows: the number of the last entry, and the drop of entries it shows the session after
+    long long shownSeq = -1;
+    int shownDropped = -1;
     COLORREF themedCard = CLR_INVALID;
     bool wasConnected = false;
 
@@ -161,26 +159,43 @@ struct ClientView::Impl {
         InvalidateRect(parent, nullptr, FALSE);
     }
 
-    void ShowSession() {
-        shownGeneration = g_client.generation;
+    // the RTF of entries: the marker (C:, S:) dim, a wrapped line on under its text, not under the marker
+    std::string SessionRtf(const std::deque<Entry>& entries, long long after, bool whole) const {
         COLORREF quiet = look::Color(look::Role::GrayText), accent = look::Color(look::Role::Accent), text = look::Color(look::Role::Text),
                  error = look::Color(look::Role::ErrorText);
-        // a wrapped line goes on under its text, not under the marker: the marker's width, in twips
         HDC dc = GetDC(session);
         int marker = look::TextWidth(dc, fonts.mono, L"C: ") * 1440 / static_cast<int>(fonts.dpi);
         ReleaseDC(session, dc);
         std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(accent) + RtfColor(text) +
                           RtfColor(error) + "}\\f0\\fs18\\li" + std::to_string(marker) + "\\fi-" + std::to_string(marker) + " ";
-        for (const Entry& entry : g_client.transcript) {
+        // the entries with a paragraph mark between them: the document's own last mark ends the last one, and entries
+        // added at the end start with a mark of their own
+        bool first = whole;
+        for (const Entry& entry : entries) {
+            if (entry.seq <= after) {
+                continue;
+            }
+            rtf += first ? "" : "\\par\n";
+            first = false;
             int color = entry.kind == "sent" ? 2 : entry.kind == "data" ? 3 : entry.kind == "error" ? 4 : 1;
-            rtf += "\\cf1 " + Rtf(Marker(entry.kind)) + "\\cf" + std::to_string(color) + " " + Rtf(entry.text) + "\\par\n";
+            rtf += "\\cf1 " + Rtf(Marker(entry.kind)) + "\\cf" + std::to_string(color) + " " + Rtf(entry.text);
         }
-        if (g_client.transcript.empty()) {
-            rtf += "\\cf1 " + Rtf(gen::words::ClientEmpty) + "\\par\n";
+        if (whole && entries.empty()) {
+            rtf += "\\cf1 " + Rtf(gen::words::ClientEmpty);
         }
-        rtf += "}";
-        ShowRtf(session, rtf);
-        InvalidateRect(session, nullptr, TRUE);
+        return rtf + "}";
+    }
+
+    // the session anew (after a clear, a trim or a change of the look), else only the entries that came since
+    void ShowSession() {
+        bool whole = shownDropped != g_client.dropped || shownSeq < 0 || (shownSeq >= 0 && g_client.transcript.empty());
+        if (whole) {
+            ShowRtf(session, SessionRtf(g_client.transcript, -1, true));
+        } else if (g_client.nextSeq - 1 > shownSeq) {
+            AppendRtf(session, SessionRtf(g_client.transcript, shownSeq, false));
+        }
+        shownDropped = g_client.dropped;
+        shownSeq = g_client.transcript.empty() ? -1 : g_client.nextSeq - 1;
     }
 
     void Theme() {
@@ -191,7 +206,7 @@ struct ClientView::Impl {
         themedCard = back;
         SendMessageW(session, EM_SETBKGNDCOLOR, 0, back);
         SetWindowTheme(session, look::Dark() ? L"DarkMode_Explorer" : nullptr, nullptr);
-        shownGeneration = -1;
+        shownDropped = -1;
     }
 
     void Connect() {
@@ -253,7 +268,7 @@ struct ClientView::Impl {
         }
         std::wstring text;
         for (const Entry& entry : g_client.transcript) {
-            text += std::wstring(entry.kind == "sent" ? L"C: " : entry.kind == "data" ? L"S: " : L"   ") + entry.text + L"\r\n";
+            text += Marker(entry.kind) + entry.text + L"\r\n";
         }
         if (!WriteTextFile(file, text)) {
             ReportError("Could not write " + Narrow(file));
@@ -317,8 +332,8 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     SendMessageW(v.host, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Host"));
     v.port = ui::Field(parent, IDC_CLIENT_PORT, ES_NUMBER);
     SendMessageW(v.port, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Port"));
-    v.tlsLabel = ui::Label(parent, gen::words::ClientTls, 0, SS_LEFTNOWORDWRAP);
-    v.tls = ui::Switch(parent, gen::words::ClientTls, IDC_CLIENT_TLS);
+    // SSL/TLS: a check box with its words, not a switch (it says how to connect, it does not turn something on)
+    v.tls = ui::CheckBox(parent, gen::words::ClientTls, IDC_CLIENT_TLS);
     v.connect = ui::Button(parent, L"Connect", IDC_CLIENT_CONNECT, look::ButtonKind::Accent);
     v.save = ui::Button(parent, L"Save\u2026", kSave);
     v.clear = ui::Button(parent, L"Clear", kClear);
@@ -368,7 +383,7 @@ ClientView::~ClientView() {
     if (g_client.view == this) {
         g_client.view = nullptr;
     }
-    for (HWND window : {v.preset, v.host, v.port, v.tlsLabel, v.tls, v.connect, v.save, v.clear, v.state, v.session, v.command, v.send}) {
+    for (HWND window : {v.preset, v.host, v.port, v.tls, v.connect, v.save, v.clear, v.state, v.session, v.command, v.send}) {
         DestroyWindow(window);
     }
 }
@@ -376,11 +391,11 @@ ClientView::~ClientView() {
 void ClientView::SetFonts(const Fonts& fonts) {
     Impl& v = *impl_;
     v.fonts = fonts;
-    for (HWND window : {v.preset, v.host, v.port, v.tlsLabel, v.tls, v.connect, v.save, v.clear, v.state, v.send}) {
+    for (HWND window : {v.preset, v.host, v.port, v.tls, v.connect, v.save, v.clear, v.state, v.send}) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
     SendMessageW(v.command, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.mono), FALSE);
-    v.shownGeneration = -1;
+    v.shownDropped = -1;
 }
 
 std::vector<RECT> ClientView::Cards() const {
@@ -401,10 +416,7 @@ void ClientView::Layout(const RECT& area) {
     int width = area.right - area.left;
     int connectWidth = std::max(ui::ButtonWidth(v.connect), v.Px(104));
     // the label as wide as its words (SSL/TLS), then the switch
-    HDC labelDc = GetDC(v.tlsLabel);
-    int labelWidth = look::TextWidth(labelDc, v.fonts.text, gen::words::ClientTls) + v.Px(8);
-    ReleaseDC(v.tlsLabel, labelDc);
-    int tlsWidth = labelWidth + v.Px(80) + v.Px(12);
+    int tlsWidth = ui::CheckBoxWidth(v.tls) + v.Px(16);
     int presetWidth = v.Px(170), hostWidth = v.Px(140), portWidth = v.Px(56);
     int firstLine = presetWidth + v.Px(18) + hostWidth + v.Px(26) + portWidth + v.Px(20);
     bool twoLines = firstLine + tlsWidth + connectWidth > width;
@@ -428,8 +440,7 @@ void ClientView::Layout(const RECT& area) {
         middle = y + buttonHeight / 2;
         x = area.left;
     }
-    place(v.tlsLabel, x, middle - v.Px(9), labelWidth, v.Px(18));
-    place(v.tls, x + labelWidth, middle - v.Px(16), v.Px(80), v.Px(32));
+    place(v.tls, x, middle - v.Px(16), ui::CheckBoxWidth(v.tls), v.Px(32));
     x += tlsWidth;
     place(v.connect, x - ring, y, connectWidth, buttonHeight);
     // the state, with Save and Clear of the session at the right
@@ -458,9 +469,7 @@ void ClientView::Refresh() {
     Impl& v = *impl_;
     v.Theme();
     v.UpdateControls();
-    if (v.shownGeneration != g_client.generation) {
-        v.ShowSession();
-    }
+    v.ShowSession();
 }
 
 bool ClientView::Command(int id, int code) {
@@ -489,7 +498,7 @@ bool ClientView::Command(int id, int code) {
         case kClear:
             if (code == BN_CLICKED) {
                 g_client.transcript.clear();
-                g_client.generation++;
+                g_client.dropped++;
                 v.ShowSession();
             }
             return true;

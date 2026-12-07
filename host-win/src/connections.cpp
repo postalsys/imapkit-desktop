@@ -13,6 +13,8 @@ namespace {
 // a session as the sidecar describes it (the session event)
 struct Session {
     std::string id;
+    // what the shells call it, "IMAP 3" (the sidecar's title)
+    std::wstring title;
     std::wstring kind = L"imap";
     long long number = 0;
     std::wstring user;
@@ -22,44 +24,39 @@ struct Session {
     std::wstring address;
     std::string started;
     bool closed = false;
-
-    std::wstring Title() const {
-        std::wstring upper = kind;
-        std::transform(upper.begin(), upper.end(), upper.begin(), towupper);
-        return upper + L" " + std::to_wstring(number);
-    }
 };
 
-// a session's name from its id: "imap-3" is "IMAP 3", like Session::Title()
-std::wstring SessionTitle(const std::string& id) {
-    size_t dash = id.rfind('-');
-    if (dash == std::string::npos) {
-        return Widen(id);
-    }
-    std::wstring kind = Widen(id.substr(0, dash));
-    std::transform(kind.begin(), kind.end(), kind.begin(), towupper);
-    return kind + L" " + Widen(id.substr(dash + 1));
-}
 
 // a line of the protocol log
 struct Line {
     std::string session;
+    // the session's name, "IMAP 3"
+    std::wstring title;
     // in (from the client), out (from the server) or ui (a change made in the app)
     std::string direction;
     std::wstring text;
-    std::string time;
+    // the text in lower case for the filter, and the local time, made once when the line comes
+    std::wstring lower;
+    std::wstring clock;
+    // the line's number since the app started: the log appends the lines after the last one it shows
+    long long seq = 0;
 };
 
-// at most this many lines, the oldest go first
+// past this many lines the oldest go, in a batch down to the second number
 constexpr size_t kMaxLines = 20000;
+constexpr size_t kKeptLines = 18000;
 // the log shows the last this many of the lines it would show
 constexpr size_t kShownLines = 5000;
 
 struct Store {
     std::vector<Session> sessions;
     std::deque<Line> lines;
-    // changes once the lines changed, for a view that shows them
-    int generation = 0;
+    // the number of the next line
+    long long nextSeq = 0;
+    // changes when lines went away (trimmed, cleared): a view then shows the log anew
+    int dropped = 0;
+    // changes when the sessions changed, for the list
+    int sessionsGeneration = 0;
     // the view to tell, at most ten times a second: a busy client sends thousands of lines
     ConnectionsView* view = nullptr;
     UINT_PTR timer = 0;
@@ -96,15 +93,9 @@ std::vector<const Session*> Ordered() {
 
 // "2026-12-07T11:05:00.123Z" in local time: 13:05:00.123, or 13:05:00 without the milliseconds
 std::wstring ClockTime(const std::string& iso, bool milliseconds) {
-    int year, month, day, hour, minute, second, millis = 0;
-    if (sscanf_s(iso.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millis) < 6) {
-        return L"";
-    }
-    SYSTEMTIME utc = {static_cast<WORD>(year), static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
-                      static_cast<WORD>(second), static_cast<WORD>(millis)};
     SYSTEMTIME local;
-    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
-        local = utc;
+    if (!IsoToLocal(iso, local)) {
+        return L"";
     }
     wchar_t buffer[32];
     if (milliseconds) {
@@ -123,65 +114,14 @@ std::wstring Who(const Line& line) {
 std::wstring LogText(const std::vector<const Line*>& lines, bool dataOnly) {
     std::wstring text;
     for (const Line* line : lines) {
-        text += dataOnly ? line->text : ClockTime(line->time, true) + L" " + Who(*line) + L" " + line->text;
+        text += dataOnly ? line->text : line->clock + L" " + Who(*line) + L" " + line->text;
         text += L"\r\n";
     }
     return text;
 }
 
-// a part of an RTF document: its words with the characters RTF gives a meaning escaped
-std::string Rtf(const std::wstring& text) {
-    std::string out;
-    for (wchar_t c : text) {
-        if (c == L'\\' || c == L'{' || c == L'}') {
-            out += '\\';
-            out += static_cast<char>(c);
-        } else if (c < 0x80 && c >= 0x20) {
-            out += static_cast<char>(c);
-        } else if (c == L'\t') {
-            out += "\\tab ";
-        } else if (c >= 0x80) {
-            out += "\\u" + std::to_string(static_cast<short>(c)) + "?";
-        }
-    }
-    return out;
-}
 
-std::string RtfColor(COLORREF color) {
-    return "\\red" + std::to_string(GetRValue(color)) + "\\green" + std::to_string(GetGValue(color)) + "\\blue" + std::to_string(GetBValue(color)) + ";";
-}
 
-// the IMAP counters as one line: sessions, logins, commands with NO and BAD, the latency, the traffic
-std::wstring StatsLine(const json& stats) {
-    if (!stats.is_object()) {
-        return L"";
-    }
-    const json commands = stats.value("commands", json::object());
-    const json bytes = stats.value("bytes", json::object());
-    const json latency = stats.value("latency", json::object());
-    auto size = [](const json& value) {
-        double count = value.is_number() ? value.get<double>() : 0;
-        wchar_t buffer[32];
-        if (count < 1024) {
-            swprintf_s(buffer, L"%.0f bytes", count);
-        } else if (count < 1024 * 1024) {
-            swprintf_s(buffer, L"%.1f KB", count / 1024);
-        } else {
-            swprintf_s(buffer, L"%.1f MB", count / 1024 / 1024);
-        }
-        return std::wstring(buffer);
-    };
-    const wchar_t* dot = L"  \u00B7  ";
-    std::wstring line = Plural(stats.value("sessions", 0LL), L"session") + dot + Plural(stats.value("logins", 0LL), L"login") + dot +
-                        Plural(commands.value("total", 0LL), L"command") + L" (" + std::to_wstring(commands.value("NO", 0LL)) + L" NO, " +
-                        std::to_wstring(commands.value("BAD", 0LL)) + L" BAD)";
-    if (latency.contains("p95") && latency["p95"].is_number()) {
-        wchar_t buffer[32];
-        swprintf_s(buffer, L"p95 %.2f ms", latency["p95"].get<double>());
-        line += dot + std::wstring(buffer);
-    }
-    return line + dot + L"in " + size(bytes.value("in", json(0))) + L", out " + size(bytes.value("out", json(0)));
-}
 
 // sizes at 96 DPI
 constexpr int kStatsEvery = 2000;
@@ -225,6 +165,7 @@ void ConnectionsSession(const json& data) {
             target = JsonText(data, key);
         }
     };
+    text("title", session.title);
     text("kind", session.kind);
     text("user", session.user);
     text("state", session.state);
@@ -240,6 +181,7 @@ void ConnectionsSession(const json& data) {
         session.started = data["started"].get<std::string>();
     }
     session.closed = JsonString(data, "type") == "close";
+    g_store.sessionsGeneration++;
     Changed();
 }
 
@@ -250,7 +192,8 @@ void ConnectionsTrace(const json& data) {
         return;
     }
     std::string direction = JsonString(data, "direction");
-    std::string time = JsonString(data, "time");
+    std::wstring clock = ClockTime(JsonString(data, "time"), true);
+    std::wstring title = JsonText(data, "title");
     // a chunk may hold several lines, CRLF or a bare LF or CR between them
     size_t start = 0;
     while (start < text.size()) {
@@ -259,14 +202,16 @@ void ConnectionsTrace(const json& data) {
             end = text.size();
         }
         if (end > start) {
-            g_store.lines.push_back({id, direction.empty() ? "out" : direction, text.substr(start, end - start), time});
+            std::wstring part = text.substr(start, end - start), lower = part;
+            std::transform(lower.begin(), lower.end(), lower.begin(), towlower);
+            g_store.lines.push_back({id, title.empty() ? Widen(id) : title, direction.empty() ? "out" : direction, part, lower, clock, g_store.nextSeq++});
         }
         start = end + 1;
     }
-    while (g_store.lines.size() > kMaxLines) {
-        g_store.lines.pop_front();
+    if (g_store.lines.size() > kMaxLines) {
+        g_store.lines.erase(g_store.lines.begin(), g_store.lines.begin() + static_cast<std::ptrdiff_t>(g_store.lines.size() - kKeptLines));
+        g_store.dropped++;
     }
-    g_store.generation++;
     Changed();
 }
 
@@ -277,9 +222,14 @@ struct ConnectionsView::Impl {
     std::vector<HWND> sessionButtons, logButtons;
     RECT listCard = {}, logCard = {};
     std::vector<std::string> rows;
-    int shownGeneration = -1;
+    // what the log shows: the number of the last line, how many, for which filter, scope and drop of lines
+    long long shownSeq = -1;
+    size_t shownCount = 0;
+    int shownDropped = -1;
+    int listedGeneration = -1;
     std::wstring shownFilter;
     std::string shownScope;
+    UINT_PTR filterTimer = 0;
     bool filling = false;
     UINT_PTR statsTimer = 0;
 
@@ -303,56 +253,83 @@ struct ConnectionsView::Impl {
     bool AllSessions() const { return SendMessageW(scope, CB_GETCURSEL, 0, 0) != 0; }
 
     // the lines the log shows: of the selected session or all, matching the filter
-    std::vector<const Line*> Shown() const {
-        std::string session = AllSessions() ? std::string() : Selected();
+    // (after the line numbered `after`)
+    std::vector<const Line*> Shown(long long after = -1) const {
+        bool all = AllSessions();
+        std::string session = all ? std::string() : Selected();
         std::wstring needle = GetWindowString(filter);
         std::transform(needle.begin(), needle.end(), needle.begin(), towlower);
         std::vector<const Line*> shown;
         for (const Line& line : g_store.lines) {
-            if (!AllSessions() && line.session != session) {
+            if (line.seq <= after || (!all && line.session != session) || (!needle.empty() && line.lower.find(needle) == std::wstring::npos)) {
                 continue;
-            }
-            if (!needle.empty()) {
-                std::wstring lower = line.text;
-                std::transform(lower.begin(), lower.end(), lower.begin(), towlower);
-                if (lower.find(needle) == std::wstring::npos) {
-                    continue;
-                }
             }
             shown.push_back(&line);
         }
         return shown;
     }
 
-    void ShowLog() {
-        shownGeneration = g_store.generation;
-        std::vector<const Line*> lines = Shown();
-        if (lines.size() > kShownLines) {
-            lines.erase(lines.begin(), lines.end() - kShownLines);
-        }
+    // the RTF of lines: the prefix (time, session, C: or S:) dim, wrapped lines indented to where the text starts
+    std::string LogRtf(const std::vector<const Line*>& lines, bool whole) const {
         COLORREF quiet = look::Color(look::Role::GrayText), client = look::Color(look::Role::Accent), server = look::Color(look::Role::Text);
-        std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}{\\f1\\fmodern Consolas;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(client) +
-                          RtfColor(server) + "}\\f0\\fs18 ";
         bool all = AllSessions();
+        // the prefix has the same width on every line: the clock, the session's name in 8, C: or S:
+        std::wstring sample = L"00:00:00.000 " + std::wstring(all ? 9 : 0, L' ') + L"C: ";
+        HDC dc = GetDC(log);
+        int indent = look::TextWidth(dc, fonts.mono, sample) * 1440 / static_cast<int>(fonts.dpi);
+        ReleaseDC(log, dc);
+        std::string rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fmodern Cascadia Mono;}}{\\colortbl;" + RtfColor(quiet) + RtfColor(client) + RtfColor(server) +
+                          "}\\f0\\fs18\\li" + std::to_string(indent) + "\\fi-" + std::to_string(indent) + " ";
+        // the lines with a paragraph mark between them: the document's own last mark ends the last one, and lines added
+        // at the end start with a mark of their own
+        bool first = whole;
         for (const Line* line : lines) {
-            std::wstring prefix = ClockTime(line->time, true);
+            rtf += first ? "" : "\\par\n";
+            first = false;
+            std::wstring prefix = line->clock;
             if (all) {
-                // the session's name as the list says it: "IMAP 3" for imap-3
-                std::wstring session = SessionTitle(line->session);
+                std::wstring session = line->title;
                 session.resize(std::max<size_t>(session.size(), 8), L' ');
                 prefix += L" " + session;
             }
             prefix += L" " + Who(*line) + L" ";
             int color = line->direction == "in" ? 2 : line->direction == "out" ? 3 : 1;
-            rtf += "\\cf1 " + Rtf(prefix) + "\\cf" + std::to_string(color) + " " + Rtf(line->text) + "\\par\n";
+            rtf += "\\cf1 " + Rtf(prefix) + "\\cf" + std::to_string(color) + " " + Rtf(line->text);
         }
-        if (lines.empty()) {
-            rtf += "\\cf1 " + Rtf(L"No traffic yet.") + "\\par\n";
+        if (whole && lines.empty()) {
+            rtf += "\\cf1 " + Rtf(L"No traffic yet.");
         }
-        rtf += "}";
-        ShowRtf(log, rtf);
+        return rtf + "}";
+    }
+
+    // the log anew: after a change of the filter, the scope or the look, or when lines went away
+    void ShowLog() {
+        std::vector<const Line*> lines = Shown();
+        if (lines.size() > kShownLines) {
+            lines.erase(lines.begin(), lines.end() - kShownLines);
+        }
+        ShowRtf(log, LogRtf(lines, true));
+        shownSeq = g_store.nextSeq - 1;
+        shownCount = lines.size();
+        shownDropped = g_store.dropped;
         shownFilter = GetWindowString(filter);
         shownScope = AllSessions() ? "" : Selected();
+    }
+
+    // only the lines that came since the last ones shown, at the end
+    void AppendLog() {
+        std::vector<const Line*> lines = Shown(shownSeq);
+        shownSeq = g_store.nextSeq - 1;
+        if (lines.empty()) {
+            return;
+        }
+        if (shownCount == 0 || shownCount + lines.size() > kShownLines + 1000) {
+            // the placeholder goes, or the log keeps its last lines: shown anew
+            ShowLog();
+            return;
+        }
+        shownCount += lines.size();
+        AppendRtf(log, LogRtf(lines, false));
     }
 
     void UpdateButtons() {
@@ -371,7 +348,7 @@ struct ConnectionsView::Impl {
         rows.clear();
         int index = 0;
         for (const Session* session : ordered) {
-            std::wstring cells[] = {session->Title(), session->user, session->closed ? L"Closed" : session->state, session->mailbox, session->secure ? L"TLS" : L"",
+            std::wstring cells[] = {session->title, session->user, session->closed ? L"Closed" : session->state, session->mailbox, session->secure ? L"TLS" : L"",
                                     session->address, ClockTime(session->started, false)};
             LVITEMW item = {LVIF_TEXT};
             item.iItem = index;
@@ -401,23 +378,18 @@ struct ConnectionsView::Impl {
             return;
         }
         themedCard = look::Color(look::Role::Card);
-        SetWindowTheme(list, dark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
-        if (HWND header = ListView_GetHeader(list)) {
-            SetWindowTheme(header, dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
-        }
+        look::ThemeList(list);
         COLORREF back = look::Color(look::Role::Card);
-        ListView_SetBkColor(list, back);
-        ListView_SetTextBkColor(list, back);
-        ListView_SetTextColor(list, look::Color(look::Role::Text));
         SendMessageW(log, EM_SETBKGNDCOLOR, 0, back);
         SetWindowTheme(log, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
-        shownGeneration = -1;
+        // the log's colors are in its words: shown anew
+        shownDropped = -1;
     }
 
     void RefreshStats() {
         TheSidecar().Call("stats", json::object(), [](const json& result, const std::string& error) {
             if (g_store.view && error.empty()) {
-                g_store.view->impl_->SetCounters(L"IMAP: " + (result.is_object() ? StatsLine(result) : std::wstring(L"not running")));
+                g_store.view->impl_->SetCounters(result.is_object() ? JsonText(result, "line") : std::wstring(L"IMAP: not running"));
             }
         });
     }
@@ -488,6 +460,9 @@ ConnectionsView::~ConnectionsView() {
         g_store.view = nullptr;
     }
     KillTimer(nullptr, v.statsTimer);
+    if (v.filterTimer) {
+        KillTimer(nullptr, v.filterTimer);
+    }
     for (HWND window : {v.counters, v.heading, v.list, v.log, v.scope, v.filter}) {
         DestroyWindow(window);
     }
@@ -512,7 +487,7 @@ void ConnectionsView::SetFonts(const Fonts& fonts) {
     for (HWND window : v.logButtons) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
-    v.shownGeneration = -1;
+    v.shownDropped = -1;
 }
 
 std::vector<RECT> ConnectionsView::Cards() const {
@@ -584,20 +559,32 @@ void ConnectionsView::Layout(const RECT& area) {
 void ConnectionsView::Refresh() {
     Impl& v = *impl_;
     v.Theme();
-    v.FillList();
-    if (v.shownGeneration != g_store.generation) {
-        // the counters follow the traffic
-        v.RefreshStats();
+    // the list only when the sessions changed; the counters come with the timer
+    if (v.listedGeneration != g_store.sessionsGeneration) {
+        v.listedGeneration = g_store.sessionsGeneration;
+        v.FillList();
     }
-    if (v.shownGeneration != g_store.generation || v.shownFilter != GetWindowString(v.filter) || v.shownScope != (v.AllSessions() ? "" : v.Selected())) {
+    if (v.shownDropped != g_store.dropped || v.shownFilter != GetWindowString(v.filter) || v.shownScope != (v.AllSessions() ? "" : v.Selected())) {
         v.ShowLog();
+    } else {
+        v.AppendLog();
     }
 }
 
 bool ConnectionsView::Command(int id, int code) {
     Impl& v = *impl_;
     if (id == kFilter && code == EN_CHANGE) {
-        v.ShowLog();
+        // the log follows the typing once it pauses
+        if (v.filterTimer) {
+            KillTimer(nullptr, v.filterTimer);
+        }
+        v.filterTimer = SetTimer(nullptr, 0, 150, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            KillTimer(nullptr, timer);
+            if (g_store.view) {
+                g_store.view->impl_->filterTimer = 0;
+                g_store.view->impl_->ShowLog();
+            }
+        });
         return true;
     }
     if (id == kScope && code == CBN_SELCHANGE) {
@@ -611,6 +598,7 @@ bool ConnectionsView::Command(int id, int code) {
     switch (id) {
         case kClearClosed:
             std::erase_if(g_store.sessions, [](const Session& s) { return s.closed; });
+            g_store.sessionsGeneration++;
             Changed();
             return true;
         case kDisconnect:
@@ -628,7 +616,7 @@ bool ConnectionsView::Command(int id, int code) {
             }
             json values = {{"data", "* OK [ALERT] Server maintenance in 5 minutes"}};
             std::string sessionId = session->id;
-            if (EditDialog(MainWindow(), L"Send raw data to " + session->Title(), {{L"The line goes to the client as it is, the server adds CRLF.", "data", {}}}, values,
+            if (EditDialog(MainWindow(), L"Send raw data to " + session->title, {{L"The line goes to the client as it is, the server adds CRLF.", "data", {}}}, values,
                            [](const json& value) { return JsonText(value, "data").empty() ? std::wstring(L"Enter the line to send.") : std::wstring(); })) {
                 TheSidecar().Call("inject", {{"id", sessionId}, {"data", values.value("data", "")}}, [](const json&, const std::string& error) {
                     if (!error.empty()) {
@@ -652,7 +640,7 @@ bool ConnectionsView::Command(int id, int code) {
         case kClear: {
             std::string only = v.AllSessions() ? std::string() : v.Selected();
             std::erase_if(g_store.lines, [&](const Line& line) { return only.empty() || line.session == only; });
-            g_store.generation++;
+            g_store.dropped++;
             Changed();
             return true;
         }

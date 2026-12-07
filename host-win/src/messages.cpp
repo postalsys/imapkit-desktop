@@ -35,36 +35,12 @@ struct Mailbox {
     std::wstring name;
     std::string parent;
     long long unseen = 0;
-    std::string specialUse;
     bool selectable = true;
     bool canRename = false;
     bool canDelete = false;
+    // the sidecar's: the depth in the tree, the name of its icon in shell/icons
     int depth = 0;
-
-    // the icon of shell/icons for the mailbox: by its special use, the Inbox by its path
-    const char* Icon() const {
-        std::string upper = path;
-        std::transform(upper.begin(), upper.end(), upper.begin(), [](char c) { return static_cast<char>(toupper(static_cast<unsigned char>(c))); });
-        if (upper == "INBOX") {
-            return "mail_inbox";
-        }
-        if (specialUse == "\\Sent") {
-            return "send";
-        }
-        if (specialUse == "\\Drafts") {
-            return "drafts";
-        }
-        if (specialUse == "\\Trash") {
-            return "delete";
-        }
-        if (specialUse == "\\Junk") {
-            return "mail_prohibited";
-        }
-        if (specialUse == "\\Archive" || specialUse == "\\All") {
-            return "archive";
-        }
-        return "folder";
-    }
+    std::string icon = "folder";
 };
 
 // a message of the sidecar's messages method, a row of the list
@@ -72,6 +48,8 @@ struct Summary {
     long long uid = 0;
     long long size = 0;
     std::wstring from, fromName, to, subject;
+    // the file name of Save as .eml
+    std::wstring emlName;
     std::string received;
     bool hasAttachments = false;
     bool seen = false;
@@ -79,6 +57,9 @@ struct Summary {
 
     std::wstring Sender() const { return fromName.empty() ? from : fromName; }
 };
+
+// what the reading pane shows: the message, the way IMAP describes it, or its source
+enum class ReaderView { Message, Structure, Source };
 
 enum class SortKey { Date, Sender, Subject, Size, Flagged, Unread };
 
@@ -99,16 +80,6 @@ std::wstring Lower(std::wstring text) {
     return text;
 }
 
-// "2026-12-07T11:05:00.000Z" in local time
-bool LocalTime(const std::string& iso, SYSTEMTIME& local) {
-    int year, month, day, hour, minute, second;
-    if (sscanf_s(iso.c_str(), "%d-%d-%dT%d:%d:%d", &year, &month, &day, &hour, &minute, &second) != 6) {
-        return false;
-    }
-    SYSTEMTIME utc = {static_cast<WORD>(year), static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
-                      static_cast<WORD>(second), 0};
-    return SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local) != FALSE;
-}
 
 std::wstring Format(const SYSTEMTIME& time, bool date, DWORD flags) {
     wchar_t buffer[80] = L"";
@@ -123,7 +94,7 @@ std::wstring Format(const SYSTEMTIME& time, bool date, DWORD flags) {
 // the date of a row: the time for today, Yesterday, then the short date
 std::wstring ListDate(const std::string& iso) {
     SYSTEMTIME local, now;
-    if (!LocalTime(iso, local)) {
+    if (!IsoToLocal(iso, local)) {
         return L"";
     }
     GetLocalTime(&now);
@@ -147,43 +118,14 @@ std::wstring ListDate(const std::string& iso) {
 // the date of the header, with the time
 std::wstring HeaderDate(const std::string& iso) {
     SYSTEMTIME local;
-    return LocalTime(iso, local) ? Format(local, true, DATE_LONGDATE) + L" " + Format(local, false, TIME_NOSECONDS) : L"";
+    return IsoToLocal(iso, local) ? Format(local, true, DATE_LONGDATE) + L" " + Format(local, false, TIME_NOSECONDS) : L"";
 }
 
-std::wstring SizeText(long long bytes) {
-    wchar_t buffer[32];
-    if (bytes < 1000) {
-        swprintf_s(buffer, L"%lld bytes", bytes);
-    } else if (bytes < 1000 * 1000) {
-        swprintf_s(buffer, L"%lld KB", (bytes + 500) / 1000);
-    } else {
-        swprintf_s(buffer, L"%.1f MB", bytes / 1e6);
-    }
-    return buffer;
-}
 
-// a sender or recipient split into its display name and address: "Name" <a@b> is (Name, a@b)
-std::pair<std::wstring, std::wstring> SplitAddress(std::wstring text) {
-    size_t open = text.rfind(L'<'), close = text.rfind(L'>');
-    if (open == std::wstring::npos || close == std::wstring::npos || open > close) {
-        return {L"", text};
-    }
-    std::wstring name = text.substr(0, open);
-    name.erase(std::remove(name.begin(), name.end(), L'"'), name.end());
-    name.erase(0, name.find_first_not_of(L' '));
-    name.erase(name.find_last_not_of(L' ') + 1);
-    return {name, text.substr(open + 1, close - open - 1)};
-}
 
-// addresses as a header shows them: without the quotes around display names
-std::wstring DisplayAddresses(std::wstring text) {
-    text.erase(std::remove(text.begin(), text.end(), L'"'), text.end());
-    return text;
-}
 
 // the initials of a sender: the first letters of the first two words of the name, or of the address
-std::wstring Initials(const std::wstring& from) {
-    auto [name, address] = SplitAddress(from);
+std::wstring Initials(const std::wstring& name, const std::wstring& address) {
     std::wstring initials;
     bool start = true;
     for (wchar_t c : name) {
@@ -202,22 +144,7 @@ std::wstring Initials(const std::wstring& from) {
     return initials.empty() ? L"?" : initials;
 }
 
-// a file name for a message saved as .eml: its subject without the characters a file name can not have
-std::wstring EmlName(const std::wstring& subject) {
-    std::wstring name;
-    for (wchar_t c : subject) {
-        name += (wcschr(L"/\\:*?\"<>|", c) || c < 32) ? L' ' : c;
-    }
-    name.erase(0, name.find_first_not_of(L' '));
-    name.erase(name.find_last_not_of(L' ') + 1);
-    return name.empty() ? L"message" : name.substr(0, 120);
-}
 
-// the address a test account writes from: its user name when that is an address, else the name at imapkit.local
-std::wstring AccountAddress(const std::string& user) {
-    std::wstring name = Widen(user.empty() ? "testuser" : user);
-    return name.find(L'@') != std::wstring::npos ? name : name + L"@imapkit.local";
-}
 
 const wchar_t* kEmlFilter = L"Email messages (*.eml)\0*.eml\0All files (*.*)\0*.*\0";
 
@@ -253,7 +180,8 @@ struct MessagesView::Impl {
     HWND views[3] = {}, inner[3] = {};
     HWND copyList = nullptr, copyIcon = nullptr, parts = nullptr, headers = nullptr, bodystructure = nullptr;
     // what the pane shows: 0 the message, 1 its structure, 2 its source; and which of the structure
-    int view = 0, innerView = 0;
+    ReaderView view = ReaderView::Message;
+    int innerView = 0;
     // whether Copy BODYSTRUCTURE shows its words (else its icon), as the pane's width allows
     bool copyWords = true;
     // the structure and the source of the open message, once loaded (their uid, -1 before)
@@ -266,6 +194,17 @@ struct MessagesView::Impl {
     int toolbarTop = 0;
 
     std::vector<std::string> accounts;
+    json accountList = json::array();
+
+    // the open account as the sidecar describes it: address, draftsPath, trashPath
+    json Account() const {
+        for (const json& item : accountList) {
+            if (JsonString(item, "user") == g_place.account) {
+                return item;
+            }
+        }
+        return json::object();
+    }
     std::vector<Mailbox> mailboxes;
     // the rows of the folder list: an index into mailboxes, -1 for the Outbox, -2 for a heading
     std::vector<int> folderRows;
@@ -317,6 +256,7 @@ struct MessagesView::Impl {
             }
             Impl& v = *g_view->impl_;
             v.accounts.clear();
+            v.accountList = result;
             SendMessageW(v.account, CB_RESETCONTENT, 0, 0);
             for (const json& item : result) {
                 v.accounts.push_back(JsonString(item, "user"));
@@ -364,13 +304,13 @@ struct MessagesView::Impl {
                 mailbox.name = JsonText(item, "name");
                 mailbox.parent = JsonString(item, "parent");
                 mailbox.unseen = item.value("unseen", 0LL);
-                mailbox.specialUse = JsonString(item, "specialUse");
                 mailbox.selectable = item.value("selectable", true);
                 mailbox.canRename = item.value("canRename", false);
                 mailbox.canDelete = item.value("canDelete", false);
+                mailbox.depth = item.value("depth", 0);
+                mailbox.icon = item.value("icon", std::string("folder"));
                 v.mailboxes.push_back(mailbox);
             }
-            v.OrderMailboxes();
             // the open folder went away (deleted, or renamed by a client): back to the Inbox
             if (!v.IsOutbox() && !v.Current()) {
                 v.OpenFolder("INBOX");
@@ -379,22 +319,6 @@ struct MessagesView::Impl {
         });
     }
 
-    // the mailboxes as a tree in the sidecar's order, each under its parent with its depth
-    void OrderMailboxes() {
-        std::vector<Mailbox> ordered;
-        std::function<void(const std::string&, int)> add = [&](const std::string& parentPath, int depth) {
-            for (Mailbox& mailbox : mailboxes) {
-                bool hasParent = std::any_of(mailboxes.begin(), mailboxes.end(), [&](const Mailbox& m) { return m.path == mailbox.parent && m.path != mailbox.path; });
-                if ((parentPath.empty() && !hasParent) || (!parentPath.empty() && mailbox.parent == parentPath && mailbox.path != parentPath)) {
-                    mailbox.depth = depth;
-                    ordered.push_back(mailbox);
-                    add(mailbox.path, depth + 1);
-                }
-            }
-        };
-        add("", 0);
-        mailboxes = std::move(ordered);
-    }
 
     void LoadOutbox() {
         TheSidecar().Call("outboxStatus", json::object(), [](const json& result, const std::string& error) {
@@ -498,6 +422,7 @@ struct MessagesView::Impl {
                     s.fromName = JsonText(item, "fromName");
                     s.to = JsonText(item, "to");
                     s.subject = JsonText(item, "subject");
+                    s.emlName = JsonText(item, "emlName");
                     s.received = JsonString(item, "received");
                     s.hasAttachments = item.value("hasAttachments", false);
                     for (const json& flag : item.value("flags", json::array())) {
@@ -606,7 +531,7 @@ struct MessagesView::Impl {
         for (size_t i = 0; i < rows.size(); i++) {
             const Summary& s = rows[i];
             // what screen readers read of a row
-            std::wstring text = (s.subject.empty() ? L"(no subject)" : s.subject) + L", from " + s.Sender() + L", " + ListDate(s.received) +
+            std::wstring text = (s.subject.empty() ? gen::words::NoSubject : s.subject) + L", from " + s.Sender() + L", " + ListDate(s.received) +
                                 (s.seen ? L"" : L", unread") + (s.flagged ? L", flagged" : L"") + (s.hasAttachments ? L", has attachments" : L"");
             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
             if (std::find(keep.begin(), keep.end(), s.uid) != keep.end()) {
@@ -633,7 +558,7 @@ struct MessagesView::Impl {
         if (!all.empty()) {
             return L"No messages match “" + GetWindowString(search) + L"”.";
         }
-        return IsOutbox() ? L"No mail sent yet. Mail that clients send after logging in shows here." : L"No messages. Drop .eml files here to import them.";
+        return IsOutbox() ? gen::words::OutboxEmpty : gen::words::MessagesEmpty;
     }
 
     // one message selected opens it in the reading pane, marked as read
@@ -755,22 +680,23 @@ struct MessagesView::Impl {
         bool drafts = false;
         if (!IsOutbox()) {
             const Mailbox* mailbox = Current();
+            std::string draftsPath = JsonString(Account(), "draftsPath");
             if (!mailbox || !mailbox->selectable) {
                 mailbox = nullptr;
                 for (const Mailbox& m : mailboxes) {
-                    if (m.specialUse == "\\Drafts") {
+                    if (m.path == draftsPath) {
                         mailbox = &m;
                     }
                 }
             }
             path = mailbox ? mailbox->path : "INBOX";
             name = mailbox ? mailbox->name : L"Inbox";
-            drafts = mailbox && mailbox->specialUse == "\\Drafts";
+            drafts = mailbox && !draftsPath.empty() && mailbox->path == draftsPath;
         }
-        json values = {{"from", Narrow(AccountAddress(g_place.account))}};
+        json values = {{"from", JsonString(Account(), "address")}};
         bool ok = EditDialog(MainWindow(), L"New message in " + name,
                              {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message", "text", {}, true}}, values,
-                             [](const json&) { return std::wstring(); }, L"Add message", 560, L"The message is added to the folder as it is, nothing is sent.");
+                             [](const json&) { return std::wstring(); }, L"Add message", 560, gen::words::ComposeNote);
         if (!ok) {
             return;
         }
@@ -799,7 +725,7 @@ struct MessagesView::Impl {
         if (selected.size() != 1) {
             return;
         }
-        std::wstring file = SaveFileDialog(MainWindow(), L"Save as .eml", kEmlFilter, L"eml", EmlName(selected[0]->subject));
+        std::wstring file = SaveFileDialog(MainWindow(), gen::words::SaveEml, kEmlFilter, L"eml", selected[0]->emlName);
         if (!file.empty()) {
             Call("saveMessage", {{"path", g_place.path}, {"uid", selected[0]->uid}, {"file", Narrow(file)}});
         }
@@ -870,7 +796,7 @@ struct MessagesView::Impl {
         }
         int chosen = PopUp(menu, at);
         if (chosen == kEmptyOutbox) {
-            if (Confirm(L"Empty the Outbox?", L"Every message mail clients sent is deleted.", L"Empty Outbox")) {
+            if (Confirm(gen::words::EmptyOutboxTitle, gen::words::EmptyOutboxText, gen::words::EmptyOutboxAction)) {
                 TheSidecar().Call("emptyOutbox", json::object(), [](const json&, const std::string& error) {
                     if (!error.empty()) {
                         ReportError(error);
@@ -896,8 +822,7 @@ struct MessagesView::Impl {
                 RenameFolder(mailbox);
                 break;
             case kDeleteFolder:
-                if (Confirm(L"Delete the folder “" + mailbox.name + L"”?", L"Every message in it is deleted too. Clients that have it open are told it went away.",
-                            L"Delete")) {
+                if (Confirm(Words(gen::words::DeleteFolderTitle, {{L"{name}", mailbox.name}}), gen::words::DeleteFolderText, gen::words::DeleteAction)) {
                     Call("deleteMailbox", {{"path", mailbox.path}});
                 }
                 break;
@@ -933,7 +858,8 @@ struct MessagesView::Impl {
         bool anyFlagged = std::any_of(selected.begin(), selected.end(), [](const Summary* s) { return s->flagged; });
         bool one = selected.size() == 1;
         const Mailbox* mailbox = Current();
-        bool forGood = IsOutbox() || (mailbox && mailbox->specialUse == "\\Trash");
+        std::string trashPath = JsonString(Account(), "trashPath");
+        bool forGood = IsOutbox() || (mailbox && !trashPath.empty() && mailbox->path == trashPath);
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | (anyUnread ? 0 : MF_GRAYED), kMarkRead, L"Mark as &read\tCtrl+Q");
         AppendMenuW(menu, MF_STRING | (anyRead ? 0 : MF_GRAYED), kMarkUnread, L"Mark as &unread\tCtrl+U");
@@ -942,7 +868,7 @@ struct MessagesView::Impl {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(MoveMenu()), IsOutbox() ? L"De&liver to" : L"&Move to");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kSaveEml, L"&Save as .eml…");
+        AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kSaveEml, (std::wstring(L"&") + gen::words::SaveEml + L"…").c_str());
         AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kStructure, L"Show s&tructure");
         AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kSource, L"Show s&ource");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -966,10 +892,10 @@ struct MessagesView::Impl {
                 SaveSelected();
                 break;
             case kSource:
-                SetView(2);
+                SetView(ReaderView::Source);
                 break;
             case kStructure:
-                SetView(1);
+                SetView(ReaderView::Structure);
                 break;
             case kDeleteIt:
                 DeleteSelected();
@@ -1004,7 +930,7 @@ struct MessagesView::Impl {
 
     void UpdateSortTitle() {
         const wchar_t* names[] = {L"Date", L"Sender", L"Subject", L"Size", L"Flagged", L"Unread"};
-        std::wstring text = std::wstring(L"By ") + Lower(names[static_cast<int>(g_place.sort)]) + (g_place.ascending ? L" ↑" : L" ↓");
+        std::wstring text = Words(gen::words::SortBy, {{L"{key}", Lower(names[static_cast<int>(g_place.sort)])}}) + (g_place.ascending ? L" ↑" : L" ↓");
         SetWindowTextW(sort, text.c_str());
     }
 
@@ -1015,7 +941,7 @@ struct MessagesView::Impl {
         shownPath.clear();
         message = json();
         structureUid = sourceUid = -1;
-        SetWindowTextW(empty, count > 1 ? (std::to_wstring(count) + L" messages selected").c_str() : L"No message selected");
+        SetWindowTextW(empty, count > 1 ? (std::to_wstring(count) + L" messages selected").c_str() : gen::words::NoMessageSelected);
         Arrange();
         preview.Clear();
     }
@@ -1045,19 +971,27 @@ struct MessagesView::Impl {
     void Show(const json& shown, bool remoteImages) {
         message = shown;
         remoteShown = remoteImages;
-        std::wstring fromText = JsonText(shown, "from");
-        auto [name, mail] = SplitAddress(fromText);
         // the sender's name, its address after it in the quiet color
+        std::wstring name = JsonText(shown, "fromName"), mail = JsonText(shown, "fromAddress");
         SetWindowTextW(from, name.empty() ? (mail.empty() ? L"(no sender)" : mail.c_str()) : name.c_str());
         SetWindowTextW(address, name.empty() ? L"" : mail.c_str());
-        initials = Initials(fromText);
+        initials = Initials(name, mail);
         std::wstring subjectText = JsonText(shown, "subject");
-        SetWindowTextW(subject, subjectText.empty() ? L"(no subject)" : subjectText.c_str());
+        SetWindowTextW(subject, subjectText.empty() ? gen::words::NoSubject : subjectText.c_str());
         std::wstring lines;
-        auto line = [&](const wchar_t* label, const std::wstring& value) { lines += (lines.empty() ? L"" : L"\r\n") + std::wstring(label) + L": " + value; };
-        std::wstring to = DisplayAddresses(JsonText(shown, "to"));
+        auto line = [&](const std::wstring& label, const std::wstring& value) { lines += (lines.empty() ? L"" : L"\r\n") + label + L": " + value; };
+        // the recipients as the sidecar lists them: Name <address>, or the address
+        auto people = [](const json& list) {
+            std::wstring text;
+            for (const json& person : list.is_array() ? list : json::array()) {
+                std::wstring who = JsonText(person, "name"), at = JsonText(person, "address");
+                text += (text.empty() ? L"" : L", ") + (who.empty() ? at : at.empty() ? who : who + L" <" + at + L">");
+            }
+            return text;
+        };
+        std::wstring to = people(shown.value("toList", json::array()));
         line(L"To", to.empty() ? L"(none)" : to);
-        std::wstring cc = DisplayAddresses(JsonText(shown, "cc"));
+        std::wstring cc = people(shown.value("ccList", json::array()));
         if (!cc.empty()) {
             line(L"Cc", cc);
         }
@@ -1065,20 +999,9 @@ struct MessagesView::Impl {
         if (!date.empty()) {
             line(L"Date", date);
         }
-        if (shown.contains("envelope") && shown["envelope"].is_object()) {
-            // the SMTP envelope: MAIL FROM and RCPT TO, where Bcc recipients are the only trace of them
-            const json& envelope = shown["envelope"];
-            std::wstring mailFrom = JsonText(envelope, "from");
-            std::wstring rcpt;
-            for (const json& recipient : envelope.value("to", json::array())) {
-                rcpt += (rcpt.empty() ? L"" : L", ") + JsonWords(recipient);
-            }
-            line(L"MAIL FROM", mailFrom.empty() ? L"<>" : mailFrom);
-            line(L"RCPT TO", rcpt.empty() ? L"none" : rcpt);
-            std::wstring user = JsonText(shown, "user");
-            if (!user.empty()) {
-                line(L"Logged in as", user);
-            }
+        // the Outbox: the SMTP envelope (MAIL FROM, RCPT TO with the Bcc recipients) and who logged in
+        for (const json& row : shown.value("details", json::array())) {
+            line(JsonText(row, "label"), JsonText(row, "value"));
         }
         SetWindowTextW(details, lines.c_str());
         for (HWND button : attachments) {
@@ -1099,12 +1022,12 @@ struct MessagesView::Impl {
 
     // ---- the switcher: Message, Structure, Source ----
 
-    void SetView(int index) {
+    void SetView(ReaderView index) {
         view = index;
         LoadView();
         Arrange();
         ShowDocument();
-        if (index == 1) {
+        if (index == ReaderView::Structure) {
             SetFocus(innerView == 2 ? bodystructure : innerView == 1 ? headers : parts);
         }
     }
@@ -1119,84 +1042,84 @@ struct MessagesView::Impl {
         if (!message.is_object()) {
             return;
         }
-        if (view == 0) {
+        if (view == ReaderView::Message) {
             preview.Show(JsonText(message, "previewHtml"), remoteShown);
-        } else if (view == 2 && sourceUid == shownUid) {
+        } else if (view == ReaderView::Source && sourceUid == shownUid) {
             preview.Show(sourceHtml);
-        } else if (view == 2) {
+        } else if (view == ReaderView::Source) {
             preview.Clear();
         }
     }
 
     // the structure or the source of the open message, when the pane shows it and it is not loaded yet
+    // the structure or the source of the open message, when the pane shows it and it is not loaded yet
     void LoadView() {
-        long long uid = shownUid;
-        std::string path = shownPath;
-        if (uid < 0) {
+        if (shownUid < 0) {
             return;
         }
-        auto current = [uid, path]() -> Impl* {
-            return g_view && g_view->impl_->shownUid == uid && g_view->impl_->shownPath == path ? g_view->impl_.get() : nullptr;
-        };
-        if (view == 1 && structureUid != uid) {
-            Call("messageStructure", {{"path", path}, {"uid", uid}}, [current, uid](const json& result, const std::string& error) {
-                Impl* v = current();
-                if (!v) {
-                    return;
-                }
-                if (!error.empty()) {
-                    ReportError(error);
-                    return;
-                }
-                v->structureUid = uid;
-                FillStructure(v->parts, v->headers, result);
-                SetWindowTextW(v->bodystructure, JsonText(result, "bodystructure").c_str());
-                v->Arrange();
+        if (view == ReaderView::Structure && structureUid != shownUid) {
+            LoadForMessage("messageStructure", [](Impl& v, long long uid, const json& result) {
+                v.structureUid = uid;
+                FillStructure(v.parts, v.headers, result);
+                SetWindowTextW(v.bodystructure, JsonText(result, "bodystructure").c_str());
+                v.Arrange();
             });
         }
-        if (view == 2 && sourceUid != uid) {
-            Call("messageSource", {{"path", path}, {"uid", uid}}, [current, uid](const json& result, const std::string& error) {
-                Impl* v = current();
-                if (!v) {
-                    return;
-                }
-                if (!error.empty()) {
-                    ReportError(error);
-                    return;
-                }
-                v->sourceUid = uid;
-                v->sourceHtml = JsonText(result, "sourceHtml");
-                v->ShowDocument();
+        if (view == ReaderView::Source && sourceUid != shownUid) {
+            LoadForMessage("messageSource", [](Impl& v, long long uid, const json& result) {
+                v.sourceUid = uid;
+                v.sourceHtml = JsonText(result, "sourceHtml");
+                v.ShowDocument();
             });
         }
+    }
+
+    // a request about the open message; its answer is used only while that message is still open
+    void LoadForMessage(const char* method, void (*use)(Impl&, long long, const json&)) {
+        long long uid = shownUid;
+        std::string path = shownPath;
+        Call(method, {{"path", path}, {"uid", uid}}, [uid, path, use](const json& result, const std::string& error) {
+            if (!g_view || g_view->impl_->shownUid != uid || g_view->impl_->shownPath != path) {
+                return;
+            }
+            if (!error.empty()) {
+                ReportError(error);
+                return;
+            }
+            use(*g_view->impl_, uid, result);
+        });
     }
 
     void CopyBodystructure() {
         CopyToClipboard(MainWindow(), GetWindowString(bodystructure));
     }
 
+    // the colors the reading pane's lists and web view were given last: given again only when the look changed
+    COLORREF themedCard = CLR_INVALID;
+    bool themedDark = false;
+
     void ThemeLists() {
-        ThemeStructureList(parts);
-        ThemeStructureList(headers);
+        look::ThemeList(parts);
+        look::ThemeList(headers);
         SetWindowTheme(bodystructure, look::Dark() ? L"DarkMode_Explorer" : nullptr, nullptr);
     }
 
     // which parts of the reading pane show: the message, or the note when none is open
     void Arrange() {
         bool open = message.is_object();
-        bool reading = open && view == 0;
+        bool reading = open && view == ReaderView::Message;
         bool remote = reading && !remoteShown && message.value("remoteImages", false);
         for (HWND window : {from, address, subject, details}) {
             ShowWindow(window, reading ? SW_SHOWNA : SW_HIDE);
         }
         for (int i = 0; i < 3; i++) {
             ShowWindow(views[i], open ? SW_SHOWNA : SW_HIDE);
-            ShowWindow(inner[i], open && view == 1 ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(inner[i], open && view == ReaderView::Structure ? SW_SHOWNA : SW_HIDE);
             // the selected item's words semibold, the others plain
-            SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == view ? fonts.semibold : fonts.text), FALSE);
+            SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == static_cast<int>(view) ? fonts.semibold : fonts.text), FALSE);
             SendMessageW(inner[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == innerView ? fonts.semibold : fonts.text), FALSE);
         }
-        bool structure = open && view == 1 && structureUid == shownUid;
+        bool structure = open && view == ReaderView::Structure && structureUid == shownUid;
         EnableWindow(copyList, structure);
         EnableWindow(copyIcon, structure);
         ShowWindow(parts, structure && innerView == 0 ? SW_SHOWNA : SW_HIDE);
@@ -1251,7 +1174,7 @@ struct MessagesView::Impl {
         int y = pane.top + Px(8);
         // the switcher: Message, Structure, Source; the pane's toolbar at its right (Copy BODYSTRUCTURE)
         int top = y;
-        y = LayoutSwitcher(views, view, pane.left + Px(16), y, viewPill) + Px(4);
+        y = LayoutSwitcher(views, static_cast<int>(view), pane.left + Px(16), y, viewPill) + Px(4);
         // the words when they fit beside the switcher, else the icon with them as its tip
         RECT last;
         GetWindowRect(views[2], &last);
@@ -1263,15 +1186,15 @@ struct MessagesView::Impl {
         MoveWindow(copyList, copyRight - copyWidth, top, copyWidth, buttonHeight, FALSE);
         MoveWindow(copyIcon, copyRight - iconWidth, top, iconWidth, buttonHeight, FALSE);
         bool open = message.is_object();
-        ShowWindow(copyList, open && view == 1 && copyWords ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(copyIcon, open && view == 1 && !copyWords ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(copyList, open && view == ReaderView::Structure && copyWords ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(copyIcon, open && view == ReaderView::Structure && !copyWords ? SW_SHOWNA : SW_HIDE);
         MoveWindow(empty, pane.left, (pane.top + pane.bottom) / 2 - Px(12), pane.right - pane.left, Px(24), FALSE);
-        if (open && view == 1) {
+        if (open && view == ReaderView::Structure) {
             LayoutStructure(pane, y);
             return;
         }
         structureCard = {};
-        if (open && view == 2) {
+        if (open && view == ReaderView::Source) {
             header = {};
             avatar = {};
             remoteBar = {};
@@ -1377,8 +1300,37 @@ struct MessagesView::Impl {
 
     // ---- the store ----
 
+    // new flags of messages of the open folder: their rows change in place, the folders' counts are asked again
+    bool UpdateFlags(const json& changed) {
+        if (!listLoaded || !changed.is_array() || changed.empty()) {
+            return false;
+        }
+        for (const json& item : changed) {
+            long long uid = item.value("uid", -1LL);
+            for (Summary& s : all) {
+                if (s.uid == uid) {
+                    s.seen = s.flagged = false;
+                    for (const json& flag : item.value("flags", json::array())) {
+                        s.seen = s.seen || flag == "\\Seen";
+                        s.flagged = s.flagged || flag == "\\Flagged";
+                    }
+                }
+            }
+        }
+        ApplyRows(SelectedUids());
+        UpdateTitle();
+        UpdateTools();
+        return true;
+    }
+
     void StoreEvent(const json& data) {
         std::string type = JsonString(data, "type"), path = JsonString(data, "path");
+        if (type == "flags" && path == g_place.path && (data.contains("account") ? JsonString(data, "account") == g_place.account || g_place.account.empty() : true) &&
+            UpdateFlags(data.value("messages", json::array()))) {
+            pendingMailboxes = true;
+            path.clear();
+            type = "counts";
+        }
         if (path == kOutbox || type == "outbox") {
             pendingOutbox = true;
             pendingList = pendingList || IsOutbox();
@@ -1392,7 +1344,7 @@ struct MessagesView::Impl {
                 g_place.path = path;
                 pendingList = true;
             }
-            if (type == "reset" || path.empty() || path == g_place.path) {
+            if (type != "counts" && (type == "reset" || path.empty() || path == g_place.path)) {
                 pendingList = true;
             }
         }
@@ -1420,7 +1372,13 @@ struct MessagesView::Impl {
 
     void FollowLook() {
         bool asSent = TheState().preferences.value("messagesAsSent", false);
-        preview.SetLook(look::Dark() && !asSent);
+        bool dark = look::Dark() && !asSent;
+        if (themedCard == look::Color(look::Role::Card) && themedDark == dark) {
+            return;
+        }
+        themedCard = look::Color(look::Role::Card);
+        themedDark = dark;
+        preview.SetLook(dark);
         ThemeLists();
     }
 
@@ -1448,7 +1406,7 @@ struct MessagesView::Impl {
         }
         const Mailbox* mailbox = row >= 0 ? &mailboxes[static_cast<size_t>(row)] : nullptr;
         int indent = mailbox ? mailbox->depth * Px(14) : 0;
-        const look::AlphaMask& icon = CachedIcon(mailbox ? mailbox->Icon() : "mail_arrow_up", Px(16));
+        const look::AlphaMask& icon = CachedIcon(mailbox ? mailbox->icon.c_str() : "mail_arrow_up", Px(16));
         int middle = (pill.top + pill.bottom) / 2;
         canvas.Mask(icon, pill.left + Px(10) + indent, middle - icon.size / 2, look::Color(look::Role::Text));
         long long unseen = mailbox ? mailbox->unseen : outboxUnseen;
@@ -1521,7 +1479,7 @@ struct MessagesView::Impl {
             canvas.Mask(clip, subjectRight - clip.size, second + (line - clip.size) / 2, gray);
             subjectRight -= clip.size + Px(6);
         }
-        canvas.Text(s.subject.empty() ? L"(no subject)" : s.subject, {subjectLeft, second, subjectRight, second + line}, s.subject.empty() ? gray : text, fonts.text,
+        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {subjectLeft, second, subjectRight, second + line}, s.subject.empty() ? gray : text, fonts.text,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             canvas.FocusRing(pill, Px(4));
@@ -1718,8 +1676,8 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE), ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT),
                ui::IconButton(parent, "delete", L"Delete (Del)", IDC_MSG_DELETE), ui::IconButton(parent, "mail_read", L"Mark as read (Ctrl+Q)", IDC_MSG_READ),
                ui::IconButton(parent, "flag", L"Flag (Insert)", IDC_MSG_FLAG), ui::IconButton(parent, "folder_arrow_right", L"Move to", IDC_MSG_MOVE),
-               ui::IconButton(parent, "save", L"Save as .eml", IDC_MSG_SAVE), ui::IconButton(parent, "text_bullet_list_tree", L"Show structure", IDC_MSG_STRUCTURE),
-               ui::IconButton(parent, "code", L"Show source", IDC_MSG_SOURCE)};
+               ui::IconButton(parent, "text_bullet_list_tree", gen::words::ShowStructure, IDC_MSG_STRUCTURE),
+               ui::IconButton(parent, "code", gen::words::ShowSource, IDC_MSG_SOURCE), ui::IconButton(parent, "save", gen::words::SaveEml, IDC_MSG_SAVE)};
     v.account = ui::Choice(parent, IDC_MSG_ACCOUNT);
     v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
                                 0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
@@ -1738,18 +1696,18 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.subject = ui::Label(parent, L"", IDC_MSG_SUBJECT, SS_LEFT);
     // owner-drawn: the labels (To:, MAIL FROM: ...) dim, their values in the text color; the words stay its text
     v.details = ui::Label(parent, L"", IDC_MSG_DETAILS, SS_OWNERDRAW);
-    v.empty = ui::Label(parent, L"No message selected", IDC_MSG_EMPTY, SS_CENTER);
+    v.empty = ui::Label(parent, gen::words::NoMessageSelected, IDC_MSG_EMPTY, SS_CENTER);
     v.remoteText = ui::Label(parent, L"Pictures from the internet are blocked.", IDC_MSG_REMOTE, SS_LEFT);
     v.pictures = ui::Button(parent, L"Show pictures", IDC_MSG_PICTURES);
     v.saveAll = ui::Button(parent, L"Save all…", IDC_MSG_SAVE_ALL);
-    const wchar_t* views[3] = {L"Message", L"Structure", L"Source"};
+    const wchar_t* views[3] = {gen::words::ViewMessage, gen::words::ViewStructure, gen::words::ViewSource};
     const wchar_t* inner[3] = {L"Parts", L"Headers", L"BODYSTRUCTURE"};
     for (int i = 0; i < 3; i++) {
         v.views[i] = ui::Button(parent, views[i], IDC_MSG_VIEW + i, look::ButtonKind::Subtle);
         v.inner[i] = ui::Button(parent, inner[i], IDC_MSG_INNER + i, look::ButtonKind::Subtle);
     }
-    v.copyList = ui::Button(parent, L"Copy BODYSTRUCTURE", IDC_MSG_COPY_LIST);
-    v.copyIcon = ui::IconButton(parent, "copy", L"Copy BODYSTRUCTURE", IDC_MSG_COPY_ICON);
+    v.copyList = ui::Button(parent, gen::words::CopyBodystructure, IDC_MSG_COPY_LIST);
+    v.copyIcon = ui::IconButton(parent, "copy", gen::words::CopyBodystructure, IDC_MSG_COPY_ICON);
     v.parts = MakePartsList(parent, IDC_MSG_PARTS, fonts.dpi);
     v.headers = MakeHeadersList(parent, IDC_MSG_HEADERS, fonts.dpi);
     // the list a FETCH sends, selectable to copy a part of it
@@ -1828,7 +1786,8 @@ void MessagesView::Layout(const RECT& area) {
     for (size_t i = 0; i < v.tools.size(); i++) {
         int w = ui::ButtonWidth(v.tools[i]);
         MoveWindow(v.tools[i], x, y + (v.Px(kToolbar) - buttonHeight) / 2, w, buttonHeight, TRUE);
-        x += w + (i == 1 ? v.Px(18) : 0);
+        // the groups: making mail | what a click does to the selection | how to look at a message
+        x += w + (i == 1 || i == 5 ? v.Px(18) : 0);
     }
     v.toolbarTop = y;
     y += v.Px(kToolbar) + v.Px(4);
@@ -1881,14 +1840,14 @@ void MessagesView::Paint(look::Canvas& canvas) {
         // the selected items of the switchers
         COLORREF accent = look::Color(look::Role::Accent);
         canvas.Fill(v.viewPill, look::Argb(255, accent), v.Px(2));
-        if (v.view == 1) {
+        if (v.view == ReaderView::Structure) {
             canvas.Fill(v.innerPill, look::Argb(255, accent), v.Px(2));
             if (v.structureCard.bottom > v.structureCard.top) {
                 canvas.Stroke(v.structureCard, look::Argb(255, line), v.Px(4));
             }
         }
     }
-    if (v.message.is_object() && v.view == 0) {
+    if (v.message.is_object() && v.view == ReaderView::Message) {
         // the sender's initials in a circle of the accent's tint
         canvas.Ellipse(v.avatar, look::Argb(255, look::Color(look::Role::Note)));
         canvas.Text(v.initials, v.avatar, look::Color(look::Role::Accent), v.fonts.heading, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -1990,15 +1949,15 @@ bool MessagesView::Command(int id, int code) {
             v.SaveSelected();
             return true;
         case IDC_MSG_SOURCE:
-            v.SetView(2);
+            v.SetView(ReaderView::Source);
             return true;
         case IDC_MSG_STRUCTURE:
-            v.SetView(1);
+            v.SetView(ReaderView::Structure);
             return true;
         case IDC_MSG_VIEW:
         case IDC_MSG_VIEW + 1:
         case IDC_MSG_VIEW + 2:
-            v.SetView(id - IDC_MSG_VIEW);
+            v.SetView(static_cast<ReaderView>(id - IDC_MSG_VIEW));
             return true;
         case IDC_MSG_INNER:
         case IDC_MSG_INNER + 1:

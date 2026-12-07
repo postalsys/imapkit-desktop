@@ -165,31 +165,31 @@ std::wstring TrayTip() {
     return std::wstring(gen::words::AppName) + L"\n" + StateLabel(g_state.server) + L": " + g_state.detail;
 }
 
-// whether an overview was asked for and not answered yet, and whether the state changed again since
-bool g_overviewPending = false;
-bool g_overviewStale = false;
+SingleFlight g_overviewRequests;
+// what the last overview was asked for: the draft, the saved settings and the server's state
+std::string g_overviewFor;
 
-// the overview of the draft (or of the running server), one request at a time
+// the overview of the draft (or of the running server), one request at a time, asked only when what it depends on
+// changed (not for counts or preferences)
 void RefreshOverview() {
     if (g_state.version.empty()) {
         return;
     }
-    if (g_overviewPending) {
-        g_overviewStale = true;
+    std::string fingerprint = g_state.draft.dump() + g_state.config.dump() + std::to_string(static_cast<int>(g_state.server)) + Narrow(g_state.detail) +
+                              Narrow(g_state.restUrl);
+    if (fingerprint == g_overviewFor) {
         return;
     }
-    g_overviewPending = true;
-    g_overviewStale = false;
-    json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
-    TheSidecar().Call("overview", params, [](const json& result, const std::string& error) {
-        g_overviewPending = false;
-        if (error.empty() && result != g_state.overview) {
-            g_state.overview = result;
-            g_section.Refresh();
-        }
-        if (g_overviewStale) {
-            RefreshOverview();
-        }
+    g_overviewFor = fingerprint;
+    g_overviewRequests.Run([](std::function<void()> done) {
+        json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
+        TheSidecar().Call("overview", params, [done](const json& result, const std::string& error) {
+            if (error.empty() && result != g_state.overview) {
+                g_state.overview = result;
+                g_section.Refresh();
+            }
+            done();
+        });
     });
 }
 
@@ -213,6 +213,7 @@ void ApplyStatus(const json& status) {
                      : state == "failed"   ? ServerState::Failed
                                            : ServerState::Stopped;
     g_state.detail = JsonText(status, "detail");
+    g_state.restUrl = JsonText(status, "restUrl");
     StateChanged();
 }
 
@@ -347,15 +348,6 @@ std::optional<gen::Command> Resolve(gen::Command command) {
     return std::nullopt;
 }
 
-// `text` with each {name} of `values` filled in
-std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values) {
-    for (const auto& [name, value] : values) {
-        for (size_t at; (at = text.find(name)) != std::wstring::npos;) {
-            text.replace(at, wcslen(name), value);
-        }
-    }
-    return text;
-}
 
 // a question with the button of its action and the one that declines it (Cancel, Later), true for the action
 bool Ask(HWND owner, const wchar_t* title, const std::wstring& text, const wchar_t* action, const wchar_t* decline, PCWSTR icon) {
@@ -975,9 +967,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         if (TranslateAcceleratorW(hwnd, keys, &msg)) {
             continue;
         }
-        // the keyboard of the window the message is for: Tab, Escape (the message source closes)
-        HWND root = msg.hwnd ? GetAncestor(msg.hwnd, GA_ROOT) : hwnd;
-        if (IsDialogMessageW(root ? root : hwnd, &msg)) {
+        if (IsDialogMessageW(hwnd, &msg)) {
             continue;
         }
         TranslateMessage(&msg);

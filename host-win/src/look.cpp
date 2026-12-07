@@ -300,7 +300,10 @@ void ThemeControl(HWND window) {
     wchar_t name[64] = L"";
     GetClassNameW(window, name, static_cast<int>(std::size(name)));
     const wchar_t* explorer = g_dark ? L"DarkMode_Explorer" : nullptr;
-    if (_wcsicmp(name, WC_LISTBOXW) == 0 || _wcsicmp(name, WC_SCROLLBARW) == 0 || _wcsicmp(name, TOOLTIPS_CLASSW) == 0 ||
+    if (_wcsicmp(name, WC_LISTVIEWW) == 0) {
+        AllowDark(window);
+        ThemeList(window);
+    } else if (_wcsicmp(name, WC_LISTBOXW) == 0 || _wcsicmp(name, WC_SCROLLBARW) == 0 || _wcsicmp(name, TOOLTIPS_CLASSW) == 0 ||
         _wcsicmp(name, WC_BUTTONW) == 0) {
         AllowDark(window);
         SetWindowTheme(window, explorer, nullptr);
@@ -893,6 +896,18 @@ int TextHeight(HWND window, HFONT font, const std::wstring& text, int width) {
 
 bool ShowsFocus(HWND window) {
     return !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+}
+
+void ThemeList(HWND list) {
+    // the items view's dark theme (and its header's) in dark, Explorer's in light; the rows on the card
+    SetWindowTheme(list, g_dark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
+    if (HWND header = ListView_GetHeader(list)) {
+        SetWindowTheme(header, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
+    }
+    COLORREF back = Color(Role::Card);
+    ListView_SetBkColor(list, back);
+    ListView_SetTextBkColor(list, back);
+    ListView_SetTextColor(list, Color(Role::Text));
 }
 
 }  // namespace look

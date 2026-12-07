@@ -44,7 +44,10 @@ std::wstring ReaderDocument(const std::wstring& html) {
     if (end == std::wstring::npos) {
         return html;
     }
-    return html.substr(0, end + 1) + L"<style>html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}</style>" +
+    // the source (the sidecar's pre in Courier New) in Cascadia Mono at the protocol log's size, 9 points
+    return html.substr(0, end + 1) +
+           L"<style>html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
+           L"pre[style*=\"Courier New\"]{font-family:\"Cascadia Mono\",Consolas,monospace!important;font-size:12px!important}</style>" +
            html.substr(end + 1);
 }
 
@@ -52,6 +55,9 @@ std::wstring ReaderDocument(const std::wstring& html) {
 
 Preview::~Preview() {
     *alive_ = false;
+    if (parent_ && IsWindow(parent_)) {
+        RemovePropW(parent_, L"ImapKitDesktopPreviewLoads");
+    }
     if (controller_) {
         controller_->Close();
     }
@@ -200,6 +206,8 @@ void Preview::Configure() {
         nullptr);
     view_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
                                        finished_++;
+                                       // for the UI test: how many documents finished loading, on the window the preview lies in
+                                       SetPropW(parent_, L"ImapKitDesktopPreviewLoads", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(finished_)));
                                        if (onFinish) {
                                            onFinish();
                                        }
