@@ -19,3 +19,6 @@ cmake -S host-win -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
 cmake --build build || exit /b 1
 rem the rules of the look's colors (host-win/tests/look_test.cpp)
 build\look_test.exe || exit /b 1
+rem the Structure editor's Outline rows against the golden files (host-win/tests/structure_test.cpp)
+node scripts\win-structure-json.mjs build\structure-json || exit /b 1
+build\structure_test.exe build\structure-json shell\fixtures\structure || exit /b 1

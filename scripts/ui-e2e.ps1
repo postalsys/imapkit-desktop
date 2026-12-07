@@ -305,14 +305,9 @@ function WindowSize([int]$width, [int]$height) {
     [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 20, 20, ($width * $Dpi / 96), ($height * $Dpi / 96), 0x0040)
 }
 
-function MessagesSteps {
-    Say '-- Messages'
-    # wide: the folders, the list and the reading pane side by side
-    # as wide as the screen allows, at most 1440 by 900: the steps pick folders through the picker where they fold
-    $room = ScreenRoom
-    $wide = $room.Width -ge 1460 -and $room.Height -ge 920
-    WindowSize ([Math]::Min(1440, $room.Width - 20)) ([Math]::Min(900, $room.Height - 20))
-    [void](ClickRow 'Messages')
+# the helpers of the Messages steps, dot-sourced into each: a control by its id, the rows of a list box, a click on a row, a
+# folder, a message opened
+$script:MessageHelpers = {
     # a control of the section, or of the folders' flyout (a window of its own while it shows)
     $item = { param($id)
         $found = [Native.Win]::ItemOf((Section), $id)
@@ -325,6 +320,16 @@ function MessagesSteps {
         $box = & $item $id
         $index = & $rowOf $id $words
         if ($index -lt 0) { return $false }
+        # a row out of view is scrolled to first (LB_GETTOPINDEX, LB_SETTOPINDEX)
+        $top = [int][Native.Win]::SendMessage($box, 0x018E, [IntPtr]::Zero, [IntPtr]::Zero)
+        $client = New-Object Native.Win+RECT
+        [void][Native.Win]::GetClientRect($box, [ref]$client)
+        $probe = New-Object Native.Win+RECT
+        [void][Native.Win]::SendMessage($box, $LB_GETITEMRECT, [IntPtr]$index, [ref]$probe)
+        if ($index -lt $top -or $probe.Bottom -gt $client.Bottom) {
+            [void][Native.Win]::SendMessage($box, 0x0197, [IntPtr]$index, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 150
+        }
         $rect = New-Object Native.Win+RECT
         [void][Native.Win]::SendMessage($box, $LB_GETITEMRECT, [IntPtr]$index, [ref]$rect)
         $point = New-Object Native.Win+POINT
@@ -345,6 +350,17 @@ function MessagesSteps {
         if (-not (& $clickRow 462 $subject)) { Check $false "the list has $subject"; return }
         Check ([bool](WaitFor { (TextOf (& $item 481)) -eq $subject } 10)) "$subject opens ($(TextOf (& $item 481)))"
     }
+}
+
+function MessagesSteps {
+    Say '-- Messages'
+    # wide: the folders, the list and the reading pane side by side
+    # as wide as the screen allows, at most 1440 by 900: the steps pick folders through the picker where they fold
+    $room = ScreenRoom
+    $wide = $room.Width -ge 1460 -and $room.Height -ge 920
+    WindowSize ([Math]::Min(1440, $room.Width - 20)) ([Math]::Min(900, $room.Height - 20))
+    [void](ClickRow 'Messages')
+    . $script:MessageHelpers
     $welcome = 'Welcome to ImapKit Desktop'
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 15)) 'the Inbox shows the welcome message'
     Check (@(& $rowsOf 461).Count -ge 7) "the folder list has the mailboxes and the Outbox ($(@(& $rowsOf 461) -join ', '))"
@@ -395,21 +411,22 @@ function MessagesSteps {
     MouseAway
     WaitPreview $loads
     [void](Shot 'win-light-messages-outbox')
-    # Structure in the reading pane: the parts, the header fields, the BODYSTRUCTURE as a FETCH sends it
+    # Structure in the reading pane: the editor's Outline, the header fields, Wire
     $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
     ClickWindow (& $item 458)
-    Check ([bool](WaitFor { (& $visible 454) -and (@([Native.Win]::AccessibleItems((& $item 454))) | Where-Object { $_.Contains('text/html') }) } 10)) "Show structure lists the parts with text/html ($(@([Native.Win]::AccessibleItems((& $item 454))) -join '; '))"
+    Check ([bool](WaitFor { (& $visible 909) -and (@(& $rowsOf 909) | Where-Object { $_.Contains('text/html') }) } 10)) "Show structure lists the parts with text/html ($(@(& $rowsOf 909) -join '; '))"
     Check (-not (& $visible 480)) 'the header of the message hides while the structure shows'
     MouseAway
     [void](Shot 'win-light-messages-structure')
-    ClickWindow (& $item 451)
+    ClickWindow (& $item 902)
     Check ([bool](WaitFor { (& $visible 455) -and (@([Native.Win]::AccessibleItems((& $item 455))) | Where-Object { $_.StartsWith('Subject ') }) } 5)) 'Headers lists the Subject field'
-    ClickWindow (& $item 452)
-    Check ([bool](WaitFor { (& $visible 456) -and (TextOf (& $item 456)).Contains('"TEXT" "HTML"') } 5)) "BODYSTRUCTURE shows the list a FETCH sends ($(TextOf (& $item 456)))"
+    ClickWindow (& $item 901)
+    Check ([bool](WaitFor { (& $visible 910) -and (@(& $rowsOf 910) | Where-Object { $_.Contains('"TEXT" "HTML"') }) } 5)) "Wire shows the list a FETCH sends ($(@(& $rowsOf 910) -join ' '))"
+    ClickWindow (& $item 900)
     # Source in the pane too, from the bar
     $loads = PreviewLoads
     ClickWindow (& $item 459)
-    Check ([bool](WaitFor { -not (& $visible 456) -and -not (& $visible 480) -and (& $visible 459) } 5)) 'Show source switches the pane to the source'
+    Check ([bool](WaitFor { -not (& $visible 909) -and -not (& $visible 480) -and (& $visible 459) } 5)) 'Show source switches the pane to the source'
     MouseAway
     WaitPreview $loads
     [void](Shot 'win-light-messages-source')
@@ -519,6 +536,176 @@ function MessagesSteps {
 }
 
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
+# Import sample messages into a folder, from its menu (the menu key on the folder list, then I); once more when the menu
+# key went elsewhere (the menu did not show). True when the samples are listed
+function ImportSamples([string]$target) {
+    . $script:MessageHelpers
+    $invoice = 'Invoice with a logo'
+    for ($try = 0; $try -lt 2 -and (& $rowOf 462 $invoice) -lt 0; $try++) {
+        if ([Native.Win]::IsWindowVisible((& $item 466))) {
+            ClickWindow (& $item 466)
+            [void](WaitFor { [Native.Win]::IsWindowVisible((& $item 461)) } 5)
+        }
+        [void](& $clickRow 461 $target)
+        if ([Native.Win]::IsWindowVisible((& $item 466))) {
+            ClickWindow (& $item 466)
+            [void](WaitFor { [Native.Win]::IsWindowVisible((& $item 461)) } 5)
+        }
+        Settle
+        [Native.Win]::Press(0x79, 0x10)
+        if (WaitFor { MenuShown } 5) {
+            [Native.Win]::Press(0x49, 0)
+            [void](WaitFor { (& $rowOf 462 $invoice) -ge 0 } 15)
+        }
+    }
+    return (& $rowOf 462 $invoice) -ge 0
+}
+
+# Structure: the sample messages imported into a folder, the editor's Outline and Wire, the hints, folding, the filter, the
+# inspector with the content Raw and Decoded (text and the inline picture), a problem, the link with Message's attachments
+function StructureSteps {
+    Say '-- Structure'
+    $room = ScreenRoom
+    WindowSize ([Math]::Min(1280, $room.Width - 20)) ([Math]::Min(860, $room.Height - 20))
+    [void](ClickRow 'Messages')
+    [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
+    . $script:MessageHelpers
+    $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
+    $selectedRow = { param($id) $box = & $item $id; $index = [int][Native.Win]::SendMessage($box, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero); if ($index -lt 0) { return '' }; ListText $box $index }
+    $target = if ((& $rowOf 461 'Test results') -ge 0) { 'Test results' } else { 'Inbox' }
+    [void](& $folder $target)
+    [void](WaitFor { (TextOf (& $item 465)).StartsWith($target) -or (TextOf (& $item 466)).EndsWith($target) } 5)
+    $invoice = 'Invoice with a logo'
+    [void](ImportSamples $target)
+    Check ((& $rowOf 462 $invoice) -ge 0) "Import sample messages adds the samples to $target"
+    if ((& $rowOf 462 $invoice) -lt 0) { return }
+
+    # Outline: a row per part, what screen readers read of it
+    & $open $invoice
+    ClickWindow (& $item 458)
+    $logo = '1.2.2, image/png, inline, logo.png, 96 bytes, base64'
+    Check ([bool](WaitFor { (& $visible 909) -and (@(& $rowsOf 909) -contains $logo) } 10)) "Outline reads each part ($(@(& $rowsOf 909) -join '; '))"
+    Check ((TextOf (& $item 908)) -eq 'No problems found.') "the bar counts no problems ($(TextOf (& $item 908)))"
+    MouseAway
+    [void](Shot 'win-light-structure-outline')
+    # folding: Collapse all leaves the top parts, Expand all every one
+    $all = @(& $rowsOf 909).Count
+    ClickWindow (& $item 905)
+    Check ([bool](WaitFor { @(& $rowsOf 909).Count -lt $all } 5)) "Collapse all folds the multiparts ($(@(& $rowsOf 909).Count) of $all rows)"
+    ClickWindow (& $item 904)
+    Check ([bool](WaitFor { @(& $rowsOf 909).Count -eq $all } 5)) 'Expand all shows every part again'
+
+    # Wire: the list pretty-printed, the hints on, then off
+    ClickWindow (& $item 901)
+    Check ([bool](WaitFor { (& $visible 910) -and (@(& $rowsOf 910) | Where-Object { $_.Contains('"IMAGE" "PNG"') }) } 5)) 'Wire lays out the BODYSTRUCTURE a part per block'
+    Check ((& $visible 903) -and [int][Native.Win]::SendMessage((& $item 903), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1) 'Wire has the hints on'
+    MouseAway
+    [void](Shot 'win-light-structure-wire')
+    ClickWindow (& $item 903)
+    Check ([bool](WaitFor { [int][Native.Win]::SendMessage((& $item 903), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq 0 } 5)) 'the hints turn off'
+    MouseAway
+    [void](Shot 'win-light-structure-wire-plain')
+    $plainRows = @(& $rowsOf 910).Count
+    ClickWindow (& $item 903)
+    # the rows laid out again with the hints before one is chosen
+    [void](WaitFor { [int][Native.Win]::SendMessage((& $item 903), 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -eq 1 -and @(& $rowsOf 910).Count -ne $plainRows } 5)
+    Settle
+    # a part chosen in Wire is the one selected in Outline
+    $pdf = @(& $rowsOf 910) | Where-Object { $_.Contains('"APPLICATION" "PDF"') } | Select-Object -First 1
+    if ($pdf) { [void](& $clickRow 910 $pdf) }
+    ClickWindow (& $item 900)
+    Check ([bool](WaitFor { (& $selectedRow 909).StartsWith('2, application/pdf') } 5)) "the part chosen in Wire is selected in Outline ($(& $selectedRow 909))"
+    # the PDF's attachment is the accent one in Message
+    ClickWindow (& $item 457)
+    Check ([bool](WaitFor { [int][Native.Win]::GetProp((& $item 490), 'ImapKitDesktopKind') -eq 2 } 5)) "Message highlights the attachment of the selected part ($(TextOf (& $item 490)))"
+    ClickWindow (& $item 458)
+    [void](WaitFor { & $visible 909 } 5)
+
+    # the inspector of the picture: its FETCH names, the command, the picture decoded, then Raw
+    [void](& $clickRow 909 $logo)
+    Check ([bool](WaitFor { (& $selectedRow 909) -eq $logo } 5)) "a click selects the picture's row ($(& $selectedRow 909))"
+    [Native.Win]::Press(0x0D, 0)
+    Check ([bool](WaitFor { (& $visible 911) -and (TextOf (& $item 913)) -eq 'BODY[1.2.2]' } 5)) "Enter opens the inspector with the FETCH names ($(TextOf (& $item 913)), $(TextOf (& $item 914)))"
+    Check ((TextOf (& $item 921)).StartsWith('UID FETCH ') -and (TextOf (& $item 921)).EndsWith('(BODY.PEEK[1.2.2])')) "the inspector has the command ($(TextOf (& $item 921)))"
+    Check ([bool](WaitFor { (& $visible 927) -and (TextOf (& $item 927)) -eq 'Picture, 1 x 1 px' } 10)) "Decoded shows the inline picture ($(TextOf (& $item 927)), $(TextOf (& $item 925)))"
+    MouseAway
+    [void](Shot 'win-light-structure-inspector')
+    ClickWindow (& $item 923)
+    Check ([bool](WaitFor { (& $visible 926) -and (TextOf (& $item 926)).StartsWith('iVBORw0KGgo') } 10)) "Raw shows the part as BODY gives it ($(TextOf (& $item 925)))"
+    # a text part decoded: quoted-printable as text
+    [void](& $clickRow 909 '1.1, text/plain')
+    ClickWindow (& $item 924)
+    Check ([bool](WaitFor { (& $visible 926) -and (TextOf (& $item 926)).Contains('Th' + [char]0xE4 + 'nks') } 10)) "Decoded shows the text part as text ($(TextOf (& $item 926)))"
+    # the filter by type, file name or Content-ID
+    SetText (& $item 907) 'pdf'
+    Check ([bool](WaitFor { $rows = @(& $rowsOf 909); ($rows | Where-Object { $_.StartsWith('2, application/pdf') }) -and -not ($rows | Where-Object { $_.StartsWith('1.1,') }) } 5)) "the filter leaves the matching part and the parts it is in ($(@(& $rowsOf 909) -join '; '))"
+    SetText (& $item 907) ''
+    [void](WaitFor { @(& $rowsOf 909).Count -eq $all } 5)
+    # Ctrl+2 and Ctrl+1 switch the modes while the editor has the keyboard
+    [void](& $clickRow 909 '1.1, text/plain')
+    [Native.Win]::Press(0x32, 0x11)
+    Check ([bool](WaitFor { & $visible 910 } 5)) 'Ctrl+2 switches to Wire'
+    [Native.Win]::Press(0x31, 0x11)
+    Check ([bool](WaitFor { & $visible 909 } 5)) 'Ctrl+1 switches to Outline'
+    ClickWindow (& $item 912)
+    Check ([bool](WaitFor { -not (& $visible 911) } 5)) 'Close hides the inspector'
+
+    # a forwarded chain: the embedded messages, their envelopes unfolded by Expand all
+    & $open 'Fwd: Fwd: Fwd: The original'
+    Check ([bool](WaitFor { @(& $rowsOf 909) | Where-Object { $_.Contains('message/rfc822') } } 10)) 'Outline shows the forwarded messages'
+    ClickWindow (& $item 904)
+    Check ([bool](WaitFor { @(& $rowsOf 909) | Where-Object { $_.StartsWith('From: ') } } 5)) "Expand all unfolds the envelopes ($((@(& $rowsOf 909) | Where-Object { $_.Contains(': ') -and -not $_.Contains(',') }) -join '; '))"
+    MouseAway
+    [void](Shot 'win-light-structure-forward')
+    # a signed message, and one with problems
+    & $open 'An S/MIME signed message'
+    Check ([bool](WaitFor { @(& $rowsOf 909) | Where-Object { $_.Contains('application/pkcs7-signature') } } 10)) 'Outline shows the S/MIME signature part'
+    & $open 'A cid reference nothing matches'
+    Check ([bool](WaitFor { (TextOf (& $item 908)).Contains('warning') } 10)) "the bar counts the problems ($(TextOf (& $item 908)))"
+    Check ([bool](@(& $rowsOf 909) | Where-Object { $_.Contains('cid: reference that no part matches') })) 'a row reads its problem'
+    MouseAway
+    [void](Shot 'win-light-structure-problems')
+
+    # a narrow window: the message in place of the list, its rows on two lines
+    WindowSize 760 600
+    [void](WaitFor { (& $visible 462) -and -not (& $visible 481) } 5)
+    [void](& $clickRow 462 $invoice)
+    Check ([bool](WaitFor { (& $visible 909) -and (& $visible 467) } 5)) 'a narrow window opens the structure in place of the list'
+    MouseAway
+    [void](Shot 'win-light-narrow-structure')
+    ClickWindow (& $item 467)
+    [void](WaitFor { & $visible 462 } 5)
+    WindowSize 1080 760
+    ClickWindow (& $item 457)
+}
+
+# Structure in dark: Outline and Wire of the sample with the inline picture
+function StructureDarkSteps {
+    . $script:MessageHelpers
+    $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
+    # the folders once they are listed
+    [void](WaitFor { (& $rowOf 461 'Test results') -ge 0 } 10)
+    $target = if ((& $rowOf 461 'Test results') -ge 0) { 'Test results' } else { 'Inbox' }
+    [void](& $folder $target)
+    $invoice = 'Invoice with a logo'
+    if (-not (ImportSamples $target)) {
+        Check $false "Import sample messages adds the samples to $target in dark"
+        return
+    }
+    & $open $invoice
+    ClickWindow (& $item 458)
+    Check ([bool](WaitFor { & $visible 909 } 10)) 'Structure shows in dark'
+    ClickWindow (& $item 900)
+    MouseAway
+    [void](Shot 'win-dark-structure-outline')
+    ClickWindow (& $item 901)
+    [void](WaitFor { & $visible 910 } 5)
+    MouseAway
+    [void](Shot 'win-dark-structure-wire')
+    ClickWindow (& $item 900)
+    ClickWindow (& $item 457)
+}
+
 function MouseAway {
     $rect = New-Object Native.Win+RECT
     [void][Native.Win]::GetWindowRect($script:main, [ref]$rect)
@@ -628,6 +815,7 @@ foreach ($appearance in 'light', 'dark') {
             ConnectionsSteps
             ClientSteps
             MessagesSteps
+            StructureSteps
         }
         $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections
@@ -679,6 +867,7 @@ foreach ($appearance in 'light', 'dark') {
                 MouseAway
                 WaitPreview $loads
                 [void](Shot 'win-dark-messages-reading')
+                StructureDarkSteps
             }
         }
 
