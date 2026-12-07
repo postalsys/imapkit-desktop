@@ -1000,6 +1000,27 @@ impl Test {
         self.wait("Wire shows the BODYSTRUCTURE with hints", || wire().contains("size: "))
             .await;
         self.check(wire().contains("\"IMAGE\" \"PNG\""), "Wire has the parts' types");
+        self.check(
+            editor.menu_shown(),
+            "Wire keeps the menu with Expand all and Collapse all",
+        );
+        // a chevron of the gutter folds a part to one line, and opens it again
+        let alternative = editor
+            .parts
+            .borrow()
+            .iter()
+            .position(|part| part.kind == "multipart/alternative");
+        if let Some(alternative) = alternative {
+            editor.click_wire_chevron_for_test(alternative);
+            self.check(
+                wire().contains("(\u{2026} \"ALTERNATIVE\"") && !wire().contains("\"TEXT\" \"PLAIN\""),
+                "a Wire chevron folds its part",
+            );
+            // the new layout first, as a pointer would see it
+            pause(300).await;
+            editor.click_wire_chevron_for_test(alternative);
+            self.check(wire().contains("\"TEXT\" \"PLAIN\""), "and opens it again");
+        }
         self.shot("linux-light-structure-wire").await;
         editor.hints.set_active(false);
         self.check(!wire().contains("size: "), "Hints off leaves the hints out");
