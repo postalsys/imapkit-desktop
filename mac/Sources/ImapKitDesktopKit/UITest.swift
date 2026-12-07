@@ -3,6 +3,7 @@
 // accessibility or screen recording permission. Each step checks what the user sees; a failure prints the step and
 // exits non-zero.
 import AppKit
+import WebKit
 
 @MainActor
 final class UITest {
@@ -41,7 +42,8 @@ final class UITest {
     /// (screencapture -l), since the sidebar's glass and the controls AppKit draws in layers are composed there and a
     /// cached drawing of the views leaves them out
     func shot(_ window: NSWindow?, _ name: String) async {
-        guard let window else {
+        // a sheet is drawn with the window it belongs to
+        guard let window = window?.sheetParent ?? window else {
             check(false, "a window for \(name)")
             return
         }
@@ -202,6 +204,163 @@ final class UITest {
         await wait("Disconnect closes it") { text(in: window.contentView!).contains("Not connected") }
     }
 
+    /// Sends a message to the app's SMTP server one command at a time: without a login it is incoming mail for the
+    /// INBOX, with one (after STARTTLS, through openssl) it goes to the Outbox like mail a client sent
+    func deliver(subject: String, html: String, login: Bool = false, recipients: [String] = ["testuser@example.com"]) async {
+        let port = app.state.status["smtpPort"] as? Int ?? 0
+        let client = Process()
+        if login {
+            client.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            client.arguments = ["s_client", "-starttls", "smtp", "-connect", "127.0.0.1:\(port)", "-quiet"]
+            // openssl gives up when its output goes to the null device; a pipe holds the few lines it writes
+            let output = Pipe()
+            client.standardError = output
+        } else {
+            client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+            client.arguments = ["127.0.0.1", String(port)]
+        }
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = login ? client.standardError : FileHandle.nullDevice
+        do {
+            try client.run()
+        } catch {
+            check(false, "nc runs")
+            return
+        }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        let message = [
+            "From: Picture Sender <sender@example.com>", "To: Test User <testuser@example.com>", "Subject: \(subject)",
+            "Date: \(date.string(from: Date()))", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8", "", html, ".",
+        ].joined(separator: "\r\n")
+        let auth = Data("\0testuser\0testpass".utf8).base64EncodedString()
+        // lowercase, so openssl never reads a line as one of its own commands
+        let commands = ["ehlo test.example.com"] + (login ? ["auth plain \(auth)"] : []) + ["mail from:<sender@example.com>"]
+            + recipients.map { "rcpt to:<\($0)>" } + ["data", message, "quit"]
+        for line in commands {
+            await pause(0.3)
+            // a client that went away fails the steps after, not the test process
+            try? input.fileHandleForWriting.write(contentsOf: Data((line + "\r\n").utf8))
+        }
+        await pause(login ? 1 : 0.5)
+        client.terminate()
+    }
+
+    /// Messages: the welcome message in the INBOX and its preview, mail from SMTP with its pictures blocked until Show
+    /// pictures, a flag set from the list, Delete to the Trash, a new folder, New message
+    func messages(_ window: NSWindow) async {
+        app.setPreferences(["appearance": "light"])
+        await wait("the appearance is light") { app.state.appearance == .light }
+        // the panes at their first widths, whatever an earlier run left
+        UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames MessagesSplit")
+        app.mainWindow.select(.messages)
+        guard let view = app.mainWindow.fullSection as? MessagesView else {
+            check(false, "Messages fills the section")
+            return
+        }
+        let welcome = "Welcome to ImapKit Desktop"
+        func row(_ subject: String) -> Int? { view.rows.firstIndex { $0.subject == subject } }
+        func open(_ subject: String) async {
+            guard let index = row(subject) else {
+                check(false, "the list has \(subject)")
+                return
+            }
+            if view.selectedUids == [view.rows[index].uid], view.reader.subjectLabel.stringValue == subject {
+                check(true, "\(subject) is open")
+                return
+            }
+            let loads = view.reader.preview.finishedLoads
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+            await wait("the preview loads \(subject)") { view.reader.preview.finishedLoads > loads && view.reader.subjectLabel.stringValue == subject }
+        }
+        await wait("the INBOX shows the welcome message") { row(welcome) != nil }
+        check(view.folders.numberOfRows >= 7, "the folder list has the mailboxes and the Outbox")
+        await open(welcome)
+        await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
+        check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
+        await shot(window, "mac-light-messages-reading")
+
+        let remote = "Remote pictures"
+        await deliver(subject: remote, html: "<p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" height=\"64\"></p>")
+        await wait("mail from SMTP shows in the list") { row(remote) != nil }
+        await open(remote)
+        check(!view.reader.remoteBar.isHidden, "the bar says pictures from the internet are blocked")
+        await shot(window, "mac-light-messages-remote")
+        let loads = view.reader.preview.finishedLoads
+        view.reader.remoteBar.button.performClick(nil)
+        await wait("Show pictures loads the message again without the bar") { view.reader.remoteBar.isHidden && view.reader.preview.finishedLoads > loads }
+
+        // the flag of a row, clicked in the list
+        if let index = row(welcome), let cell = view.table.view(atColumn: 0, row: index, makeIfNecessary: true) as? MessageRowView {
+            cell.flagButton.performClick(nil)
+            await wait("the flag of the list flags the message") { row(welcome).map { view.rows[$0].flagged } == true }
+        } else {
+            check(false, "the list has a flag button")
+        }
+
+        if let index = row(remote) {
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+            view.deleteSelected()
+            await wait("Delete takes the message out of the INBOX") { row(remote) == nil }
+            let trash = (try? await app.sidecar.call("messages", ["path": "Trash"])) as? [[String: Any]] ?? []
+            check(trash.contains { $0["subject"] as? String == remote }, "the deleted message is in the Trash")
+        }
+
+        // a client logs in and sends: the Outbox keeps it with its SMTP envelope, the Bcc recipient only there
+        let sent = "Sent by a client"
+        await deliver(subject: sent, html: "<p>Hello from the client under test.</p>", login: true, recipients: ["testuser@example.com", "hidden@example.com"])
+        view.openFolder(outboxPath)
+        await wait("the Outbox shows the sent message") { row(sent) != nil }
+        await open(sent)
+        check(text(in: view.reader.view).contains("RCPT TO: testuser@example.com, hidden@example.com"), "the header shows the SMTP envelope with the Bcc")
+        check(text(in: view.reader.view).contains("Logged in as: testuser"), "the header shows who logged in")
+        await shot(window, "mac-light-messages-outbox")
+        view.showSource()
+        await wait("Source opens a sheet") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            let source = { self.views(WKWebView.self, in: sheet.contentView!).first }
+            await wait("the source loads") { source().map { !$0.isLoading && $0.url != nil } == true }
+            await shot(sheet, "mac-light-messages-source")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Close" }?.performClick(nil)
+            await wait("Close closes the source") { window.attachedSheet == nil }
+        }
+        view.openFolder("INBOX")
+        await wait("back in the INBOX") { row(welcome) != nil }
+
+        view.newFolder(parent: nil)
+        await wait("New folder asks for a name") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            views(NSTextField.self, in: sheet.contentView!).first(where: \.isEditable)?.stringValue = "Test results"
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Create" }?.performClick(nil)
+            await wait("the new folder shows in the folder list") {
+                view.mailboxes.contains { $0.path == "Test results" } && text(in: view.folders).contains("Test results")
+            }
+        }
+
+        view.compose()
+        await wait("New message opens a sheet") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
+            check(fields.first?.stringValue == "testuser@imapkit.local", "From is the account's address")
+            fields.first { $0.accessibilityLabel() == "To" }?.stringValue = "Alice Example <alice@example.com>"
+            fields.first { $0.accessibilityLabel() == "Subject" }?.stringValue = "Notes from the test"
+            sheet.makeFirstResponder(nil)
+            views(NSTextView.self, in: sheet.contentView!).first { !$0.isFieldEditor }?.string = "The client showed every folder.\n\nThanks"
+            await shot(sheet, "mac-light-messages-compose")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add message" }?.performClick(nil)
+            await wait("the new message shows in the list") { row("Notes from the test") != nil }
+        }
+
+        await open(welcome)
+        app.setPreferences(["appearance": "dark"])
+        await wait("the window is dark") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        await shot(window, "mac-dark-messages-reading")
+        app.setPreferences(["appearance": "light"])
+        await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -218,6 +377,7 @@ final class UITest {
         await accounts(window)
         await connections(window)
         await client(window)
+        await messages(window)
 
         // a client logged in through the pictures, so Connections shows its count
         let port = app.state.status["imapPort"] as? Int ?? 0
@@ -285,6 +445,8 @@ public func runUITest() {
     let outIndex = arguments.firstIndex(of: "--out")
     let out = URL(fileURLWithPath: outIndex.map { arguments[$0 + 1] } ?? "build/ui-e2e-mac")
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    // a test client that closed its input is a failed check, not a signal that ends the test
+    signal(SIGPIPE, SIG_IGN)
     let app = NSApplication.shared
     let controller = AppController()
     app.delegate = controller

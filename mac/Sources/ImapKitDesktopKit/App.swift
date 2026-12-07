@@ -38,6 +38,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private var overviewPending = false
     /// The client events of the plaintext client, to the Client section while it shows
     var onClientEvent: (([String: Any]) -> Void)?
+    /// The store events of the sidecar (mailboxes and messages changed), to the Messages section while it shows
+    var onStoreEvent: (([String: Any]) -> Void)?
+    /// Where the Messages section was, so it comes back as it was left
+    var messagesPlace = MessagesPlace()
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     public var onReady: (() -> Void)?
 
@@ -88,6 +92,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case "trace": connections.trace(data)
         case "session": connections.session(data)
         case "client": onClientEvent?(data)
+        case "store": onStoreEvent?(data)
         default: break
         }
     }

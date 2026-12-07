@@ -61,6 +61,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Draws the section's content again with the app's state (the overview came)
     func refreshSection() { content.refresh() }
 
+    /// The section that fills the content area while it shows (Connections, Messages, Client)
+    var fullSection: FullSectionView? { content.fullSection }
+
     private func show(_ section: Section) {
         guard let info = sections.first(where: { $0.id == section }) else { return }
         content.show(info, app: app)
@@ -346,6 +349,7 @@ final class SectionContainerController: NSViewController {
     private var restartBar: RestartBar?
     private var content: SectionContent?
     private var fullView: FullSectionView?
+    var fullSection: FullSectionView? { fullView }
     private weak var app: AppController?
 
     override func loadView() {
@@ -414,9 +418,10 @@ final class SectionContainerController: NSViewController {
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil
-        // Connections and Client fill the section, without the line under the title
+        // Connections, Messages and Client fill the section, without the line under the title
         let full: FullSectionView? = switch info.id {
         case .connections: ConnectionsView(app: app)
+        case .messages: MessagesView(app: app)
         case .client: ClientView(app: app)
         default: nil
         }
