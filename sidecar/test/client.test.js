@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { freePort, startSidecar } from './helpers.js';
-import { clientPresets, fingerprintLines } from '../src/raw-client.js';
+import { clientPresets, fingerprintLines, describeTls } from '../src/raw-client.js';
 
 describe('client page connection', () => {
     let dataDir;
@@ -59,9 +59,9 @@ describe('client page connection', () => {
         mark();
         await sidecar.call('clientConnect', { host: 'localhost', port: config.imapsPort, tls: true });
         await connected(true);
-        await clientEvent(data => data.type === 'info' && /^ 0 s:/.test(data.text));
-        await clientEvent(data => data.type === 'info' && /^Verification error: .*accepted anyway/.test(data.text));
-        await clientEvent(data => data.type === 'info' && /^Protocol: TLSv1\.[23]/.test(data.text));
+        await clientEvent(data => data.type === 'info' && /^ 0 s:/.test(data.text) && data.indent === 5);
+        await clientEvent(data => data.type === 'info' && /^Verification error: .*accepted anyway/.test(data.text) && data.indent === 20);
+        await clientEvent(data => data.type === 'info' && /^Protocol: TLSv1\.[23]/.test(data.text) && data.indent === 10);
         await received(/^\* OK/);
 
         mark();
@@ -151,5 +151,45 @@ describe('TLS notes', () => {
         assert.equal(second, bytes.slice(16).join(':'));
         assert.deepEqual(fingerprintLines('AB'), ['AB', '']);
         assert.deepEqual(fingerprintLines(undefined), ['', '']);
+    });
+
+    it('gives every line the column where its value starts', () => {
+        const fingerprint = Array.from({ length: 32 }, () => 'AB').join(':');
+        const root = { subject: { CN: 'Root' }, issuer: { CN: 'Root' }, valid_from: 'a', valid_to: 'b', fingerprint256: 'root' };
+        root.issuerCertificate = root;
+        const socket = {
+            getPeerCertificate: () => ({
+                subject: { CN: 'localhost' },
+                issuer: { CN: 'Root' },
+                valid_from: 'a',
+                valid_to: 'b',
+                subjectaltname: 'DNS:localhost',
+                fingerprint256: fingerprint,
+                issuerCertificate: root
+            }),
+            authorized: true,
+            getCipher: () => ({ name: 'TLS_AES_256_GCM_SHA384' }),
+            getProtocol: () => 'TLSv1.3'
+        };
+        const lines = describeTls(socket);
+        // every value starts at its indent: after the label, the second half of the fingerprint under the first
+        const values = lines.map(line => line.text.slice(line.indent));
+        assert.deepEqual(values, [
+            'Certificate chain',
+            'CN=localhost',
+            'CN=Root',
+            'NotBefore: a; NotAfter: b',
+            'DNS:localhost',
+            fingerprint.slice(0, 47),
+            fingerprint.slice(48),
+            'CN=Root',
+            'CN=Root',
+            'NotBefore: a; NotAfter: b',
+            'OK',
+            'TLSv1.3, cipher: TLS_AES_256_GCM_SHA384'
+        ]);
+        assert.equal(lines[0].indent, 0);
+        assert.equal(lines[5].indent, lines[6].indent);
+        assert.deepEqual(describeTls({ ...socket, getPeerCertificate: () => ({}) })[0], { text: 'The server sent no certificate', indent: 0 });
     });
 });
