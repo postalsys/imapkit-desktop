@@ -12,6 +12,8 @@ copy /y build\ImapKitDesktop.exe %OUT%\ >nul || exit /b 1
 copy /y sidecar\package.json %OUT%\sidecar\ >nul || exit /b 1
 xcopy /e /i /q sidecar\src %OUT%\sidecar\src >nul || exit /b 1
 xcopy /e /i /q sidecar\node_modules %OUT%\sidecar\node_modules >nul || exit /b 1
+rem the sample messages of Messages > Import sample messages (sidecar/src/samples.js)
+xcopy /i /q shell\fixtures\structure\*.eml %OUT%\sidecar\fixtures >nul || exit /b 1
 rem a pinned Node.js LTS (scripts/node-version, the same on every platform), checked against the checksums of nodejs.org
 set /p NODE_VERSION=<"%~dp0node-version"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-node.ps1" -Version %NODE_VERSION% -Out %OUT%\node\node.exe || exit /b 1

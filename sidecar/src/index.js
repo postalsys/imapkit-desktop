@@ -27,6 +27,8 @@ import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
 import { statsLine } from './stats.js';
 import { mailboxStructure, sourceStructure } from './structure.js';
+import { messagePart } from './part-content.js';
+import { sampleMessages } from './samples.js';
 import { APPEARANCES, READING_PANES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
@@ -429,7 +431,12 @@ const methods = {
 
     // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
     messageStructure: params =>
-        params.path === OUTBOX ? sourceStructure(outbox.get(params.uid).raw) : mailboxStructure(server.control, params.path, params.uid),
+        params.path === OUTBOX
+            ? sourceStructure(outbox.get(params.uid).raw, { uid: params.uid, mailbox: OUTBOX })
+            : mailboxStructure(server.control, params.path, params.uid),
+
+    // the content of one part, as BODY[n] (raw) or BINARY[n] (decoded) gives it
+    messagePart: params => messagePart(messageOf(params.path, params.uid).raw, params.part, !!params.decoded),
 
     setFlags: params =>
         params.path === OUTBOX
@@ -465,6 +472,12 @@ const methods = {
             params.path === OUTBOX
                 ? outbox.add(fs.readFileSync(file), { from: '', to: [] }, null).uid
                 : server.control.addMessage(params.path, { raw: fs.readFileSync(file) }).uid
+        ),
+
+    // adds the sample messages of the Structure view to a mailbox, returns the new UIDs
+    importSamples: params =>
+        sampleMessages().map(({ raw }) =>
+            params.path === OUTBOX ? outbox.add(raw, { from: '', to: [] }, null).uid : server.control.addMessage(params.path, { raw }).uid
         ),
 
     composeMessage: async params => {
@@ -615,6 +628,7 @@ const ACTIONS = {
             : 'Deleted ' + which(params.path, params.uids) + ' from ' + where(params.path),
     addMessage: (params, result) => 'Added UID ' + result.uid + ' to ' + params.path,
     importMessages: (params, result) => 'Imported ' + result.length + ' message' + (result.length === 1 ? '' : 's') + ' into ' + where(params.path),
+    importSamples: (params, result) => 'Imported ' + result.length + ' sample messages into ' + where(params.path),
     composeMessage: params => 'Wrote a new message into ' + where(params.path),
     importStorage: () => 'Replaced the mailboxes with an imported file',
     reset: () => 'Reset the mailboxes to the defaults',

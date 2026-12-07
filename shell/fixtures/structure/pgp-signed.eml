@@ -1,0 +1,23 @@
+From: Signer <signer@example.com>
+To: Developer <dev@example.com>
+Subject: A PGP signed message
+Date: Mon, 07 Dec 2026 11:30:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/signed; micalg=pgp-sha256; protocol="application/pgp-signature"; boundary="p"
+
+--p
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Signed with a dummy PGP signature.
+--p
+Content-Type: application/pgp-signature; name="signature.asc"
+Content-Description: OpenPGP digital signature
+Content-Disposition: attachment; filename="signature.asc"
+
+-----BEGIN PGP SIGNATURE-----
+
+iQEzBAEBCAAdFiEEZHVtbXkgc2lnbmF0dXJlIG9ubHkAAAAAAAA=
+=abcd
+-----END PGP SIGNATURE-----
+--p--

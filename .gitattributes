@@ -3,3 +3,6 @@ host-win/src/generated/** text eol=lf
 mac/Sources/ImapKitDesktopKit/Generated/** text eol=lf
 linux/src/generated/** text eol=lf
 shell/generated/** text eol=lf
+# the fixture messages keep their CRLF line breaks octet for octet, the golden files are compared with LF
+shell/fixtures/structure/*.eml -text
+shell/fixtures/structure/*.outline.txt text eol=lf

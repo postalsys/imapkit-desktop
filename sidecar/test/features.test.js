@@ -154,6 +154,30 @@ describe('sidecar features', () => {
         );
         assert.deepStrictEqual(headers[0], { name: 'From', value: '"Bob, Jr." <bob@example.com>' });
         await assert.rejects(sidecar.call('messageStructure', { path: 'Junk', uid: 9999 }));
+        // where the message is, for the ready command of each part
+        const described = await sidecar.call('messageStructure', { path: 'Junk', uid });
+        assert.deepStrictEqual([described.uid, described.mailbox, described.flat[0].command], [uid, 'Junk', `UID FETCH ${uid} (BODY.PEEK[1])`]);
+        assert.deepStrictEqual(described.list, ['TEXT', 'PLAIN', null, null, null, '7BIT', 4, 1, null, null, null]);
+        // the content of a part, and a clear error for a part the message does not have
+        const part = await sidecar.call('messagePart', { path: 'Junk', uid, part: '1', decoded: true });
+        assert.deepStrictEqual([part.fetch, part.kind, part.text, part.truncated], ['BINARY[1]', 'text', 'Hi\r\n', false]);
+        await assert.rejects(sidecar.call('messagePart', { path: 'Junk', uid, part: '2' }), /The message has no part "2", its parts are 1/);
+        await assert.rejects(sidecar.call('messagePart', { path: 'Junk', uid: 9999, part: '1' }));
+    });
+
+    it('imports the sample messages of the Structure view into a folder', async () => {
+        await sidecar.call('createMailbox', { path: 'Samples' });
+        const uids = await sidecar.call('importSamples', { path: 'Samples' });
+        const names = fs.readdirSync(path.join(import.meta.dirname, '..', '..', 'shell', 'fixtures', 'structure')).filter(name => name.endsWith('.eml'));
+        assert.strictEqual(uids.length, names.length);
+        const subjects = (await sidecar.call('messages', { path: 'Samples' })).map(message => message.subject);
+        assert.ok(subjects.includes('Invoice with a logo'));
+        const related = (await sidecar.call('messages', { path: 'Samples' })).find(message => message.subject === 'Invoice with a logo');
+        const { flat } = await sidecar.call('messageStructure', { path: 'Samples', uid: related.uid });
+        const logo = flat.find(entry => entry.type === 'image/png');
+        const image = await sidecar.call('messagePart', { path: 'Samples', uid: related.uid, part: logo.section, decoded: true });
+        assert.deepStrictEqual([image.kind, image.imageType], ['image', 'image/png']);
+        await sidecar.waitFor(message => message.event === 'trace' && /Imported \d+ sample messages into Samples/.test(message.data.text));
     });
 
     it('reports flag changes with the messages', async () => {

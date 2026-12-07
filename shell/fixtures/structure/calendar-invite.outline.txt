@@ -1,0 +1,4 @@
+- | 0 | multipart/alternative | - | - | - | boundary c | -
+1 | 1 | text/plain | 7bit | 62 | 0 | charset utf-8 | -
+2 | 1 | text/html | 7bit | 76 | 0 | charset utf-8 | -
+3 | 1 | text/calendar | 7bit | 333 | 13 | charset utf-8 | -

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Puts the sidecar and the pinned node into an app's resources: <dir>/sidecar with the sidecar's production
 # dependencies (installed from the lockfile in a copy under build/, so sidecar/node_modules is left alone) and the
-# node binary of the platform (scripts/fetch-node.sh) at <dir>/node, or at the file given third.
+# node binary of the platform (scripts/fetch-node.sh) at <dir>/node, or at the file given third. The sample messages of
+# the Structure view (shell/fixtures/structure) go to <dir>/sidecar/fixtures.
 #
 #   scripts/stage-sidecar.sh <dir> darwin-arm64|linux-x64|linux-arm64 [node file]
 set -euo pipefail
@@ -16,4 +17,7 @@ cp sidecar/package.json sidecar/package-lock.json "$STAGE/"
 cp -R sidecar/src "$STAGE/src"
 (cd "$STAGE" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
 cp -R "$STAGE/package.json" "$STAGE/src" "$STAGE/node_modules" "$DIR/sidecar/"
+# the sample messages of Messages > Import sample messages (sidecar/src/samples.js)
+mkdir -p "$DIR/sidecar/fixtures"
+cp shell/fixtures/structure/*.eml "$DIR/sidecar/fixtures/"
 scripts/fetch-node.sh "$PLATFORM" "$NODE"

@@ -1,0 +1,5 @@
+- | 0 | multipart/mixed | - | - | - | boundary y | -
+1 | 1 | text/plain | 7bit | 30 | 0 | - | no_charset
+2 | 1 | application/octet-stream | base64 | 0 | - | attachment, “empty.bin” | empty_part
+3 | 1 | multipart/alternative | - | - | - | boundary z | single_part_multipart
+3.1 | 2 | text/plain | 7bit | 21 | 0 | charset utf-8 | -

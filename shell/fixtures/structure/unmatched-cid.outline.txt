@@ -1,0 +1,5 @@
+- | 0 | multipart/related | - | - | - | boundary r | -
+1 | 1 | text/html | 7bit | 77 | 0 | charset utf-8 | unmatched_cid
+2 | 1 | image/png | base64 | 96 | - | Content-ID <logo@example.com> | -
+3 | 1 | image/png | base64 | 96 | - | Content-ID <unused@example.com> | unused_cid
+4 | 1 | image/png | base64 | 96 | - | - | inline_without_cid
