@@ -57,6 +57,13 @@ final class UITest {
             while capture.isRunning { await pause(0.05) }
         } catch {}
         check(capture.terminationStatus == 0 && FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
+        // the picture can take in a child window of a control (a search field's) beyond the window: cut to the window
+        let scale = window.backingScaleFactor
+        if let image = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           image.width > Int(window.frame.width * scale) || image.height > Int(window.frame.height * scale),
+           let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: window.frame.width * scale, height: window.frame.height * scale)) {
+            try? NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])?.write(to: file)
+        }
     }
 
     func text(in view: NSView) -> [String] {
@@ -148,6 +155,31 @@ final class UITest {
         app.discardChanges()
     }
 
+    /// Connections: a real IMAP client logs in and out, its session and its lines show
+    func connections(_ window: NSWindow) async {
+        app.mainWindow.select(.connections)
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        client.arguments = ["127.0.0.1", String(port)]
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = FileHandle.nullDevice
+        try? client.run()
+        input.fileHandleForWriting.write(Data("a LOGIN testuser testpass\r\nb SELECT INBOX\r\n".utf8))
+        await wait("the session shows with its user") { text(in: window.contentView!).contains("testuser") }
+        await wait("the log shows the client's LOGIN") {
+            views(NSTextView.self, in: window.contentView!).contains { $0.string.contains("C: a LOGIN testuser testpass") }
+        }
+        if let table = views(NSTableView.self, in: window.contentView!).first {
+            table.selectRowIndexes([0], byExtendingSelection: false)
+        }
+        await shot(window, "mac-light-connections-session")
+        input.fileHandleForWriting.write(Data("c LOGOUT\r\n".utf8))
+        await wait("the session closes") { text(in: window.contentView!).contains("Closed") }
+        client.terminate()
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -162,6 +194,7 @@ final class UITest {
         await overview(window)
         await extensions(window)
         await accounts(window)
+        await connections(window)
 
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])

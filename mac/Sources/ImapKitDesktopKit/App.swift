@@ -26,6 +26,8 @@ func dataDirectory() -> URL {
 @MainActor
 public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     public let state = AppState()
+    /// The sessions and the protocol log, kept while other sections show
+    let connections = ConnectionsStore()
     public private(set) var sidecar: Sidecar!
     public private(set) var mainWindow: MainWindowController!
     private var settingsWindow: SettingsWindowController?
@@ -82,7 +84,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         switch name {
         case "status":
             state.apply(status: data)
+        case "trace":
+            connections.trace(data)
         case "session":
+            connections.session(data)
             guard let id = data["id"] as? String else { return }
             if data["type"] as? String == "close" {
                 sessions.remove(id)

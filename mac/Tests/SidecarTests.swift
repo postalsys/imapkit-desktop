@@ -37,3 +37,23 @@ import Testing
     #expect(config.value(at: "id.values.version") as? String == "y")
     #expect((config["smtp"] as? [String: Any])?["maxSize"] is NSNull)
 }
+
+@MainActor @Test func traceTextIsSplitIntoLines() async {
+    let store = ConnectionsStore()
+    store.trace(["id": "imap-1", "direction": "in", "text": "a LOGIN x y\r\nb SELECT INBOX\r\n", "time": "2026-12-07T10:00:00.000Z"])
+    store.trace(["id": "imap-1", "direction": "out", "text": "* 1 EXISTS\n", "time": "2026-12-07T10:00:00.001Z"])
+    #expect(store.lines.map(\.text) == ["a LOGIN x y", "b SELECT INBOX", "* 1 EXISTS"])
+    #expect(logText(store.lines, dataOnly: true) == "a LOGIN x y\nb SELECT INBOX\n* 1 EXISTS")
+    #expect(logText(Array(store.lines.prefix(1)), dataOnly: false).hasSuffix(" C: a LOGIN x y"))
+}
+
+@MainActor @Test func openSessionsComeFirst() {
+    let store = ConnectionsStore()
+    store.session(["id": "imap-1", "kind": "imap", "number": 1, "type": "open"])
+    store.session(["id": "imap-2", "kind": "imap", "number": 2, "type": "open"])
+    store.session(["id": "imap-1", "type": "close"])
+    #expect(store.ordered.map(\.id) == ["imap-2", "imap-1"])
+    #expect(store.ordered.last?.closed == true)
+    store.clearClosed()
+    #expect(store.ordered.map(\.id) == ["imap-2"])
+}

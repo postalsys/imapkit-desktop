@@ -347,6 +347,7 @@ final class SectionContainerController: NSViewController {
     private let body = NSStackView()
     private var restartBar: RestartBar?
     private var content: SectionContent?
+    private var fullView: ConnectionsView?
     private weak var app: AppController?
 
     override func loadView() {
@@ -410,6 +411,26 @@ final class SectionContainerController: NSViewController {
             app.state.observe { [weak self] in self?.refresh() }
         }
         section = info.id
+        fullView?.stop()
+        fullView?.view.removeFromSuperview()
+        fullView = nil
+        // Connections fills the section, without the line under the title
+        if info.id == .connections {
+            let full = ConnectionsView(app: app)
+            fullView = full
+            content = nil
+            scroll.isHidden = true
+            full.view.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(full.view)
+            NSLayoutConstraint.activate([
+                full.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                full.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                full.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                full.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            return
+        }
+        scroll.isHidden = false
         subtitle.stringValue = info.subtitle
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let content = SectionContent(section: info.id, app: app)
