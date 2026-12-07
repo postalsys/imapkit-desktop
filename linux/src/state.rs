@@ -75,23 +75,63 @@ impl Appearance {
     }
 }
 
-/// The app's preferences, kept by the sidecar apart from the settings (`setPreferences`, `hello`)
+/// Where Messages shows the open message: right of the list, under it, or only in focus mode
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadingPane {
+    #[default]
+    Right,
+    Bottom,
+    Off,
+}
+
+impl ReadingPane {
+    pub fn parse(value: &str) -> Option<ReadingPane> {
+        match value {
+            "right" => Some(ReadingPane::Right),
+            "bottom" => Some(ReadingPane::Bottom),
+            "off" => Some(ReadingPane::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReadingPane::Right => "right",
+            ReadingPane::Bottom => "bottom",
+            ReadingPane::Off => "off",
+        }
+    }
+}
+
+/// The app's preferences, kept by the sidecar apart from the settings (`setPreferences`, `hello`)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub appearance: Appearance,
     pub messages_as_sent: bool,
+    pub reading_pane: ReadingPane,
+    pub show_folders: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Preferences {
+        Preferences {
+            appearance: Appearance::default(),
+            messages_as_sent: false,
+            reading_pane: ReadingPane::default(),
+            show_folders: true,
+        }
+    }
 }
 
 impl Preferences {
-    /// Reads `{ appearance, messagesAsSent }`; what is missing or unknown keeps its default
+    /// Reads `{ appearance, messagesAsSent, readingPane, showFolders }`; what is missing or unknown keeps its default
     pub fn from_value(value: &Value) -> Preferences {
+        let text = |key: &str| value.get(key).and_then(Value::as_str);
         Preferences {
-            appearance: value
-                .get("appearance")
-                .and_then(Value::as_str)
-                .and_then(Appearance::parse)
-                .unwrap_or_default(),
+            appearance: text("appearance").and_then(Appearance::parse).unwrap_or_default(),
             messages_as_sent: value.get("messagesAsSent").and_then(Value::as_bool).unwrap_or(false),
+            reading_pane: text("readingPane").and_then(ReadingPane::parse).unwrap_or_default(),
+            show_folders: value.get("showFolders").and_then(Value::as_bool).unwrap_or(true),
         }
     }
 
@@ -100,6 +140,8 @@ impl Preferences {
         match preference {
             "appearance" => Some(self.appearance.as_str().to_string()),
             "messagesAsSent" => Some(self.messages_as_sent.to_string()),
+            "readingPane" => Some(self.reading_pane.as_str().to_string()),
+            "showFolders" => Some(self.show_folders.to_string()),
             _ => None,
         }
     }
@@ -249,9 +291,14 @@ mod tests {
             Preferences::from_value(&json!({ "appearance": "dark", "messagesAsSent": true })),
             Preferences {
                 appearance: Appearance::Dark,
-                messages_as_sent: true
+                messages_as_sent: true,
+                ..Preferences::default()
             }
         );
+        let layout = Preferences::from_value(&json!({ "readingPane": "bottom", "showFolders": false }));
+        assert_eq!((layout.reading_pane, layout.show_folders), (ReadingPane::Bottom, false));
+        assert_eq!(layout.text("readingPane").as_deref(), Some("bottom"));
+        assert!(Preferences::default().show_folders);
         assert_eq!(
             Preferences::from_value(&json!({ "appearance": "purple" })),
             Preferences::default()

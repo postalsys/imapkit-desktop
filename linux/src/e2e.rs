@@ -308,9 +308,56 @@ impl Test {
         .await;
         self.wait("the list shows it", || self.shows("alice@example.com")).await;
         self.shot("linux-light-accounts-changed").await;
+
+        // two accounts: the Overview's Account group picks whose user name and password show
+        main.select(Section::Overview);
+        let picker = || {
+            descendants::<gtk::DropDown>(main.window.upcast_ref())
+                .into_iter()
+                .find(|picker| picker.widget_name() == "overview-account")
+        };
+        self.wait("two accounts give the Overview an account picker", || {
+            picker().is_some()
+        })
+        .await;
+        if let Some(picker) = picker() {
+            picker.set_selected(1);
+        }
+        self.wait("the picker shows the other account", || {
+            self.app
+                .overview
+                .borrow()
+                .as_ref()
+                .and_then(|o| o["account"].as_str().map(str::to_string))
+                == Some("alice@example.com".to_string())
+                && picker().is_some_and(|picker| picker.selected() == 1)
+        })
+        .await;
+        // the Account group is under the fold: the page goes to its end
+        if let Some(scroll) = picker()
+            .and_then(|picker| picker.ancestor(gtk::ScrolledWindow::static_type()))
+            .and_downcast::<gtk::ScrolledWindow>()
+        {
+            let adjustment = scroll.vadjustment();
+            adjustment.set_value(adjustment.upper() - adjustment.page_size());
+        }
+        self.shot("linux-light-overview-accounts").await;
+        main.select(Section::Accounts);
         self.app.discard_changes();
         self.wait("Discard drops the account", || !self.shows("alice@example.com"))
             .await;
+        main.select(Section::Overview);
+        self.wait("one account again, no picker, the first account back", || {
+            picker().is_none()
+                && self
+                    .app
+                    .overview
+                    .borrow()
+                    .as_ref()
+                    .and_then(|o| o["account"].as_str().map(str::to_string))
+                    == Some("testuser".to_string())
+        })
+        .await;
     }
 
     /// Connections: a real IMAP client logs in and out, its session and its lines show
@@ -429,6 +476,70 @@ impl Test {
 
     fn messages_view(&self) -> Option<Rc<crate::messages::MessagesView>> {
         self.app.messages_view.borrow().upgrade()
+    }
+
+    /// Messages at three widths (three panes, the folder picker, a smaller window), and in the light look the picker
+    /// open, focus mode and the reading pane at the bottom
+    async fn messages_layout(&self, name: &str) {
+        use crate::messages::Tier;
+        let main = self.app.main().clone();
+        main.select(Section::Messages);
+        let tier = |want: Tier| self.messages_view().is_some_and(|view| view.tier() == want);
+        for (width, height, tier_wanted, picture) in [
+            (1440, 900, Tier::Wide, format!("linux-{name}-messages-wide")),
+            (760, 600, Tier::Picker, format!("linux-{name}-narrow-messages")),
+        ] {
+            main.window.set_default_size(width, height);
+            self.wait(&format!("Messages at {width} wide is {tier_wanted:?}"), || {
+                tier(tier_wanted)
+            })
+            .await;
+            self.wait_message().await;
+            self.shot(&picture).await;
+        }
+        self.check(
+            self.messages_view().is_some_and(|view| view.picker.is_visible()),
+            "the folders fold into the picker",
+        );
+        main.window.set_default_size(1040, 700);
+        self.wait("Messages at 1040 wide has the picker beside the sidebar", || {
+            tier(Tier::Picker) && !main.split.is_collapsed() && main.split.shows_sidebar()
+        })
+        .await;
+        if name != "light" {
+            return;
+        }
+        let Some(view) = self.messages_view() else { return };
+        view.picker.set_active(true);
+        self.wait("the picker shows the folders", || view.picker.is_active())
+            .await;
+        self.shot("linux-light-messages-picker").await;
+        view.picker.set_active(false);
+
+        // focus mode: the reading pane alone, "‹ Inbox, 1 of 1"
+        self.check(view.focus(true), "a message goes into focus mode");
+        self.wait("focus mode gives the message the whole width", || {
+            view.focused.get() && !view.picker.is_visible()
+        })
+        .await;
+        self.check(self.shows(" of "), "focus mode says where the message is in the list");
+        self.wait_message().await;
+        self.shot("linux-light-messages-focus").await;
+        self.check(view.go_back(), "Escape leaves focus mode");
+
+        // the reading pane at the bottom keeps the list's columns
+        self.app.set_preferences(json!({ "readingPane": "bottom" }));
+        self.wait("Reading pane Bottom puts the message under the list", || {
+            self.app.state.borrow().preferences.reading_pane == crate::state::ReadingPane::Bottom
+                && self.shows("Subject")
+        })
+        .await;
+        self.shot("linux-light-messages-bottom").await;
+        self.app.set_preferences(json!({ "readingPane": "right" }));
+        self.wait("Reading pane Right again", || {
+            self.app.state.borrow().preferences.reading_pane == crate::state::ReadingPane::Right
+        })
+        .await;
     }
 
     /// Waits until the message of the reading pane has loaded
@@ -610,7 +721,10 @@ impl Test {
         if let Some(view) = self.messages_view() {
             view.create_folder(None, "Test folder");
         }
-        self.wait("a new folder lists", || self.shows("Test folder")).await;
+        self.wait("a new folder lists", || {
+            self.messages_view().is_some_and(|view| view.has_folder("Test folder"))
+        })
+        .await;
 
         let dialog = self.messages_view().and_then(|view| view.compose());
         self.wait("New Mail opens its dialog", || {
@@ -632,6 +746,8 @@ impl Test {
             settings.set_gtk_font_name(Some("Cantarell 11"));
         }
         let main = self.app.main().clone();
+        // the pictures' size, whatever the screen lets the window open at
+        main.window.set_default_size(1040, 700);
         main.window.present();
         self.check(!self.app.state.borrow().version.is_empty(), "the sidecar answers hello");
         self.check(
@@ -689,7 +805,7 @@ impl Test {
             for info in SECTIONS {
                 main.select(info.id);
                 self.check(
-                    main.selected() == info.id && main.content.title() == info.title,
+                    main.selected() == info.id && main.title.title() == info.title,
                     &format!("{} is shown", info.title),
                 );
                 if info.id == Section::Messages {
@@ -700,6 +816,7 @@ impl Test {
                     self.shot(&format!("linux-{name}-messages-reading")).await;
                 }
             }
+            self.messages_layout(name).await;
             main.select(Section::Overview);
             self.shot_menu(&format!("linux-{name}-menu")).await;
         }
@@ -708,15 +825,36 @@ impl Test {
         main.window.set_default_size(400, 700);
         self.wait("a narrow window collapses the split view", || main.split.is_collapsed())
             .await;
-        main.split.set_show_content(false);
+        main.split.set_show_sidebar(true);
         self.shot("linux-dark-narrow").await;
         main.select(Section::Connections);
-        self.wait("a section takes the narrow window", || main.split.shows_content())
+        self.wait("a section takes the narrow window", || !main.split.shows_sidebar())
             .await;
         self.shot("linux-dark-narrow-section").await;
+        // Messages one pane at a time: the list, then the message with the way back
         main.select(Section::Messages);
+        self.wait("a narrow Messages shows one pane", || {
+            self.messages_view()
+                .is_some_and(|view| view.tier() == crate::messages::Tier::Narrow)
+        })
+        .await;
+        if let Some(view) = self.messages_view() {
+            view.selection.set_selected(gtk::INVALID_LIST_POSITION);
+        }
+        self.select_message("Welcome");
         self.wait_message().await;
-        self.shot("linux-dark-narrow-messages").await;
+        self.wait("opening a message shows it in place of the list", || {
+            self.messages_view().is_some_and(|view| view.narrow_reader.get())
+        })
+        .await;
+        self.shot("linux-dark-narrow-messages-reader").await;
+        if let Some(view) = self.messages_view() {
+            view.go_back();
+        }
+        self.wait("Back shows the list again", || {
+            self.messages_view().is_some_and(|view| !view.narrow_reader.get())
+        })
+        .await;
         main.window.set_default_size(1040, 700);
         self.wait("the wide window shows both again", || !main.split.is_collapsed())
             .await;

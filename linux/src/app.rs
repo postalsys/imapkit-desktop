@@ -91,6 +91,8 @@ pub struct App {
     shown_appearance: Cell<Option<Appearance>>,
     /// The overview of the server (the sidecar's overview method): services and email client settings
     pub overview: RefCell<Option<Value>>,
+    /// the test account whose user name and password the Overview shows, None for the first (while the app runs)
+    pub overview_account: RefCell<Option<String>>,
     overview_requests: OneAtATime,
     /// what the overview last asked for was of: the draft, the saved settings and the status
     overview_asked: RefCell<Option<Value>>,
@@ -120,6 +122,7 @@ impl App {
             shown_server: Cell::new(None),
             shown_appearance: Cell::new(None),
             overview: RefCell::default(),
+            overview_account: RefCell::default(),
             overview_requests: OneAtATime::default(),
             overview_asked: RefCell::default(),
             connections: Rc::default(),
@@ -240,18 +243,21 @@ impl App {
 
     /// Asks the sidecar for the overview of the draft (or of the running server) when the draft, the saved settings
     /// or the status changed, one request at a time; a change while one is out asks again when it is back
-    fn refresh_overview(self: &Rc<Self>) {
+    pub fn refresh_overview(self: &Rc<Self>) {
         let Some(sidecar) = self.sidecar.get() else { return };
         let (params, fingerprint) = {
             let state = self.state.borrow();
             if state.version.is_empty() {
                 return;
             }
-            let params = if state.changed() {
+            let mut params = if state.changed() {
                 json!({ "config": state.draft })
             } else {
                 json!({})
             };
+            if let Some(account) = self.overview_account.borrow().as_ref() {
+                params["account"] = json!(account);
+            }
             (params.clone(), json!([params, state.config, state.status]))
         };
         if self.overview_asked.borrow().as_ref() == Some(&fingerprint) {
@@ -536,6 +542,23 @@ impl App {
             Command::MessagesAsSent => {
                 let on = self.state.borrow().preferences.messages_as_sent;
                 self.set_preferences(json!({ "messagesAsSent": !on }));
+            }
+            Command::ReadingPaneRight | Command::ReadingPaneBottom | Command::ReadingPaneOff => {
+                let info = info(command);
+                if let (Some(preference), Some(value)) = (info.check_preference, info.check_value) {
+                    self.set_preferences(json!({ preference: value }));
+                }
+            }
+            Command::ShowFolders => {
+                let on = self.state.borrow().preferences.show_folders;
+                self.set_preferences(json!({ "showFolders": !on }));
+            }
+            Command::FocusMessage => {
+                // Messages opens with the message it had, then takes the whole width for it
+                self.main().select(Section::Messages);
+                if let Some(view) = self.messages_view.borrow().upgrade() {
+                    view.focus(true);
+                }
             }
             Command::CheckUpdates => self.check_updates(),
             Command::ThirdPartyNotices => self.open_notices(),
@@ -854,35 +877,58 @@ impl App {
 /// The name of the appearance switcher in the primary menu (window.rs puts the widget there)
 pub const APPEARANCE_SWITCHER: &str = "appearance";
 
+/// The preference the switcher sets; the other radio values are submenus
+pub const APPEARANCE_PREFERENCE: &str = "appearance";
+
 /// The words and the action of the item that opens the keyboard shortcuts, a GNOME convention outside the table
 pub const SHORTCUTS_LABEL: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ACTION: &str = "app.shortcuts";
 pub const SHORTCUTS_ACCEL: &str = "<Control>question";
 
-/// The primary menu from the command table: the appearance switcher at the top as GNOME's apps have it (the radio
-/// commands of the table), then the commands of each menu in sections as the table separates them, Keyboard shortcuts
-/// before About, and Quit last
+/// An entry of the primary menu: a command, or a submenu of the radio values of a preference (Reading pane)
+enum MenuEntry {
+    Item(Command),
+    Submenu(&'static str, Vec<Command>),
+}
+
+/// The primary menu from the command table: the appearance switcher at the top, then the commands in their groups
+/// (a group starts with a new menu or a separator), the other radio values as submenus; Keyboard shortcuts, About
+/// and Quit last, as GNOME's apps have them
 pub fn build_menu() -> gio::Menu {
-    let mut groups: Vec<Vec<Command>> = Vec::new();
+    let mut groups: Vec<Vec<MenuEntry>> = Vec::new();
     let mut last_menu = Menu::None;
     let mut switcher = false;
     let listed = COMMANDS
         .iter()
         .filter(|info| info.menu != Menu::None && info.id != Command::Quit);
     for info in listed {
-        if matches!(action_of(info).1, ActionKind::Radio(_)) {
+        let radio = matches!(action_of(info).1, ActionKind::Radio(_));
+        if radio && info.check_preference == Some(APPEARANCE_PREFERENCE) {
             switcher = true;
             continue;
         }
         if groups.is_empty() || info.menu != last_menu || info.separator_before {
             groups.push(Vec::new());
         }
-        if let Some(commands) = groups.last_mut() {
-            commands.push(info.id);
-        }
         last_menu = info.menu;
+        let Some(entries) = groups.last_mut() else { continue };
+        match (radio, info.submenu) {
+            (true, Some(title)) => match entries.last_mut() {
+                Some(MenuEntry::Submenu(open, commands)) if *open == title => commands.push(info.id),
+                _ => entries.push(MenuEntry::Submenu(title, vec![info.id])),
+            },
+            _ => entries.push(MenuEntry::Item(info.id)),
+        }
     }
 
+    let item = |command: Command| {
+        let info = info(command);
+        let item = gio::MenuItem::new(Some(info.label), Some(&detailed_action(info)));
+        if info.needs.is_some() {
+            item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        }
+        item
+    };
     let menu = gio::Menu::new();
     if switcher {
         let section = gio::Menu::new();
@@ -892,19 +938,23 @@ pub fn build_menu() -> gio::Menu {
         menu.append_section(None, &section);
     }
     let count = groups.len();
-    for (index, commands) in groups.into_iter().enumerate() {
+    for (index, entries) in groups.into_iter().enumerate() {
         let section = gio::Menu::new();
         let last = index + 1 == count;
         if last {
             section.append(Some(SHORTCUTS_LABEL), Some(SHORTCUTS_ACTION));
         }
-        for command in commands {
-            let info = info(command);
-            let item = gio::MenuItem::new(Some(info.label), Some(&detailed_action(info)));
-            if info.needs.is_some() {
-                item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(command) => section.append_item(&item(command)),
+                MenuEntry::Submenu(title, commands) => {
+                    let submenu = gio::Menu::new();
+                    for command in commands {
+                        submenu.append_item(&item(command));
+                    }
+                    section.append_submenu(Some(title), &submenu);
+                }
             }
-            section.append_item(&item);
         }
         if last {
             let quit = info(Command::Quit);
@@ -958,6 +1008,7 @@ mod tests {
                     ])
                 ),
                 (None, names(&["Show messages as sent"])),
+                (None, names(&["Reading pane", "Show folders", "Focus on message"])),
                 (None, names(&["Check for updates\u{2026}", "Third-party notices"])),
                 (None, names(&["Keyboard shortcuts", "About ImapKit Desktop", "Quit"])),
             ]

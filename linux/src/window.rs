@@ -1,14 +1,14 @@
-//! The main window (docs/design.md): a navigation split view with the sidebar (the server's state with Start or Stop,
-//! then the sections in their groups) and the selected section. On a narrow window the split view collapses and the
-//! sidebar and the section are shown one at a time, as libadwaita does.
+//! The main window (docs/design.md): an overlay split view with the sidebar (the server's state with Start or Stop,
+//! then the sections in their groups) and the selected section. Below 920 sp the sidebar collapses: a toggle in the
+//! section's header bar shows it over the section, as Files does.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib, pango};
+use gtk::{gdk, gio, glib, pango};
 
-use crate::app::APPEARANCE_SWITCHER;
+use crate::app::{APPEARANCE_PREFERENCE, APPEARANCE_SWITCHER};
 use crate::generated::{COMMANDS, SECTIONS, Section, SectionInfo, group_title, words};
 use crate::keys::{ActionKind, action_of};
 use crate::state::{AppState, Counts, ServerState, count_text};
@@ -117,10 +117,11 @@ pub type SectionBuilder = Rc<dyn Fn(&'static SectionInfo) -> Option<Rc<dyn Secti
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
-    pub split: adw::NavigationSplitView,
+    pub split: adw::OverlaySplitView,
     pub list: gtk::ListBox,
     pub status: StatusView,
-    pub content: adw::NavigationPage,
+    /// the section's title in its header bar
+    pub title: adw::WindowTitle,
     toolbar: adw::ToolbarView,
     /// the section's header bar, and the buttons the section shown put in it
     header: adw::HeaderBar,
@@ -138,11 +139,12 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(application: &adw::Application, menu: &gio::Menu) -> Rc<MainWindow> {
+        let (width, height) = default_size();
         let window = adw::ApplicationWindow::builder()
             .application(application)
             .title(words::APP_NAME)
-            .default_width(1040)
-            .default_height(700)
+            .default_width(width)
+            .default_height(height)
             .width_request(360)
             .height_request(400)
             .build();
@@ -157,7 +159,10 @@ impl MainWindow {
         if let Some(popover) = menu_button.popover().and_downcast::<gtk::PopoverMenu>() {
             popover.add_child(&appearance_switcher(), APPEARANCE_SWITCHER);
         }
-        let sidebar_header = adw::HeaderBar::new();
+        let sidebar_header = adw::HeaderBar::builder()
+            .show_end_title_buttons(false)
+            .title_widget(&adw::WindowTitle::new(words::APP_NAME, ""))
+            .build();
         sidebar_header.pack_end(&menu_button);
 
         let status = StatusView::new();
@@ -202,37 +207,44 @@ impl MainWindow {
         let sidebar_view = adw::ToolbarView::new();
         sidebar_view.add_top_bar(&sidebar_header);
         sidebar_view.set_content(Some(&sidebar_scroll));
-        let sidebar = adw::NavigationPage::builder()
-            .title(words::APP_NAME)
-            .tag("sidebar")
-            .child(&sidebar_view)
-            .build();
-
-        // the section: a header bar with its title, the restart bar, then its page
+        // the section: a header bar with the sidebar's toggle and its title, the restart bar, then its page
         let toolbar = adw::ToolbarView::new();
-        let header = adw::HeaderBar::new();
+        let title = adw::WindowTitle::new(SECTIONS[0].title, "");
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        let show_sidebar = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("Show sidebar")
+            .visible(false)
+            .build();
+        header.pack_start(&show_sidebar);
         toolbar.add_top_bar(&header);
         let (restart_bar, restart, discard) = restart_bar();
         toolbar.add_top_bar(&restart_bar);
-        let content = adw::NavigationPage::builder()
-            .title(SECTIONS[0].title)
-            .tag("content")
-            .child(&toolbar)
-            .build();
 
-        let split = adw::NavigationSplitView::builder()
-            .sidebar(&sidebar)
-            .content(&content)
+        let split = adw::OverlaySplitView::builder()
+            .sidebar(&sidebar_view)
+            .content(&toolbar)
             .min_sidebar_width(220.0)
             .max_sidebar_width(280.0)
+            .build();
+        show_sidebar
+            .bind_property("active", &split, "show-sidebar")
+            .bidirectional()
+            .sync_create()
             .build();
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
         window.set_content(Some(&toasts));
-        // GNOME Settings collapses at about this width
+        // below this the sidebar goes over the section, shown with the toggle
         let breakpoint =
-            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 600sp").expect("a condition"));
+            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 920sp").expect("a condition"));
         breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        breakpoint.add_setter(&show_sidebar, "visible", Some(&true.to_value()));
+        // collapsing hides the sidebar; a wide window shows it again
+        let shown = split.clone();
+        breakpoint.connect_unapply(move |_| shown.set_show_sidebar(true));
+        let hidden = split.clone();
+        breakpoint.connect_apply(move |_| hidden.set_show_sidebar(false));
         window.add_breakpoint(breakpoint);
 
         let main = Rc::new(MainWindow {
@@ -240,7 +252,7 @@ impl MainWindow {
             split,
             list,
             status,
-            content,
+            title,
             toolbar,
             header,
             header_buttons: RefCell::default(),
@@ -262,7 +274,7 @@ impl MainWindow {
         let weak = Rc::downgrade(&main);
         main.list.connect_row_activated(move |_, _| {
             if let Some(main) = weak.upgrade() {
-                main.split.set_show_content(true);
+                main.show_section_only();
             }
         });
         // F6 (and Shift+F6) moves between the sidebar and the section
@@ -282,8 +294,14 @@ impl MainWindow {
         }
         main.window.add_controller(keys);
         main.select(Section::Overview);
-        main.split.set_show_content(false);
         main
+    }
+
+    /// On a collapsed window the sidebar goes away, so the section is seen
+    fn show_section_only(&self) {
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
     }
 
     /// Shows a section and selects it in the sidebar; on a narrow window the section takes the window
@@ -292,7 +310,7 @@ impl MainWindow {
             self.list.select_row(Some(&row.row));
         }
         self.show(section);
-        self.split.set_show_content(true);
+        self.show_section_only();
     }
 
     /// F6: the focus from the sidebar to the section's first control, or back to the sidebar's selected row
@@ -300,12 +318,12 @@ impl MainWindow {
         let in_sidebar = gtk::prelude::GtkWindowExt::focus(&self.window)
             .is_some_and(|focus| focus.is_ancestor(&self.list) || focus == *self.list.upcast_ref::<gtk::Widget>());
         if in_sidebar {
-            self.split.set_show_content(true);
+            self.show_section_only();
             if let Some(content) = self.toolbar.content() {
                 content.child_focus(gtk::DirectionType::TabForward);
             }
         } else {
-            self.split.set_show_content(false);
+            self.split.set_show_sidebar(true);
             if let Some(row) = self.list.selected_row() {
                 row.grab_focus();
             }
@@ -336,7 +354,7 @@ impl MainWindow {
         if self.selected.replace(section) == section && self.toolbar.content().is_some() {
             return;
         }
-        self.content.set_title(info.title);
+        self.title.set_title(info.title);
         // the view shown goes first, so it lets go of what it watches before the next one starts
         self.current.take();
         self.toolbar.set_content(None::<&gtk::Widget>);
@@ -426,6 +444,18 @@ impl MainWindow {
     }
 }
 
+/// The window's first size: 1280 x 800 where it fits in 85% of the monitor, else 1040 x 700
+fn default_size() -> (i32, i32) {
+    let monitor = gdk::Display::default()
+        .and_then(|display| display.monitors().item(0))
+        .and_downcast::<gdk::Monitor>();
+    let fits = monitor.is_some_and(|monitor| {
+        let area = monitor.geometry();
+        1280.0 <= area.width() as f64 * 0.85 && 800.0 <= area.height() as f64 * 0.85
+    });
+    if fits { (1280, 800) } else { (1040, 700) }
+}
+
 /// The restart bar: what changed needs a restart, Discard and Restart; hidden until the settings change
 fn restart_bar() -> (gtk::Revealer, gtk::Button, gtk::Button) {
     let icon = gtk::Image::builder()
@@ -497,6 +527,9 @@ fn appearance_switcher() -> gtk::Box {
         let (name, ActionKind::Radio(value)) = action_of(info) else {
             continue;
         };
+        if info.check_preference != Some(APPEARANCE_PREFERENCE) {
+            continue;
+        }
         let button = gtk::CheckButton::builder()
             .action_name(format!("app.{name}"))
             .action_target(&value.to_variant())

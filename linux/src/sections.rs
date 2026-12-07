@@ -412,14 +412,18 @@ impl SectionContent {
         let parts = ListGroup::new(form);
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
-            let groups = app
-                .overview
-                .borrow()
-                .as_ref()
-                .and_then(|overview| overview.get("clientSettings").cloned())
-                .unwrap_or(Value::Null);
+            let overview = app.overview.borrow().clone().unwrap_or(Value::Null);
+            let groups = overview.get("clientSettings").cloned().unwrap_or(Value::Null);
+            let accounts: Vec<String> = overview
+                .get("accounts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str().map(str::to_string))
+                .collect();
+            let account = overview.get("account").and_then(Value::as_str).map(str::to_string);
             let weak = content.app.clone();
-            parts.show(groups.clone(), "", || {
+            parts.show(json!([groups.clone(), accounts.clone(), account.clone()]), "", || {
                 // a group of rows for each part, under the section's group with its Copy all
                 let column = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
@@ -427,7 +431,12 @@ impl SectionContent {
                     .margin_top(6)
                     .build();
                 for group in groups.as_array().into_iter().flatten() {
-                    column.append(&client_settings_part(group, &weak));
+                    let part = client_settings_part(group, &weak);
+                    // with several test accounts, whose user name and password show
+                    if group.get("id").and_then(Value::as_str) == Some("account") && accounts.len() > 1 {
+                        part.set_header_suffix(Some(&account_picker(&accounts, account.as_deref(), &weak)));
+                    }
+                    column.append(&part);
                 }
                 vec![column.upcast()]
             });
@@ -1134,6 +1143,32 @@ impl SectionView for SectionContent {
         *kept = refreshers;
         kept.extend(added);
     }
+}
+
+/// The Overview's account picker: choosing one asks for the overview of that account; the app keeps the choice
+/// while it runs, and the sidecar falls back to the first account when it is gone
+fn account_picker(accounts: &[String], shown: Option<&str>, app: &Weak<App>) -> gtk::DropDown {
+    let names: Vec<&str> = accounts.iter().map(String::as_str).collect();
+    let picker = gtk::DropDown::builder()
+        .model(&gtk::StringList::new(&names))
+        .selected(
+            shown
+                .and_then(|name| names.iter().position(|other| *other == name))
+                .unwrap_or(0) as u32,
+        )
+        .valign(gtk::Align::Center)
+        .build();
+    picker.set_widget_name("overview-account");
+    picker.update_property(&[gtk::accessible::Property::Label("Account")]);
+    let (app, accounts) = (app.clone(), accounts.to_vec());
+    picker.connect_selected_notify(move |picker| {
+        let (Some(app), Some(name)) = (app.upgrade(), accounts.get(picker.selected() as usize)) else {
+            return;
+        };
+        app.overview_account.replace(Some(name.clone()));
+        app.refresh_overview();
+    });
+    picker
 }
 
 /// A part of the email client settings (incoming, outgoing, account, OAuth): a row a value with Copy, the value after

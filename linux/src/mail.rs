@@ -183,6 +183,51 @@ pub fn addresses_text(list: Option<&Value>) -> String {
         .join(", ")
 }
 
+/// The sidecar's source document (sourceHtml, the escaped source in one `<pre>`) with a line of its own for every
+/// line of the source: its number in a gutter, the monospace `font` of the desktop at `size` points, and with `wrap`
+/// long lines wrapped under a marker, so the real line ends show
+pub fn source_lines(source_html: &str, font: &str, size: f64, wrap: bool) -> String {
+    let (Some(open), Some(close)) = (source_html.find("<pre"), source_html.rfind("</pre>")) else {
+        return source_html.to_string();
+    };
+    let Some(start) = source_html[open..close].find('>').map(|at| open + at + 1) else {
+        return source_html.to_string();
+    };
+    let text = &source_html[start..close];
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    let lines = match lines.split_last() {
+        // the source's last line break ends the last line, it starts none
+        Some((last, rest)) if last.is_empty() && !rest.is_empty() => rest,
+        _ => &lines[..],
+    };
+    let gutter = lines.len().to_string().len().max(2);
+    // a hooked arrow at the start of every line a long line wraps onto
+    let marker = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E\
+        %3Cpath d='M8 1v4H2m2-2L2 5l2 2' stroke='%23888' fill='none'/%3E%3C/svg%3E";
+    let font = font.replace(['"', '<', '>', ';', '\\'], "");
+    let style = format!(
+        "<style>.src{{font-family:\"{font}\",monospace;font-size:{size}pt;line-height:1.45;counter-reset:l;\
+         --g:{gutter}ch}}.src .l{{position:relative;min-height:1.45em;padding-left:calc(var(--g) + 2ch);\
+         white-space:{white};overflow-wrap:anywhere}}.src .l::before{{counter-increment:l;content:counter(l);\
+         position:absolute;left:0;width:var(--g);text-align:right;opacity:.45;user-select:none}}\
+         .src .l::after{{content:\"\";position:absolute;top:1.45em;bottom:0;left:calc(var(--g) + .5ch);\
+         width:1.2ch;background:url(\"{marker}\") repeat-y 0 .3em/1.2ch 1.45em;opacity:.8}}</style>",
+        white = if wrap { "pre-wrap" } else { "pre" },
+    );
+    let body: String = lines
+        .iter()
+        .map(|line| format!("<div class=\"l\">{line}</div>"))
+        .collect();
+    format!(
+        "{}{style}<div class=\"src\">{body}</div>{}",
+        &source_html[..open],
+        &source_html[close + "</pre>".len()..]
+    )
+}
+
 /// A preview shown as sent in a dark window: its dark look taken out, so it shows in the light colors it was
 /// written for whatever the window is (WebKit's prefers-color-scheme follows the app's style)
 pub fn force_light(html: &str) -> String {
@@ -283,6 +328,20 @@ mod tests {
         assert!(summary.take_flags(&[json!({ "uid": 4, "flags": ["\\Seen"] })]));
         assert!(summary.seen());
         assert!(!summary.take_flags(&[json!({ "uid": 4, "flags": ["\\Seen"] })]));
+    }
+
+    #[test]
+    fn the_source_gets_a_line_each() {
+        let html = "<html><head></head><body><pre style=\"font:9pt x\">From: a\r\nSubject: &lt;b&gt;\r\n\r\nbody\r\n</pre></body></html>";
+        let out = source_lines(html, "Adwaita Mono", 11.0, true);
+        assert_eq!(out.matches("<div class=\"l\">").count(), 4);
+        assert!(out.contains("<div class=\"l\">Subject: &lt;b&gt;</div><div class=\"l\"></div>"));
+        assert!(out.contains("font-family:\"Adwaita Mono\",monospace;font-size:11pt"));
+        assert!(out.contains("white-space:pre-wrap") && !out.contains("<pre"));
+        assert!(out.starts_with("<html><head></head><body>") && out.ends_with("</body></html>"));
+        assert!(source_lines(html, "x", 11.0, false).contains("white-space:pre;"));
+        // a document without a pre stays as it is
+        assert_eq!(source_lines("<p>x</p>", "x", 11.0, true), "<p>x</p>");
     }
 
     #[test]
