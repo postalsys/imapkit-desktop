@@ -113,7 +113,7 @@ jobs:
         needs: changes
         if: needs.changes.outputs.mac == 'true'
         runs-on: macos-26
-        timeout-minutes: 30
+        timeout-minutes: 45
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -142,6 +142,15 @@ jobs:
                   name: ui-e2e-mac
                   path: build/ui-e2e-mac
                   if-no-files-found: ignore
+            # the package as the release makes it, signed ad hoc and not notarized: a release build, the DMG and the
+            # app started from it with --version
+            - name: Package (unsigned)
+              run: UNSIGNED=yes scripts/mac-package.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ImapKitDesktop-mac-unsigned
+                  path: dist/ImapKitDesktop.dmg
+                  if-no-files-found: error
 
     linux:
         name: Linux app (${{ matrix.arch }})
@@ -195,3 +204,56 @@ jobs:
                   name: ui-e2e-linux-${{ matrix.arch }}
                   path: build/ui-e2e-linux
                   if-no-files-found: ignore
+
+    linux-package:
+        name: Linux packages (${{ matrix.arch }})
+        needs: changes
+        if: needs.changes.outputs.linux == 'true'
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - arch: amd64
+                      runner: ubuntu-24.04
+                    - arch: arm64
+                      runner: ubuntu-24.04-arm
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: scripts/node-version
+            - id: node
+              run: echo "version=$(tr -d '[:space:]' <scripts/node-version)" >>"$GITHUB_OUTPUT"
+            # the build container of linux/Dockerfile, its layers kept in the GitHub Actions cache
+            - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+            - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+              with:
+                  context: linux
+                  file: linux/Dockerfile
+                  platforms: linux/${{ matrix.arch }}
+                  build-args: NODE_VERSION=${{ steps.node.outputs.version }}
+                  tags: imapkit-desktop-linux:${{ matrix.arch }}
+                  load: true
+                  cache-from: type=gha,scope=linux-image-${{ matrix.arch }}
+                  cache-to: type=gha,mode=max,scope=linux-image-${{ matrix.arch }}
+            # the pinned node of the packages and Cargo's output, as the container leaves them under build/
+            - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: |
+                      build/node
+                      build/cargo-linux-${{ matrix.arch }}
+                  key: linux-package-${{ matrix.arch }}-${{ steps.node.outputs.version }}-${{ hashFiles('linux/Cargo.lock') }}
+                  restore-keys: linux-package-${{ matrix.arch }}-${{ steps.node.outputs.version }}-
+            # the .deb and the tarball built in the Debian 13 container of linux/Dockerfile, then each installed and
+            # started with --version in clean Debian and Ubuntu containers, as the release does
+            - name: Package
+              run: LINUX_IMAGE_BUILT=1 scripts/linux-package.sh ${{ matrix.arch }}
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: ImapKitDesktop-linux-${{ matrix.arch }}
+                  path: dist/ImapKitDesktop-*
+                  if-no-files-found: error

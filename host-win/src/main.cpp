@@ -974,16 +974,38 @@ bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t*
     return Ask(g_main, title.c_str(), text, action, gen::words::Cancel, TD_WARNING_ICON);
 }
 
+// --version: the version on standard output and nothing else, the release boot-tests every package with it. A
+// GUI program has no console: its output goes to a redirected stdout (a pipe, ssh), else to the console of the
+// command prompt that started it
+static int PrintVersion() {
+    const std::string text = "ImapKit Desktop " APP_VERSION "\n";
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if ((out == nullptr || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    }
+    if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+        return 1;
+    }
+    DWORD written = 0;
+    return WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) ? 0 : 1;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // --data-dir <folder> keeps the settings and mailboxes there instead of %APPDATA%\ImapKitDesktop
     int argc = 0;
+    bool version = false;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
-        for (int i = 1; i + 1 < argc; i++) {
-            if (wcscmp(argv[i], L"--data-dir") == 0) {
+        for (int i = 1; i < argc; i++) {
+            if (wcscmp(argv[i], L"--version") == 0) {
+                version = true;
+            } else if (wcscmp(argv[i], L"--data-dir") == 0 && i + 1 < argc) {
                 TheSidecar().dataDir = argv[i + 1];
             }
         }
         LocalFree(argv);
+    }
+    if (version) {
+        return PrintVersion();
     }
     // one copy per user: a second start shows the running one, which may be in the notification area
     if (HWND running = FindWindowW(kMainClass, nullptr)) {

@@ -172,7 +172,7 @@ final class SectionContent: NSObject {
                 field.widthAnchor.constraint(equalToConstant: 240).isActive = true
                 control = field
             }
-            control.setAccessibilityLabel(label)
+            control.setAccessibilityName(label)
             grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
             controls.append((key, control, choices))
         }
@@ -268,8 +268,8 @@ final class SectionContent: NSObject {
                 remove.isEnabled = users.count > 1
                 // a disabled button shows its tip too, it says why it can not be clicked
                 remove.toolTip = users.count > 1 ? nil : Words.lastAccount
-                edit.setAccessibilityLabel("\(Words.edit) \(name)")
-                remove.setAccessibilityLabel("\(Words.remove) \(name)")
+                edit.setAccessibilityName("\(Words.edit) \(name)")
+                remove.setAccessibilityName("\(Words.remove) \(name)")
                 // the first account gets the mail that names none, said last on its line
                 if index == 0 { detail += "  \u{00B7}  \(Words.defaultAccount)" }
                 // an account only the unsaved settings have comes with the restart
@@ -326,7 +326,7 @@ final class SectionContent: NSObject {
                 let title = quirk["title"] as? String ?? name
                 let toggle = SettingRow.switchControl()
                 toggle.state = selected.contains(name) ? .on : .off
-                toggle.setAccessibilityLabel(title)
+                toggle.setAccessibilityName(title)
                 toggle.identifier = NSUserInterfaceItemIdentifier(name)
                 toggle.target = self
                 toggle.action = #selector(self.toggleQuirk(_:))
@@ -441,7 +441,7 @@ final class SectionContent: NSObject {
     private func oauthQueueGroup(_ form: FormGroupView) {
         reloadOAuth()
         let popup = NSPopUpButton()
-        popup.setAccessibilityLabel("Outcome of the next sign-in")
+        popup.setAccessibilityName("Outcome of the next sign-in")
         let queue = button("Queue") { [weak self, weak popup] in
             guard let self, let popup, let outcomes = self.oauth?["outcomes"] as? [[String: String]], popup.indexOfSelectedItem >= 0 else { return }
             self.oauthCall("oauthQueue", ["decision": outcomes[popup.indexOfSelectedItem]["value"] ?? "deny"])
@@ -606,6 +606,7 @@ final class SectionContent: NSObject {
     private func extensionsAccessory() -> NSView {
         let search = NSSearchField()
         search.placeholderString = Words.search
+        search.setAccessibilityName("Search extensions")
         search.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         search.sendsSearchStringImmediately = true
@@ -613,7 +614,7 @@ final class SectionContent: NSObject {
         presets.addItem(withTitle: "Presets")
         presets.target = self
         presets.action = #selector(applyPreset(_:))
-        presets.setAccessibilityLabel("Presets")
+        presets.setAccessibilityName("Presets")
         let defaults = NSButton(title: Words.restoreDefaults, target: nil, action: nil)
         defaults.bezelStyle = .push
         defaults.onClick { [weak self] in self?.applyPlugins(nil) }
@@ -725,7 +726,7 @@ final class SectionContent: NSObject {
         let name = info["name"] as? String ?? ""
         let label = info["label"] as? String ?? name
         let toggle = SettingRow.switchControl()
-        toggle.setAccessibilityLabel(label)
+        toggle.setAccessibilityName(label)
         let help = NSButton(image: NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About \(label)") ?? NSImage(), target: nil, action: nil)
         help.isBordered = false
         help.toolTip = info["help"] as? String
@@ -807,7 +808,7 @@ final class SectionContent: NSObject {
         popup.controlSize = .small
         popup.addItems(withTitles: accounts)
         popup.selectItem(withTitle: shown ?? accounts[0])
-        popup.setAccessibilityLabel("Account")
+        popup.setAccessibilityName("Account")
         popup.toolTip = "Whose user name and password show and go into Copy all"
         let target = ClosureTarget.attached(to: popup) { [weak popup] in
             if let name = popup?.titleOfSelectedItem { choose(name) }
@@ -828,7 +829,7 @@ final class SectionContent: NSObject {
             let copyButton = NSButton(title: Words.copy, target: nil, action: nil)
             copyButton.bezelStyle = .push
             copyButton.controlSize = .small
-            copyButton.setAccessibilityLabel("\(Words.copy) \(label)")
+            copyButton.setAccessibilityName("\(Words.copy) \(label)")
             copyButton.onClick {
                 copyToClipboard(value)
                 copyButton.flash(Words.copied, restore: Words.copy)
@@ -881,7 +882,7 @@ final class RestartBar: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(Words.restartBar)
+        setAccessibilityName(Words.restartBar)
     }
 
     @available(*, unavailable)
@@ -893,6 +894,15 @@ final class RestartBar: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
         }
+    }
+}
+
+extension NSView {
+    /// Names the view for VoiceOver. A control is read through its cell, which does not take a label set on the
+    /// control, so both get it
+    func setAccessibilityName(_ name: String?) {
+        setAccessibilityLabel(name)
+        (self as? NSControl)?.cell?.setAccessibilityLabel(name)
     }
 }
 
@@ -948,7 +958,7 @@ extension NSWindow {
         alert.addButton(withTitle: Words.cancel)
         let field = NSTextField(string: value)
         field.placeholderString = label
-        field.setAccessibilityLabel(label)
+        field.setAccessibilityName(label)
         field.frame = NSRect(x: 0, y: 0, width: width, height: 24)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field

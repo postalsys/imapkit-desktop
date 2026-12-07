@@ -20,8 +20,10 @@ if [ -n "${LINUX_NATIVE:-}" ]; then
 fi
 LINUX_IMAGE="imapkit-desktop-linux:$LINUX_ARCH"
 
-# builds the image when the Dockerfile changed (Docker's cache makes it quick otherwise)
+# builds the image when the Dockerfile changed (Docker's cache makes it quick otherwise). LINUX_IMAGE_BUILT=1 when it
+# is built already, as CI does with the GitHub Actions cache
 linux_image() {
+    [ -n "${LINUX_IMAGE_BUILT:-}" ] && return
     docker build --quiet --platform "linux/$LINUX_ARCH" \
         --build-arg NODE_VERSION="$(tr -d '[:space:]' <scripts/node-version)" \
         -t "$LINUX_IMAGE" -f linux/Dockerfile linux >/dev/null

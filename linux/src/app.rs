@@ -657,7 +657,7 @@ impl App {
         done: impl Fn(String) + 'static,
     ) {
         let entry = gtk::Entry::builder().text(current).activates_default(true).build();
-        entry.update_property(&[gtk::accessible::Property::Label(heading)]);
+        crate::a11y::name(&entry, heading);
         let dialog = adw::AlertDialog::new(Some(heading), body);
         dialog.set_extra_child(Some(&entry));
         dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
@@ -801,23 +801,20 @@ impl App {
     }
 
     fn open_notices(&self) {
-        let candidates = [
-            resources_dir().join("THIRD-PARTY-NOTICES.txt"),
-            PathBuf::from("/usr/share/doc/imapkit-desktop/THIRD-PARTY-NOTICES.txt"),
-        ];
-        match candidates.iter().find(|path| path.is_file()) {
-            Some(path) => {
-                gtk::FileLauncher::new(Some(&gio::File::for_path(path))).launch(
-                    Some(&self.main().window),
-                    gio::Cancellable::NONE,
-                    |_| {},
-                );
-            }
-            None => self.alert(
+        // the packages keep a copy beside the sidecar, as minimal systems leave /usr/share/doc out
+        let path = resources_dir().join("THIRD-PARTY-NOTICES.txt");
+        if !path.is_file() {
+            self.alert(
                 "Third-party notices",
                 Some("The notices are not part of this build. They come with the installed package."),
-            ),
+            );
+            return;
         }
+        gtk::FileLauncher::new(Some(&gio::File::for_path(&path))).launch(
+            Some(&self.main().window),
+            gio::Cancellable::NONE,
+            |_| {},
+        );
     }
 
     fn about(&self) {

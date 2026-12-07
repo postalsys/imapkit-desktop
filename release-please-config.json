@@ -21,6 +21,21 @@
                     "type": "json",
                     "path": "sidecar/package-lock.json",
                     "jsonpath": "$.packages[''].version"
+                },
+                {
+                    "type": "toml",
+                    "path": "linux/Cargo.toml",
+                    "jsonpath": "$.package.version"
+                },
+                {
+                    "type": "toml",
+                    "path": "linux/Cargo.lock",
+                    "jsonpath": "$.package[?(@.name.value==='imapkit-desktop')].version"
+                },
+                {
+                    "type": "xml",
+                    "path": "linux/data/com.postalsys.ImapKitDesktop.metainfo.xml",
+                    "xpath": "//releases/release[1]/@version"
                 }
             ],
             "initial-version": "0.1.0",

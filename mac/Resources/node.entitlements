@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- node under the hardened runtime: V8 compiles JavaScript and WebAssembly into MAP_JIT memory, which needs
+	     allow-jit. Nothing else: no unsigned executable memory, no library injection (the sidecar has no native
+	     addons). scripts/mac-package.sh checks that the signed node runs JIT and WebAssembly code. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

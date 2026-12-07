@@ -7,6 +7,6 @@ Keywords=imap;smtp;mail;email;server;test;mock;
 Exec=imapkit-desktop
 Icon=com.postalsys.ImapKitDesktop
 Terminal=false
-Categories=Development;Network;GTK;
+Categories=Development;GTK;
 StartupNotify=true
 StartupWMClass=com.postalsys.ImapKitDesktop

@@ -118,7 +118,7 @@ final class MessageReader: NSObject {
         avatar.heightAnchor.constraint(equalToConstant: 34).isActive = true
         header.setAccessibilityElement(true)
         header.setAccessibilityRole(.group)
-        header.setAccessibilityLabel("Message header")
+        header.setAccessibilityName("Message header")
 
         remoteBar.onAction = { [weak self] in self?.showRemotePictures() }
 
@@ -139,12 +139,12 @@ final class MessageReader: NSObject {
         attachmentsBar.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 8, right: 14)
         attachmentsBar.setAccessibilityElement(true)
         attachmentsBar.setAccessibilityRole(.group)
-        attachmentsBar.setAccessibilityLabel("Attachments")
+        attachmentsBar.setAccessibilityName("Attachments")
 
         modeSwitcher.target = self
         modeSwitcher.action = #selector(modeChanged)
         modeSwitcher.selectedSegment = 0
-        modeSwitcher.setAccessibilityLabel("Show")
+        modeSwitcher.setAccessibilityName("Show")
         modeSwitcher.setToolTip("The message as a reader sees it", forSegment: 0)
         modeSwitcher.setToolTip("The parts, header fields and BODYSTRUCTURE as IMAP describes them", forSegment: 1)
         modeSwitcher.setToolTip("The raw message as the server stores it", forSegment: 2)
@@ -152,7 +152,7 @@ final class MessageReader: NSObject {
         copyBodystructure.showsBorderOnlyWhileMouseInside = true
         copyBodystructure.imagePosition = .imageOnly
         copyBodystructure.toolTip = "\(Words.copyBodystructure), as a FETCH sends it"
-        copyBodystructure.setAccessibilityLabel(Words.copyBodystructure)
+        copyBodystructure.setAccessibilityName(Words.copyBodystructure)
         copyBodystructure.onClick { [weak self] in copyToClipboard(self?.structure.bodystructure ?? "") }
         modeSwitcher.controlSize = .small
         actions.spacing = 0
@@ -479,7 +479,7 @@ final class MessageReader: NSObject {
         button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         button.lineBreakMode = .byTruncatingMiddle
         button.toolTip = "Save \(name)" + (attachment["inline"] as? Bool == true ? ", an embedded image" : "")
-        button.setAccessibilityLabel("Save \(name), \(size)")
+        button.setAccessibilityName("Save \(name), \(size)")
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.onClick { [weak self] in self?.saveAttachment(index, name: name) }
         return button
@@ -579,7 +579,7 @@ final class NoticeBar: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(text)
+        setAccessibilityName(text)
     }
 
     @available(*, unavailable)
@@ -615,7 +615,7 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
                                                   ("Subject", "subject", "", "")] {
             let field = NSTextField(string: value)
             field.placeholderString = placeholder
-            field.setAccessibilityLabel(label)
+            field.setAccessibilityName(label)
             let title = NSTextField(labelWithString: label + ":")
             title.alignment = .right
             grid.addRow(with: [title, field])
@@ -637,7 +637,7 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
         body.isRichText = false
         body.allowsUndo = true
         body.textContainerInset = NSSize(width: 4, height: 6)
-        body.setAccessibilityLabel("Message text")
+        body.setAccessibilityName("Message text")
         let scroll = NSTextView.scrollableTextView()
         scroll.documentView = body
         body.isVerticallyResizable = true

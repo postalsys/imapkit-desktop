@@ -219,7 +219,9 @@ pub struct MessagesView {
     folders: RefCell<Vec<Folder>>,
     pub search: gtk::SearchEntry,
     model: gio::ListStore,
-    pub selection: gtk::SingleSelection,
+    pub selection: gtk::MultiSelection,
+    /// the reading pane while several messages are selected: how many
+    many: adw::StatusPage,
     table: gtk::ColumnView,
     list_stack: gtk::Stack,
     /// what an empty folder or Outbox says
@@ -271,12 +273,12 @@ impl MessagesView {
             .margin_start(6)
             .margin_end(6)
             .build();
-        accounts.update_property(&[gtk::accessible::Property::Label("Account")]);
+        crate::a11y::name(&accounts, "Account");
         let folder_list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
             .build();
-        folder_list.update_property(&[gtk::accessible::Property::Label("Folders")]);
+        crate::a11y::name(&folder_list, "Folders");
         // the Outbox holds what clients sent over SMTP, apart from the account's folders
         folder_list.set_header_func(|row, _| {
             if row.widget_name() != format!("folder-{OUTBOX}") {
@@ -303,6 +305,7 @@ impl MessagesView {
             .margin_start(6)
             .margin_bottom(6)
             .build();
+        crate::a11y::name(&new_folder, "New folder");
         let folder_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         folder_pane.add_css_class("folder-pane");
         folder_pane.append(&accounts);
@@ -346,16 +349,13 @@ impl MessagesView {
         list_bar.append(&empty_outbox);
 
         let model = gio::ListStore::new::<glib::BoxedAnyObject>();
-        let selection = gtk::SingleSelection::builder()
-            .model(&model)
-            .autoselect(false)
-            .can_unselect(true)
-            .build();
+        // several at a time: Shift and Ctrl with a click, Ctrl+A (the list view's own keys)
+        let selection = gtk::MultiSelection::new(Some(model.clone()));
         let table = gtk::ColumnView::builder()
             .model(&selection)
             .css_classes(["data-table", "message-list"])
             .build();
-        table.update_property(&[gtk::accessible::Property::Label("Messages")]);
+        crate::a11y::name(&table, "Messages");
         let mut wide_columns = Vec::new();
         for (index, (title, expand, text)) in COLUMNS.iter().enumerate() {
             let text = *text;
@@ -446,7 +446,7 @@ impl MessagesView {
             .css_classes(["flat"])
             .valign(gtk::Align::Center)
             .build();
-        sort.update_property(&[gtk::accessible::Property::Label("Sort")]);
+        crate::a11y::name(&sort, "Sort");
         let info_line = gtk::Box::builder().spacing(6).margin_start(10).margin_end(6).build();
         info_line.append(&count_label);
         info_line.append(&sort);
@@ -474,8 +474,7 @@ impl MessagesView {
             mode.add(adw::Toggle::builder().name(name).label(label).tooltip(label).build());
         }
         mode.set_active_name(Some("message"));
-        mode.upcast_ref::<gtk::Widget>()
-            .update_property(&[gtk::accessible::Property::Label("View")]);
+        crate::a11y::name(&mode, "View");
         let copy_bodystructure = icon_button("edit-copy-symbolic", words::COPY_BODYSTRUCTURE, "");
         copy_bodystructure.set_visible(false);
         let wrap_lines = gtk::ToggleButton::builder()
@@ -491,7 +490,7 @@ impl MessagesView {
             .css_classes(["flat"])
             .visible(false)
             .build();
-        wrap_lines.update_property(&[gtk::accessible::Property::Label("Wrap lines")]);
+        crate::a11y::name(&wrap_lines, "Wrap lines");
         let spacer = gtk::Box::builder().hexpand(true).build();
         let flag_button = icon_button("non-starred-symbolic", "Flag", "");
         let read_button = icon_button("mail-unread-symbolic", "Mark as unread", "");
@@ -502,6 +501,7 @@ impl MessagesView {
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
+        crate::a11y::name(&more, "More");
         // focus mode and a narrow section: back to the list ("‹ Inbox"), and where the message is in it
         let back_label = gtk::Label::new(None);
         let back_content = gtk::Box::builder().spacing(2).build();
@@ -514,7 +514,7 @@ impl MessagesView {
             .css_classes(["flat"])
             .visible(false)
             .build();
-        back.update_property(&[gtk::accessible::Property::Label("Back to the list")]);
+        crate::a11y::name(&back, "Back to the list");
         let position = gtk::Label::builder()
             .css_classes(["dim-label", "numeric"])
             .visible(false)
@@ -612,6 +612,11 @@ impl MessagesView {
         let reading = gtk::Stack::new();
         reading.add_named(&none, Some("none"));
         reading.add_named(&message_pane, Some("message"));
+        let many = adw::StatusPage::builder()
+            .icon_name("ic-mail-symbolic")
+            .css_classes(["compact"])
+            .build();
+        reading.add_named(&many, Some("many"));
         reading.set_visible_child_name("none");
 
         // the reading pane keeps its bar whole when it is narrow: Flag and Mark as unread stay in the list's menu and
@@ -728,6 +733,7 @@ impl MessagesView {
             search,
             model,
             selection,
+            many,
             table,
             list_stack,
             empty,
@@ -878,19 +884,12 @@ impl MessagesView {
             view.picker.set_active(false);
         });
         let weak = Rc::downgrade(self);
-        self.selection.connect_selected_notify(move |selection| {
+        self.selection.connect_selection_changed(move |_, _, _| {
             let Some(view) = weak.upgrade() else { return };
             if view.reloading.get() {
                 return;
             }
-            let uid = selection
-                .selected_item()
-                .and_downcast::<glib::BoxedAnyObject>()
-                .map(|object| object.borrow::<Summary>().uid);
-            if let Some(app) = view.app() {
-                app.messages.borrow_mut().uid = uid;
-            }
-            view.open(uid);
+            let uid = view.selection_changed();
             // a narrow section shows the message in place of the list
             if uid.is_some() && view.tier() == Tier::Narrow && !view.narrow_reader.replace(true) {
                 view.arrange();
@@ -959,10 +958,13 @@ impl MessagesView {
         let weak = Rc::downgrade(self);
         click.connect_pressed(move |gesture, _, x, y| {
             let Some(view) = weak.upgrade() else { return };
-            if let Some(position) = view.row_at(x, y) {
-                view.selection.set_selected(position);
+            // a row outside the selection becomes the selection, one inside keeps it
+            if let Some(position) = view.row_at(x, y)
+                && !view.selection.is_selected(position)
+            {
+                view.selection.select_item(position, true);
             }
-            if view.selected().is_some() {
+            if !view.selected_all().is_empty() {
                 let menu = gtk::PopoverMenu::from_model(Some(&view.message_menu()));
                 menu.set_parent(&view.table);
                 menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -1095,13 +1097,13 @@ impl MessagesView {
         menu
     }
 
-    /// The list's menu for the selected message
+    /// The list's menu for the messages selected
     fn message_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
-        let selected = self.selected();
+        let all = self.selected_all();
         let marks = gio::Menu::new();
-        let seen = selected.as_ref().is_some_and(Summary::seen);
-        let flagged = selected.as_ref().is_some_and(Summary::flagged);
+        let seen = !all.is_empty() && all.iter().all(Summary::seen);
+        let flagged = !all.is_empty() && all.iter().all(Summary::flagged);
         marks.append(
             Some(if seen { "Mark as unread" } else { "Mark as read" }),
             Some("msg.toggle-read"),
@@ -1110,9 +1112,12 @@ impl MessagesView {
         menu.append_section(None, &marks);
         let others = gio::Menu::new();
         others.append_submenu(Some("Move to"), &self.move_menu());
-        others.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
-        others.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
-        others.append(Some(words::SHOW_SOURCE), Some("msg.source"));
+        // the message itself, for one at a time
+        if all.len() == 1 {
+            others.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+            others.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+            others.append(Some(words::SHOW_SOURCE), Some("msg.source"));
+        }
         menu.append_section(None, &others);
         let delete = gio::Menu::new();
         delete.append(Some("Delete"), Some("msg.delete"));
@@ -1137,11 +1142,70 @@ impl MessagesView {
         None
     }
 
-    pub fn selected(&self) -> Option<Summary> {
-        self.selection
-            .selected_item()
-            .and_downcast::<glib::BoxedAnyObject>()
+    /// The positions of the messages selected, in the list's order
+    fn selected_positions(&self) -> Vec<u32> {
+        let set = self.selection.selection();
+        (0..set.size()).map(|nth| set.nth(nth as u32)).collect()
+    }
+
+    /// The messages selected, in the list's order
+    pub fn selected_all(&self) -> Vec<Summary> {
+        self.selected_positions()
+            .into_iter()
+            .filter_map(|position| self.model.item(position).and_downcast::<glib::BoxedAnyObject>())
             .map(|object| object.borrow::<Summary>().clone())
+            .collect()
+    }
+
+    /// The message selected when it is one
+    pub fn selected(&self) -> Option<Summary> {
+        let mut all = self.selected_all();
+        (all.len() == 1).then(|| all.remove(0))
+    }
+
+    /// The position of the message selected when it is one
+    fn selected_position(&self) -> Option<u32> {
+        let set = self.selection.selection();
+        (set.size() == 1).then(|| set.nth(0))
+    }
+
+    /// How many messages are selected
+    fn selected_count(&self) -> u64 {
+        self.selection.selection().size()
+    }
+
+    /// The UID of the message at `position` in the list
+    fn uid_at(&self, position: u32) -> Option<u64> {
+        self.model
+            .item(position)
+            .and_downcast::<glib::BoxedAnyObject>()
+            .map(|object| object.borrow::<Summary>().uid)
+    }
+
+    /// The UIDs of the messages selected
+    fn selected_uids(&self) -> Vec<u64> {
+        self.selected_positions()
+            .into_iter()
+            .filter_map(|position| self.uid_at(position))
+            .collect()
+    }
+
+    /// The selection changed: one message opens, several show how many; the UID of the one open
+    fn selection_changed(&self) -> Option<u64> {
+        let count = self.selected_count();
+        let uid = self.selected_position().and_then(|position| self.uid_at(position));
+        if let Some(app) = self.app() {
+            app.messages.borrow_mut().uid = uid;
+        }
+        if count > 1 {
+            self.shown.replace(None);
+            self.many.set_title(&format!("{count} messages selected"));
+            self.reading.set_visible_child_name("many");
+            self.update_buttons();
+            return None;
+        }
+        self.open(uid);
+        uid
     }
 
     // The layout
@@ -1170,7 +1234,7 @@ impl MessagesView {
         let weak = Rc::downgrade(self);
         self.table.connect_activate(move |_, position| {
             if let Some(view) = weak.upgrade() {
-                view.selection.set_selected(position);
+                view.selection.select_item(position, true);
                 view.focus(true);
             }
         });
@@ -1425,7 +1489,7 @@ impl MessagesView {
         }
         if self.narrow_reader.replace(false) {
             // the message is let go, so picking it again opens it
-            self.selection.set_selected(gtk::INVALID_LIST_POSITION);
+            self.selection.unselect_all();
             self.arrange();
             return true;
         }
@@ -1435,14 +1499,14 @@ impl MessagesView {
     /// The message before (-1) or after (1) the open one in the list
     pub fn step(&self, by: i32) -> bool {
         let count = self.model.n_items() as i64;
-        let Some(at) = Some(self.selection.selected()).filter(|at| *at != gtk::INVALID_LIST_POSITION) else {
+        let Some(at) = self.selected_position() else {
             return false;
         };
         let next = at as i64 + i64::from(by);
         if next < 0 || next >= count {
             return false;
         }
-        self.selection.set_selected(next as u32);
+        self.selection.select_item(next as u32, true);
         true
     }
 
@@ -1451,7 +1515,7 @@ impl MessagesView {
         let folder = self.path().map(|path| self.folder_name(&path)).unwrap_or_default();
         self.back_label.set_label(&folder);
         let count = self.model.n_items();
-        let at = self.selection.selected();
+        let at = self.selected_position().unwrap_or(gtk::INVALID_LIST_POSITION);
         let known = at != gtk::INVALID_LIST_POSITION;
         self.position.set_label(&if known {
             format!("{} of {count}", at + 1)
@@ -1618,7 +1682,7 @@ impl MessagesView {
             } else {
                 folder.name.clone()
             };
-            row.update_property(&[gtk::accessible::Property::Label(&label)]);
+            crate::a11y::name(&row, &label);
             self.folder_list.append(&row);
         }
         let index = folders.iter().position(|folder| Some(&folder.path) == current.as_ref());
@@ -1661,12 +1725,13 @@ impl MessagesView {
         let list = mail::listed(&self.messages.borrow(), &self.search.text());
         self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
         let uid = self.app().and_then(|app| app.messages.borrow().uid);
+        let before: HashSet<u64> = self.selected_uids().into_iter().collect();
         self.reloading.set(true);
         let items: Vec<glib::BoxedAnyObject> = list.iter().cloned().map(glib::BoxedAnyObject::new).collect();
         self.model.splice(0, self.model.n_items(), &items);
         let index = uid.and_then(|uid| list.iter().position(|message| message.uid == uid));
-        self.selection
-            .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
+        // the selection is put back: the message open, or the messages selected before
+        self.reselect(&list, index, &before);
         self.reloading.set(false);
         self.list_stack
             .set_visible_child_name(if list.is_empty() { "empty" } else { "list" });
@@ -1690,8 +1755,32 @@ impl MessagesView {
                     self.update_buttons();
                 }
             }
+            None if self.selected_count() > 1 => {
+                self.selection_changed();
+            }
             None => self.open(None),
         }
+    }
+
+    /// Selects the message at `index` again, or else the messages of `before` that the list still has
+    fn reselect(&self, list: &[Summary], index: Option<usize>, before: &HashSet<u64>) {
+        let set = gtk::Bitset::new_empty();
+        if let Some(index) = index {
+            set.add(index as u32);
+        } else {
+            for (position, message) in list.iter().enumerate() {
+                if before.contains(&message.uid) {
+                    set.add(position as u32);
+                }
+            }
+        }
+        self.restore_selection(&set);
+    }
+
+    /// Makes `set` the selection, in one change
+    fn restore_selection(&self, set: &gtk::Bitset) {
+        let mask = gtk::Bitset::new_range(0, self.model.n_items());
+        self.selection.set_selection(set, &mask);
     }
 
     /// A store event of the account: taken together with those of the next 120 ms
@@ -1754,7 +1843,8 @@ impl MessagesView {
                 message["flags"] = change.get("flags").cloned().unwrap_or(Value::Null);
             }
         }
-        let selected = self.selection.selected();
+        // a copy: the model's own set follows the rows replaced below
+        let selected = self.selection.selection().copy();
         self.reloading.set(true);
         for position in 0..self.model.n_items() {
             let Some(object) = self.model.item(position).and_downcast::<glib::BoxedAnyObject>() else {
@@ -1766,7 +1856,7 @@ impl MessagesView {
                 self.model.splice(position, 1, &[glib::BoxedAnyObject::new(summary)]);
             }
         }
-        self.selection.set_selected(selected);
+        self.restore_selection(&selected);
         self.reloading.set(false);
         // opening a message marks it read: the count over the list follows
         self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
@@ -1989,52 +2079,60 @@ impl MessagesView {
 
     // What is done to a message
 
-    fn set_flag(&self, flag: &str, on: bool) {
-        let (Some(path), Some(selected)) = (self.path(), self.selected()) else {
-            return;
-        };
-        self.change(
+    /// Calls `method` for the messages `uids` of the open folder, `params` with the folder and the UIDs added; its
+    /// error shows under `failed`, the heading for one message and for several. False when there is nothing to change
+    fn change_messages(&self, method: &str, uids: Vec<u64>, mut params: Value, failed: [&'static str; 2]) -> bool {
+        let Some(path) = self.path() else { return false };
+        if uids.is_empty() {
+            return false;
+        }
+        let heading = if uids.len() == 1 { failed[0] } else { failed[1] };
+        params["path"] = json!(path);
+        params["uids"] = json!(uids);
+        self.change(method, params, heading);
+        true
+    }
+
+    fn set_flag(&self, uids: Vec<u64>, flag: &str, on: bool) {
+        self.change_messages(
             "setFlags",
-            json!({ "path": path, "uids": [selected.uid], "flags": [flag], "mode": if on { "add" } else { "remove" } }),
-            "Could not change the flags",
+            uids,
+            json!({ "flags": [flag], "mode": if on { "add" } else { "remove" } }),
+            ["Could not change the flags"; 2],
         );
     }
 
+    /// Flags the messages selected, or takes the flag off when every one has it
     pub fn toggle_flag(&self) {
-        if let Some(selected) = self.selected() {
-            self.set_flag("\\Flagged", !selected.flagged());
-        }
+        let all = self.selected_all();
+        let on = !all.iter().all(Summary::flagged);
+        self.set_flag(all.iter().map(|message| message.uid).collect(), "\\Flagged", on);
     }
 
+    /// Marks the messages selected read, or unread when every one is read
     pub fn toggle_read(&self) {
-        if let Some(selected) = self.selected() {
-            self.set_flag("\\Seen", !selected.seen());
-        }
+        let all = self.selected_all();
+        let on = !all.iter().all(Summary::seen);
+        self.set_flag(all.iter().map(|message| message.uid).collect(), "\\Seen", on);
     }
 
     /// Delete: to Trash, or for good in Trash and the Outbox
     pub fn delete(&self) {
-        let (Some(path), Some(selected)) = (self.path(), self.selected()) else {
-            return;
-        };
-        if let Some(app) = self.app() {
+        let failed = ["Could not delete the message", "Could not delete the messages"];
+        if self.change_messages("deleteMessages", self.selected_uids(), json!({}), failed)
+            && let Some(app) = self.app()
+        {
             app.messages.borrow_mut().uid = None;
         }
-        self.change(
-            "deleteMessages",
-            json!({ "path": path, "uids": [selected.uid] }),
-            "Could not delete the message",
-        );
     }
 
     fn move_to(&self, target: &str) {
-        let (Some(path), Some(selected)) = (self.path(), self.selected()) else {
-            return;
-        };
-        self.change(
+        let failed = ["Could not move the message", "Could not move the messages"];
+        self.change_messages(
             "moveMessages",
-            json!({ "path": path, "uids": [selected.uid], "target": target }),
-            "Could not move the message",
+            self.selected_uids(),
+            json!({ "target": target }),
+            failed,
         );
     }
 
@@ -2247,7 +2345,7 @@ impl MessagesView {
             .left_margin(12)
             .right_margin(12)
             .build();
-        body.update_property(&[gtk::accessible::Property::Label("Message text")]);
+        crate::a11y::name(&body, "Message text");
         body.set_widget_name("body");
         let text = body.clone();
         let dialog = edit_dialog(

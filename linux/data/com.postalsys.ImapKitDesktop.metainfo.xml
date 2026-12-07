@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.postalsys.ImapKitDesktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>ImapKit Desktop</name>
+  <summary>A mock IMAP and SMTP server for testing email clients</summary>
+  <developer id="com.postalsys">
+    <name>Postal Systems OÜ</name>
+  </developer>
+  <description>
+    <p>
+      ImapKit Desktop runs a mock IMAP and SMTP server on your computer, so you can test an email client against it
+      without a real mail account. Its mailboxes live in memory and on disk in the app's own folder.
+    </p>
+    <ul>
+      <li>Test accounts, each with mailboxes of its own</li>
+      <li>The IMAP extensions to advertise, limits, quirks of known servers and scripted faults</li>
+      <li>An SMTP server that keeps what clients send, and rejects recipients on request</li>
+      <li>A test OAuth 2.0 and OpenID Connect provider, and a REST API for tests</li>
+      <li>Every session and its protocol log, the messages of every mailbox and a plaintext client</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">com.postalsys.ImapKitDesktop.desktop</launchable>
+  <url type="homepage">https://imapkit.com</url>
+  <url type="bugtracker">https://github.com/postalsys/imapkit-desktop/issues</url>
+  <url type="vcs-browser">https://github.com/postalsys/imapkit-desktop</url>
+  <content_rating type="oars-1.1"/>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <categories>
+    <category>Development</category>
+    <category>Network</category>
+  </categories>
+  <keywords>
+    <keyword>imap</keyword>
+    <keyword>smtp</keyword>
+    <keyword>mail</keyword>
+    <keyword>test</keyword>
+  </keywords>
+  <releases>
+    <release version="0.5.0" date="2026-11-03"/>
+  </releases>
+</component>

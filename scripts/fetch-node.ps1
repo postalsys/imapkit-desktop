@@ -15,3 +15,10 @@ if (-not (Test-Path $cache) -or (Get-FileHash $cache -Algorithm SHA256).Hash -ne
     }
 }
 Copy-Item $cache $Out -Force
+# the license of the release, beside node.exe as node-LICENSE, where scripts/notices.mjs reads it. The Windows
+# download is node.exe alone, so it comes from the release's tag in the Node.js repository
+$license = Join-Path $PSScriptRoot "..\build\node-$Version-LICENSE.txt"
+if (-not (Test-Path $license)) {
+    Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$Version/LICENSE" -OutFile $license
+}
+Copy-Item $license (Join-Path (Split-Path $Out) 'node-LICENSE') -Force
