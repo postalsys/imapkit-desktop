@@ -41,14 +41,10 @@ function TextOf([int]$id) {
 }
 
 # the app may still be starting, its window is waited for
-$main = [IntPtr]::Zero
 $deadline = (Get-Date).AddSeconds(15)
-while ($main -eq [IntPtr]::Zero) {
-    $main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value)
-    if ($main -eq [IntPtr]::Zero) {
-        if ((Get-Date) -gt $deadline) { throw 'ImapKit Desktop is not running' }
-        Start-Sleep -Milliseconds 200
-    }
+while (($main = [Native.Win]::FindWindow('ImapKitDesktopMain', [NullString]::Value)) -eq [IntPtr]::Zero) {
+    if ((Get-Date) -gt $deadline) { throw 'ImapKit Desktop is not running' }
+    Start-Sleep -Milliseconds 200
 }
 
 # the pages are children of the main window, the visible one takes the steps
@@ -92,11 +88,9 @@ foreach ($line in Get-Content $StepsFile) {
             $id, $text = $rest -split '\s+', 2
             if (-not $text) { throw 'expect needs a control id and a text' }
             $deadline = (Get-Date).AddSeconds(3)
-            $seen = TextOf $id
-            while (-not $seen.Contains($text)) {
+            while (-not ($seen = TextOf $id).Contains($text)) {
                 if ((Get-Date) -gt $deadline) { throw "control $id has '$seen'" }
                 Start-Sleep -Milliseconds 100
-                $seen = TextOf $id
             }
         }
         'smtp' {
