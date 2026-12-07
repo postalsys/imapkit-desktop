@@ -123,9 +123,13 @@ describe('sidecar features', () => {
         assert.strictEqual(summary.received, '2026-10-22T11:05:00.000Z');
         const { sourceHtml } = await sidecar.call('messageSource', { path: 'Junk', uid });
         assert.match(sourceHtml, /&lt;bob@example.com&gt;/);
-        const { bodystructure, structure, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
+        const { bodystructure, structure, flat, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
         assert.match(bodystructure, /^\("TEXT" "PLAIN"/);
-        assert.deepStrictEqual([structure.part, structure.type, structure.lines], ['1', 'text/plain', 1]);
+        assert.deepStrictEqual([structure.part, structure.type, structure.lines, structure.depth], ['1', 'text/plain', 1, 0]);
+        assert.deepStrictEqual(
+            flat.map(part => [part.part, part.depth, part.type]),
+            [['1', 0, 'text/plain']]
+        );
         assert.deepStrictEqual(headers[0], { name: 'From', value: '"Bob, Jr." <bob@example.com>' });
         await assert.rejects(sidecar.call('messageStructure', { path: 'Junk', uid: 9999 }));
     });
