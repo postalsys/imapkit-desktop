@@ -20,7 +20,7 @@ describe('overview', () => {
     it('gives the groups and rows stable ids', () => {
         const config = { ...DEFAULT_CONFIG, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } };
         const result = overview(config, { running: false });
-        assert.deepEqual(Object.keys(result), ['clientSettings', 'text']);
+        assert.deepEqual(Object.keys(result), ['accounts', 'account', 'clientSettings', 'text']);
         assert.deepEqual(
             result.clientSettings.map(group => [group.id, group.rows.map(row => row.id)]),
             [
@@ -70,6 +70,29 @@ describe('overview', () => {
         assert.equal(oauth.pending, true);
         assert.match(result.text, /Port: 1143/);
         assert.doesNotMatch(result.text, /OAuth|2143/);
+    });
+
+    it('shows the account asked for, lists every account, and falls back to the first', () => {
+        const config = {
+            ...DEFAULT_CONFIG,
+            users: [
+                { username: 'alice', password: 'a1' },
+                { username: 'bob', password: 'b2' }
+            ]
+        };
+        const bob = overview(config, { running: false }, { account: 'bob' });
+        assert.deepEqual(bob.accounts, ['alice', 'bob']);
+        assert.equal(bob.account, 'bob');
+        assert.deepEqual(values(bob, 'Account'), { 'User name': 'bob', Password: 'b2' });
+        assert.match(bob.text, /User name: bob/);
+        const gone = overview(config, { running: false }, { account: 'carol' });
+        assert.equal(gone.account, 'alice');
+        assert.equal(values(gone, 'Account')['User name'], 'alice');
+        // a pending password change of the shown account is pending on its row
+        const changed = { ...config, users: [config.users[0], { username: 'bob', password: 'new' }] };
+        const pending = overview(changed, running, { pending: true, applied: config, account: 'bob' });
+        const password = pending.clientSettings.find(group => group.id === 'account').rows.find(row => row.id === 'password');
+        assert.deepEqual([password.value, password.pending], ['b2', 'new']);
     });
 
     it('marks the SMTP login row as a note, not a value to copy', () => {

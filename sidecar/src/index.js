@@ -312,7 +312,8 @@ const methods = {
     overview: params =>
         overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), {
             pending: !!params.config,
-            applied: server.config
+            applied: server.config,
+            account: params.account
         }),
 
     start: async params => {
