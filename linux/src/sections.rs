@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::forms::{self, Values};
-use crate::generated::{PAGES, RowGroup, SectionInfo, words};
+use crate::generated::{PAGES, SectionInfo, words};
 use crate::rows::SettingRow;
 use crate::state::ServerState;
 use crate::window::SectionView;
@@ -23,8 +23,8 @@ fn button(label: &str) -> gtk::Button {
     gtk::Button::builder().label(label).valign(gtk::Align::Center).build()
 }
 
-/// A flat icon button of a row, with its words as the tooltip and, with the row's title, as its name
-fn icon_button(icon: &str, words: &str, item: &str) -> gtk::Button {
+/// A flat icon button, with its words as the tooltip and, with the item it is for (a row's title, or ""), as its name
+pub(crate) fn icon_button(icon: &str, words: &str, item: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name(icon)
         .tooltip_text(words)
@@ -324,7 +324,7 @@ impl SectionContent {
             }
             content.root.add(&form);
             match group.custom {
-                Some(custom) => content.build_custom(custom, group, &form),
+                Some(custom) => content.build_custom(custom, &form),
                 None => {
                     for row in group.rows {
                         let weak = Rc::downgrade(app);
@@ -366,7 +366,7 @@ impl SectionContent {
         });
     }
 
-    fn build_custom(self: &Rc<Self>, custom: &str, group: &RowGroup, form: &adw::PreferencesGroup) {
+    fn build_custom(self: &Rc<Self>, custom: &str, form: &adw::PreferencesGroup) {
         match custom {
             "client_settings" => self.client_settings_group(form),
             "extensions" => self.extensions_group(form),
@@ -379,7 +379,8 @@ impl SectionContent {
             "oauth_tokens" => self.oauth_tokens_group(form),
             "rest_address" => self.rest_address_group(form),
             "rest_reference" => self.rest_reference_group(form),
-            _ => form.add(&note_row(&format!("{}: {}", group.title, words::COMING_SOON))),
+            // every id of shell/settings.toml is one of these (custom_groups_are_drawn checks it)
+            _ => {}
         }
     }
 
@@ -1005,87 +1006,83 @@ impl SectionContent {
         self.on_refresh(move |content| {
             let tokens = content.oauth_value("tokens");
             let weak = content.me.clone();
-            list.show(
-                tokens.clone(),
-                "No tokens yet. They show up here when a client signs in.",
-                || {
-                    tokens
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|token| {
-                            let text = |key: &str| token.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-                            let state = token.get("state").and_then(Value::as_str).unwrap_or("valid");
-                            let mut detail = text("detail");
-                            if state != "valid" {
-                                detail += &format!(", {state}");
-                            } else if let Some(until) = token
-                                .get("expiresAt")
-                                .and_then(Value::as_str)
-                                .and_then(|iso| glib::DateTime::from_iso8601(iso, None).ok())
-                                .and_then(|time| time.to_local().ok())
-                                .and_then(|time| time.format("%x %X").ok())
-                            {
-                                detail += &format!(", valid until {until}");
+            list.show(tokens.clone(), words::TOKENS_EMPTY, || {
+                tokens
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|token| {
+                        let text = |key: &str| token.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                        let state = token.get("state").and_then(Value::as_str).unwrap_or("valid");
+                        let mut detail = text("detail");
+                        if state != "valid" {
+                            detail += &format!(", {state}");
+                        } else if let Some(until) = token
+                            .get("expiresAt")
+                            .and_then(Value::as_str)
+                            .and_then(|iso| glib::DateTime::from_iso8601(iso, None).ok())
+                            .and_then(|time| time.to_local().ok())
+                            .and_then(|time| time.format("%x %X").ok())
+                        {
+                            detail += &format!(", valid until {until}");
+                        }
+                        let revoke = button("Revoke");
+                        revoke.set_sensitive(state != "revoked");
+                        let id = text("token");
+                        let weak = weak.clone();
+                        revoke.connect_clicked(move |_| {
+                            if let Some(content) = weak.upgrade() {
+                                content.oauth_call("oauthRevoke", json!({ "token": id }));
                             }
-                            let revoke = button("Revoke");
-                            revoke.set_sensitive(state != "revoked");
-                            let id = text("token");
-                            let weak = weak.clone();
-                            revoke.connect_clicked(move |_| {
-                                if let Some(content) = weak.upgrade() {
-                                    content.oauth_call("oauthRevoke", json!({ "token": id }));
-                                }
-                            });
-                            item_row(&text("title"), &detail, &[revoke.upcast()]).upcast()
-                        })
-                        .collect()
-                },
-            );
+                        });
+                        item_row(&text("title"), &detail, &[revoke.upcast()]).upcast()
+                    })
+                    .collect()
+            });
         });
     }
 
     // REST API
 
+    /// Where the REST API listens (the status' restUrl), with Copy
     fn rest_address_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let list = ListGroup::new(form);
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
-            let address = app
-                .overview
-                .borrow()
-                .as_ref()
-                .and_then(|overview| overview.get("services")?.as_array().cloned())
-                .into_iter()
-                .flatten()
-                .find(|service| service.get("id").and_then(Value::as_str) == Some("rest"))
-                .and_then(|service| service.get("address").and_then(Value::as_str).map(str::to_string));
+            let address = rest_url(&app);
             let weak = content.app.clone();
-            list.show(
-                json!(address.clone()),
-                "Enable the REST API and restart the server to get its address.",
-                || {
-                    let Some(address) = address else { return Vec::new() };
-                    let copy = icon_button("edit-copy-symbolic", words::COPY, &address);
-                    let value = address.clone();
-                    copy.connect_clicked(move |button| {
-                        button.clipboard().set_text(&value);
-                        if let Some(app) = weak.upgrade() {
-                            app.toast(words::COPIED);
-                        }
-                    });
-                    vec![
-                        item_row(
-                            &address,
-                            "Requests from other computers need the token.",
-                            &[copy.upcast()],
-                        )
-                        .upcast(),
-                    ]
-                },
-            );
+            list.show(json!(address.clone()), words::REST_ADDRESS_OFF, || {
+                let Some(address) = address else { return Vec::new() };
+                let copy = icon_button("edit-copy-symbolic", words::COPY, &address);
+                let value = address.clone();
+                copy.connect_clicked(move |button| {
+                    button.clipboard().set_text(&value);
+                    if let Some(app) = weak.upgrade() {
+                        app.toast(words::COPIED);
+                    }
+                });
+                vec![
+                    item_row(
+                        &address,
+                        "Requests from other computers need the token.",
+                        &[copy.upcast()],
+                    )
+                    .upcast(),
+                ]
+            });
         });
     }
+}
+
+/// The address of the REST API while the server runs with it, None otherwise
+fn rest_url(app: &App) -> Option<String> {
+    let state = app.state.borrow();
+    state
+        .status
+        .get("restUrl")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty() && state.server == ServerState::Running)
+        .map(str::to_string)
 }
 
 impl SectionContent {
@@ -1106,13 +1103,7 @@ impl SectionContent {
         });
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
-            let state = app.state.borrow();
-            let url = state
-                .status
-                .get("restUrl")
-                .and_then(Value::as_str)
-                .filter(|_| state.server == ServerState::Running)
-                .map(|base| format!("{base}openapi.json"));
+            let url = rest_url(&app).map(|base| format!("{base}openapi.json"));
             openapi.set_subtitle(&glib::markup_escape_text(url.as_deref().unwrap_or(words::OPENAPI_OFF)));
             openapi.set_sensitive(url.is_some());
             document.replace(url);
@@ -1165,13 +1156,18 @@ fn client_settings_part(group: &Value, app: &Weak<App>) -> adw::PreferencesGroup
                 glib::markup_escape_text(&line)
             );
         }
-        let copy = icon_button("edit-copy-symbolic", words::COPY, label);
         let line = adw::ActionRow::builder()
             .title(label)
             .subtitle(subtitle)
             .subtitle_selectable(true)
             .css_classes(["property"])
             .build();
+        part.add(&line);
+        // a remark (Login) is no value to paste
+        if row.get("note").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let copy = icon_button("edit-copy-symbolic", words::COPY, label);
         line.add_suffix(&copy);
         let app = app.clone();
         copy.connect_clicked(move |button| {
@@ -1180,7 +1176,6 @@ fn client_settings_part(group: &Value, app: &Weak<App>) -> adw::PreferencesGroup
                 app.toast(words::COPIED);
             }
         });
-        part.add(&line);
     }
     part
 }
@@ -1364,9 +1359,7 @@ fn build_extensions(content: &SectionContent, page: &adw::PreferencesPage, data:
                 app.edit("plugins", json!(names));
             });
             form.add(&row);
-            let haystack = [text("label"), name.clone(), text("summary"), tip]
-                .join(" ")
-                .to_lowercase();
+            let haystack = text("search");
             rows.push((name, haystack, form.clone(), row, switch));
         }
     }
@@ -1378,17 +1371,14 @@ fn update_extension(row: &adw::ActionRow, switch: &gtk::Switch, info: &Value) {
     let text = |key: &str| info.get(key).and_then(Value::as_str);
     let selected = info.get("selected").and_then(Value::as_bool).unwrap_or(false);
     let loaded_by = text("loadedBy");
-    let mut lines = vec![text("summary").unwrap_or("").to_string()];
-    if let Some(by) = loaded_by {
-        lines.push(format!("Loaded by {by}."));
-    }
     let conflict = text("conflictsWith");
-    if let Some(other) = conflict {
-        lines.push(format!(
-            "Can not run together with {other}, the server refuses to start."
-        ));
-    }
-    row.set_subtitle(&glib::markup_escape_text(&lines.join(" ")));
+    // the summary, then the sidecar's note (what loads it, what it can not run with)
+    let line = [text("summary"), text("note")]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    row.set_subtitle(&glib::markup_escape_text(&line));
     if conflict.is_some() {
         row.add_css_class("conflict");
     } else {
@@ -1421,4 +1411,36 @@ fn filter_extensions(rows: &[ExtensionRow], search: &str, empty: &adw::ActionRow
         search.trim()
     )));
     empty.set_visible(!any && !rows.is_empty());
+}
+
+/// The groups of shell/settings.toml a section draws itself (build_custom)
+#[cfg(test)]
+const CUSTOM_GROUPS: &[&str] = &[
+    "client_settings",
+    "extensions",
+    "accounts",
+    "quirks",
+    "script",
+    "rejected_recipients",
+    "oauth_queue",
+    "oauth_clients",
+    "oauth_tokens",
+    "rest_address",
+    "rest_reference",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_groups_are_drawn() {
+        for page in PAGES {
+            for group in page.groups {
+                if let Some(custom) = group.custom {
+                    assert!(CUSTOM_GROUPS.contains(&custom), "no drawing for the group {custom}");
+                }
+            }
+        }
+    }
 }

@@ -1,8 +1,7 @@
 //! The logic of Messages apart from its widgets: the list's messages as the sidecar describes them, the search, the
-//! order, the folder list's names, the Outbox's SMTP envelope, the content rules of the web views and the light look
-//! of a preview shown as sent.
+//! order, the folder list, the addresses of the reading pane and the light look of a preview shown as sent.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The path the sidecar takes for the Outbox (OUTBOX in sidecar/src/outbox.js)
 pub const OUTBOX: &str = "\\Outbox";
@@ -20,6 +19,8 @@ pub struct Summary {
     /// the ISO date of the message, or when it arrived
     pub received: String,
     pub has_attachments: bool,
+    /// the file name of Save as .eml
+    pub eml_name: String,
 }
 
 impl Summary {
@@ -39,7 +40,28 @@ impl Summary {
             subject: text("subject"),
             received: text("received"),
             has_attachments: value.get("hasAttachments").and_then(Value::as_bool).unwrap_or(false),
+            eml_name: text("emlName"),
         })
+    }
+
+    /// The flags of a flags event, `[{ uid, flags }]`: true when they changed this message's
+    pub fn take_flags(&mut self, changes: &[Value]) -> bool {
+        let Some(change) = changes
+            .iter()
+            .find(|change| change.get("uid").and_then(Value::as_u64) == Some(self.uid))
+        else {
+            return false;
+        };
+        let flags: Vec<String> = change
+            .get("flags")
+            .and_then(Value::as_array)
+            .map(|flags| flags.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        if flags == self.flags {
+            return false;
+        }
+        self.flags = flags;
+        true
     }
 
     pub fn has(&self, flag: &str) -> bool {
@@ -110,109 +132,55 @@ pub fn listed(messages: &[Value], query: &str) -> Vec<Summary> {
 pub struct Folder {
     pub path: String,
     pub name: String,
+    /// its icon in shell/icons
+    pub icon: String,
+    /// 0 at the top level
     pub depth: usize,
     pub unseen: u64,
-    pub special_use: Option<String>,
     pub selectable: bool,
     pub can_rename: bool,
     pub can_delete: bool,
 }
 
-/// The folders in the sidecar's order, each with how deep it sits under its parents
-pub fn folders(mailboxes: &[Value]) -> Vec<Folder> {
-    let mut folders: Vec<Folder> = Vec::new();
-    for mailbox in mailboxes {
+impl Folder {
+    pub fn from_value(mailbox: &Value) -> Option<Folder> {
         let text = |key: &str| mailbox.get(key).and_then(Value::as_str).map(str::to_string);
         let flag = |key: &str| mailbox.get(key).and_then(Value::as_bool).unwrap_or(false);
-        let Some(path) = text("path") else { continue };
-        let parent = text("parent");
-        let depth = parent
-            .and_then(|parent| {
-                folders
-                    .iter()
-                    .find(|folder| folder.path == parent)
-                    .map(|folder| folder.depth + 1)
-            })
-            .unwrap_or(0);
-        folders.push(Folder {
+        let path = text("path")?;
+        Some(Folder {
             name: text("name").unwrap_or_else(|| path.clone()),
+            icon: text("icon").unwrap_or_else(|| "folder".to_string()),
             path,
-            depth,
+            depth: mailbox.get("depth").and_then(Value::as_u64).unwrap_or(0) as usize,
             unseen: mailbox.get("unseen").and_then(Value::as_u64).unwrap_or(0),
-            special_use: text("specialUse"),
             selectable: mailbox.get("selectable").and_then(Value::as_bool).unwrap_or(true),
             can_rename: flag("canRename"),
             can_delete: flag("canDelete"),
-        });
-    }
-    folders
-}
-
-/// The symbolic icon of a folder by its special use
-pub fn folder_icon(special_use: Option<&str>, path: &str) -> &'static str {
-    // Adwaita has no inbox or outbox icon, the app's own (shell/icons) stand in
-    if path == "INBOX" {
-        return "ic-mail-symbolic";
-    }
-    if path == OUTBOX {
-        return "ic-mail-arrow-up-symbolic";
-    }
-    match special_use {
-        Some("\\Sent") => "mail-send-symbolic",
-        Some("\\Drafts") => "document-edit-symbolic",
-        Some("\\Trash") => "user-trash-symbolic",
-        Some("\\Junk") => "mail-mark-junk-symbolic",
-        Some("\\Archive") => "folder-documents-symbolic",
-        _ => "folder-symbolic",
+        })
     }
 }
 
-/// The lines of an Outbox message's SMTP envelope: MAIL FROM and RCPT TO, every recipient (a Bcc too)
-pub fn envelope_lines(envelope: &Value) -> Vec<(&'static str, String)> {
-    let from = envelope.get("from").and_then(Value::as_str).unwrap_or("");
-    let to: Vec<String> = match envelope.get("to") {
-        Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        Some(Value::String(one)) => vec![one.clone()],
-        _ => Vec::new(),
-    };
-    vec![
-        (
-            "MAIL FROM",
-            if from.is_empty() {
-                "<>".to_string()
-            } else {
-                from.to_string()
-            },
-        ),
-        ("RCPT TO", to.join(", ")),
-    ]
-}
-
-/// The address a test account's mail comes from: the user name when it is an address, else at imapkit.local
-pub fn account_address(user: &str) -> String {
-    if user.contains('@') {
-        user.to_string()
-    } else {
-        format!("{user}@imapkit.local")
+/// An address as the reading pane shows it: `Name <address>`, or the address alone
+pub fn address_text(name: &str, address: &str) -> String {
+    match (name.is_empty(), address.is_empty()) {
+        (true, _) => address.to_string(),
+        (false, true) => name.to_string(),
+        (false, false) => format!("{name} <{address}>"),
     }
 }
 
-/// The content rules of the web views (WebKit's content blockers): every load blocked but data: (and the document
-/// itself, about:blank); with `pictures` also http(s) images, for a message whose pictures the user let in
-pub fn content_rules(pictures: bool) -> String {
-    let mut rules = vec![
-        json!({ "trigger": { "url-filter": ".*" }, "action": { "type": "block" } }),
-        // WebKit's rules take no alternatives in a filter: one rule each
-        json!({ "trigger": { "url-filter": "^data:" }, "action": { "type": "ignore-previous-rules" } }),
-        json!({ "trigger": { "url-filter": "^about:" }, "action": { "type": "ignore-previous-rules" } }),
-    ];
-    if pictures {
-        rules.push(json!({
-            "trigger": { "url-filter": "^https?://", "resource-type": ["image"] },
-            "action": { "type": "ignore-previous-rules" }
-        }));
-    }
-    Value::Array(rules).to_string()
+/// A list of the sidecar's `[{ name, address }]` as one line
+pub fn addresses_text(list: Option<&Value>) -> String {
+    list.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let text = |key: &str| entry.get(key).and_then(Value::as_str).unwrap_or("");
+            address_text(text("name"), text("address"))
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A preview shown as sent in a dark window: its dark look taken out, so it shows in the light colors it was
@@ -245,6 +213,7 @@ pub fn force_light(html: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn message(uid: u64, subject: &str, from: &str, received: &str, flags: &[&str]) -> Value {
         json!({ "uid": uid, "subject": subject, "from": from, "fromName": from, "to": "testuser@imapkit.local",
@@ -289,46 +258,31 @@ mod tests {
     }
 
     #[test]
-    fn folders_know_their_depth() {
-        let list = folders(&[
-            json!({ "path": "INBOX", "name": "Inbox", "parent": null, "unseen": 1 }),
-            json!({ "path": "Work", "name": "Work", "parent": null }),
-            json!({ "path": "Work/Old", "name": "Old", "parent": "Work", "canRename": true, "canDelete": true }),
-            json!({ "path": "Trash", "name": "Trash", "specialUse": "\\Trash" }),
-        ]);
-        assert_eq!(list.iter().map(|f| f.depth).collect::<Vec<_>>(), [0, 0, 1, 0]);
-        assert_eq!(list[0].unseen, 1);
-        assert!(list[2].can_delete && !list[0].can_delete);
+    fn folders_and_addresses_come_from_the_sidecar() {
+        let folder = Folder::from_value(
+            &json!({ "path": "Work/Old", "name": "Old", "icon": "folder", "depth": 1,
+            "unseen": 2, "canDelete": true }),
+        )
+        .unwrap();
+        assert_eq!((folder.depth, folder.unseen, folder.icon.as_str()), (1, 2, "folder"));
+        assert!(folder.can_delete && !folder.can_rename);
+        assert_eq!(address_text("Ann", "a@example.com"), "Ann <a@example.com>");
+        assert_eq!(address_text("", "a@example.com"), "a@example.com");
         assert_eq!(
-            folder_icon(list[3].special_use.as_deref(), "Trash"),
-            "user-trash-symbolic"
+            addresses_text(Some(
+                &json!([{ "name": "", "address": "a@x" }, { "name": "B", "address": "b@x" }])
+            )),
+            "a@x, B <b@x>"
         );
-        assert_eq!(folder_icon(None, OUTBOX), "ic-mail-arrow-up-symbolic");
     }
 
     #[test]
-    fn the_envelope_names_every_recipient() {
-        let lines = envelope_lines(&json!({ "from": "a@example.com", "to": ["b@example.com", "hidden@example.com"] }));
-        assert_eq!(lines[0], ("MAIL FROM", "a@example.com".to_string()));
-        assert_eq!(lines[1], ("RCPT TO", "b@example.com, hidden@example.com".to_string()));
-        assert_eq!(envelope_lines(&json!({}))[0].1, "<>");
-        assert_eq!(account_address("testuser"), "testuser@imapkit.local");
-        assert_eq!(account_address("alice@example.com"), "alice@example.com");
-    }
-
-    #[test]
-    fn the_rules_block_all_but_data() {
-        let blocked: Value = serde_json::from_str(&content_rules(false)).unwrap();
-        assert_eq!(blocked.as_array().unwrap().len(), 3);
-        assert_eq!(blocked[0]["action"]["type"], "block");
-        assert_eq!(blocked[0]["trigger"]["url-filter"], ".*");
-        assert_eq!(blocked[1]["trigger"]["url-filter"], "^data:");
-        assert_eq!(blocked[2]["trigger"]["url-filter"], "^about:");
-        // no alternatives in a filter, WebKit refuses them
-        assert!(!content_rules(true).contains('|'));
-        let pictures: Value = serde_json::from_str(&content_rules(true)).unwrap();
-        assert_eq!(pictures[3]["trigger"]["resource-type"], json!(["image"]));
-        assert_eq!(pictures[3]["action"]["type"], "ignore-previous-rules");
+    fn a_flags_event_changes_only_its_message() {
+        let mut summary = Summary::from_value(&message(4, "s", "f", "", &[])).unwrap();
+        assert!(!summary.take_flags(&[json!({ "uid": 5, "flags": ["\\Seen"] })]));
+        assert!(summary.take_flags(&[json!({ "uid": 4, "flags": ["\\Seen"] })]));
+        assert!(summary.seen());
+        assert!(!summary.take_flags(&[json!({ "uid": 4, "flags": ["\\Seen"] })]));
     }
 
     #[test]

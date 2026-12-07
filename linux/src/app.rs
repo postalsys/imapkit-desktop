@@ -24,6 +24,35 @@ use crate::window::{MainWindow, SectionView};
 /// Hears the sidecar's store events
 pub type StoreListener = Rc<dyn Fn(&Value)>;
 
+/// One request at a time: one asked for while another is out goes once that one is back
+#[derive(Default)]
+pub struct OneAtATime {
+    busy: Cell<bool>,
+    again: Cell<bool>,
+}
+
+impl OneAtATime {
+    /// Whether the request may go now; false remembers to go again when the one out is back
+    pub fn start(&self) -> bool {
+        if self.busy.replace(true) {
+            self.again.set(true);
+            return false;
+        }
+        true
+    }
+
+    /// The request is back: whether another has to go
+    pub fn done(&self) -> bool {
+        self.busy.set(false);
+        self.again.replace(false)
+    }
+}
+
+/// The local time of an ISO date, None for one that does not parse
+pub fn local_date(iso: &str) -> Option<glib::DateTime> {
+    glib::DateTime::from_iso8601(iso, None).ok()?.to_local().ok()
+}
+
 pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
 
 /// How long the sidecar gets to stop the servers and save before it is killed
@@ -62,8 +91,9 @@ pub struct App {
     shown_appearance: Cell<Option<Appearance>>,
     /// The overview of the server (the sidecar's overview method): services and email client settings
     pub overview: RefCell<Option<Value>>,
-    overview_pending: Cell<bool>,
-    overview_again: Cell<bool>,
+    overview_requests: OneAtATime,
+    /// what the overview last asked for was of: the draft, the saved settings and the status
+    overview_asked: RefCell<Option<Value>>,
     /// The sessions and the protocol log, kept while other sections show
     pub connections: Rc<ConnectionsStore>,
     /// The plaintext client's session, kept while other sections show
@@ -90,8 +120,8 @@ impl App {
             shown_server: Cell::new(None),
             shown_appearance: Cell::new(None),
             overview: RefCell::default(),
-            overview_pending: Cell::new(false),
-            overview_again: Cell::new(false),
+            overview_requests: OneAtATime::default(),
+            overview_asked: RefCell::default(),
             connections: Rc::default(),
             client: Rc::default(),
             messages: RefCell::default(),
@@ -208,29 +238,33 @@ impl App {
         self.refresh_overview();
     }
 
-    /// Asks the sidecar for the overview of the draft (or of the running server), one request at a time; a change
-    /// while one is out asks again when it is back
+    /// Asks the sidecar for the overview of the draft (or of the running server) when the draft, the saved settings
+    /// or the status changed, one request at a time; a change while one is out asks again when it is back
     fn refresh_overview(self: &Rc<Self>) {
         let Some(sidecar) = self.sidecar.get() else { return };
-        if self.state.borrow().version.is_empty() {
-            return;
-        }
-        if self.overview_pending.replace(true) {
-            self.overview_again.set(true);
-            return;
-        }
-        let params = {
+        let (params, fingerprint) = {
             let state = self.state.borrow();
-            if state.changed() {
+            if state.version.is_empty() {
+                return;
+            }
+            let params = if state.changed() {
                 json!({ "config": state.draft })
             } else {
                 json!({})
-            }
+            };
+            (params.clone(), json!([params, state.config, state.status]))
         };
+        if self.overview_asked.borrow().as_ref() == Some(&fingerprint) {
+            return;
+        }
+        if !self.overview_requests.start() {
+            return;
+        }
+        self.overview_asked.replace(Some(fingerprint));
         let weak = Rc::downgrade(self);
         sidecar.send("overview", params, move |reply| {
             let Some(app) = weak.upgrade() else { return };
-            app.overview_pending.set(false);
+            let again = app.overview_requests.done();
             if let Ok(overview) = reply
                 && app.overview.borrow().as_ref() != Some(&overview)
             {
@@ -239,7 +273,7 @@ impl App {
                     main.refresh_section();
                 }
             }
-            if app.overview_again.replace(false) {
+            if again {
                 app.refresh_overview();
             }
         });
@@ -286,6 +320,7 @@ impl App {
         glib::spawn_future_local(async move {
             match sidecar.call("hello", json!({})).await {
                 Ok(hello) => {
+                    crate::web::compile(hello.get("previewRules").unwrap_or(&Value::Null));
                     app.state.borrow_mut().hello(&hello);
                     app.refresh_all();
                     app.refresh_settings();
@@ -567,7 +602,7 @@ impl App {
     }
 
     /// Asks before a change that cannot be undone: `verb` does it (in red), Cancel does nothing
-    fn confirm(&self, heading: &str, body: &str, verb: &str, on_ok: impl Fn() + 'static) {
+    pub(crate) fn confirm(&self, heading: &str, body: &str, verb: &str, on_ok: impl Fn() + 'static) {
         let dialog = adw::AlertDialog::new(Some(heading), Some(body));
         dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
         dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
@@ -579,6 +614,51 @@ impl App {
             }
         });
         dialog.present(Some(&self.main().window));
+    }
+
+    /// Asks for a line of text: `heading`, an optional line under it, the field with `current` in it and `verb`, which
+    /// gives `done` the text (trimmed, never empty)
+    pub(crate) fn prompt(
+        &self,
+        heading: &str,
+        body: Option<&str>,
+        current: &str,
+        verb: &str,
+        done: impl Fn(String) + 'static,
+    ) {
+        let entry = gtk::Entry::builder().text(current).activates_default(true).build();
+        entry.update_property(&[gtk::accessible::Property::Label(heading)]);
+        let dialog = adw::AlertDialog::new(Some(heading), body);
+        dialog.set_extra_child(Some(&entry));
+        dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
+        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("ok"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(None, move |_, response| {
+            let text = entry.text().trim().to_string();
+            if response == "ok" && !text.is_empty() {
+                done(text);
+            }
+        });
+        dialog.present(Some(&self.main().window));
+    }
+
+    /// Saves text to a file the user picks, `name` offered; a failure shows under `failed`
+    pub(crate) fn save_text(self: &Rc<Self>, title: &str, name: &str, text: String, failed: &'static str) {
+        let dialog = gtk::FileDialog::builder()
+            .title(title)
+            .initial_name(name)
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.save(Some(&self.main().window), gio::Cancellable::NONE, move |file| {
+            let Some(path) = file.ok().and_then(|file| file.path()) else {
+                return;
+            };
+            if let (Err(error), Some(app)) = (std::fs::write(&path, text), weak.upgrade()) {
+                app.alert(failed, Some(&error.to_string()));
+            }
+        });
     }
 
     fn import_mailboxes(self: &Rc<Self>) {

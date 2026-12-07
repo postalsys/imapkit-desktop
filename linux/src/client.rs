@@ -8,11 +8,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::generated::words;
+use crate::sections::icon_button;
 use crate::window::SectionView;
 
 /// A line of the session: its kind (sent, data, info or error) and text
@@ -218,8 +219,8 @@ impl ClientView {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["dim-label"])
             .build();
-        let save = icon("document-save-symbolic", "Save the session\u{2026}");
-        let clear = icon("edit-clear-all-symbolic", "Clear the session");
+        let save = icon_button("document-save-symbolic", "Save the session\u{2026}", "");
+        let clear = icon_button("edit-clear-all-symbolic", "Clear the session", "");
         let state_line = gtk::Box::builder().spacing(4).build();
         state_line.append(&state);
         state_line.append(&save);
@@ -422,24 +423,15 @@ impl ClientView {
     }
 
     fn save(&self) {
-        let (Some(app), Some(window)) = (self.app.upgrade(), self.root.root().and_downcast::<gtk::Window>()) else {
-            return;
-        };
-        let dialog = gtk::FileDialog::builder()
-            .title("Save the session")
-            .initial_name("client-session.txt")
-            .modal(true)
-            .build();
-        let text = app.client.text();
-        let weak = Rc::downgrade(&app);
-        dialog.save(Some(&window), gio::Cancellable::NONE, move |file| {
-            let Some(path) = file.ok().and_then(|file| file.path()) else {
-                return;
-            };
-            if let (Err(error), Some(app)) = (std::fs::write(&path, text), weak.upgrade()) {
-                app.alert("Could not save the session", Some(&error.to_string()));
-            }
-        });
+        if let Some(app) = self.app.upgrade() {
+            let text = app.client.text();
+            app.save_text(
+                "Save the session",
+                "client-session.txt",
+                text,
+                "Could not save the session",
+            );
+        }
     }
 
     /// Shows the store: the state, the controls for it, and the session's new lines (all of them after a Clear)
@@ -557,18 +549,6 @@ impl Drop for ClientView {
             app.client.on_change(None);
         }
     }
-}
-
-/// A flat icon button with its words as the tooltip and the name screen readers say
-fn icon(name: &str, words: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(name)
-        .tooltip_text(words)
-        .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
-    button
 }
 
 #[cfg(test)]

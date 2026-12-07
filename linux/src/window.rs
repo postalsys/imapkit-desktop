@@ -344,19 +344,16 @@ impl MainWindow {
             self.header.remove(&button);
         }
         let builder = self.builder.borrow().clone();
-        match builder.and_then(|build| build(info)) {
-            Some(view) => {
-                self.toolbar.set_content(Some(&view.widget()));
-                let buttons = view.header_buttons();
-                // pack_end puts each one before the ones packed earlier
-                for button in buttons.iter().rev() {
-                    self.header.pack_end(button);
-                }
-                self.header_buttons.replace(buttons);
-                view.refresh();
-                self.current.replace(Some(view));
+        if let Some(view) = builder.and_then(|build| build(info)) {
+            self.toolbar.set_content(Some(&view.widget()));
+            let buttons = view.header_buttons();
+            // pack_end puts each one before the ones packed earlier
+            for button in buttons.iter().rev() {
+                self.header.pack_end(button);
             }
-            None => self.toolbar.set_content(Some(&section_page(info))),
+            self.header_buttons.replace(buttons);
+            view.refresh();
+            self.current.replace(Some(view));
         }
     }
 
@@ -484,31 +481,6 @@ fn section_row(info: &SectionInfo) -> (gtk::ListBoxRow, gtk::Label) {
     let row = gtk::ListBoxRow::builder().child(&line).name(info.name).build();
     row.update_property(&[gtk::accessible::Property::Label(info.title)]);
     (row, count)
-}
-
-/// The page of a section: the line that says what it is for, then its content, for now a note that it is being built
-fn section_page(info: &SectionInfo) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::new();
-    let intro = adw::PreferencesGroup::new();
-    let subtitle = gtk::Label::builder()
-        .label(info.subtitle)
-        .xalign(0.0)
-        .wrap(true)
-        .css_classes(["dim-label", "section-subtitle"])
-        .build();
-    intro.add(&subtitle);
-    page.add(&intro);
-
-    let placeholder = adw::PreferencesGroup::new();
-    let status = adw::StatusPage::builder()
-        .icon_name(icon_name(info.icon))
-        .description(words::COMING_SOON)
-        .css_classes(["compact", "section-placeholder"])
-        .vexpand(true)
-        .build();
-    placeholder.add(&status);
-    page.add(&placeholder);
-    page
 }
 
 /// The appearance at the top of the primary menu, as GNOME's apps have it: a round button for each value of the

@@ -94,6 +94,17 @@ impl Test {
         self.check(condition(), what);
     }
 
+    /// Waits until the answer of `condition` holds, at most 30 seconds, for conditions that ask the sidecar
+    async fn wait_for<F: std::future::Future<Output = bool>>(&self, what: &str, condition: impl Fn() -> F) {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut holds = condition().await;
+        while !holds && Instant::now() < end {
+            pause(100).await;
+            holds = condition().await;
+        }
+        self.check(holds, what);
+    }
+
     fn server(&self) -> ServerState {
         self.app.state.borrow().server
     }
@@ -147,16 +158,23 @@ impl Test {
             self.shows(&format!("127.0.0.1:{port}")),
             "Overview shows where IMAP listens",
         );
+        let login = descendants::<adw::ActionRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.title() == "Login");
+        self.check(
+            login.is_some_and(|row| descendants::<gtk::Button>(row.upcast_ref()).is_empty()),
+            "the Login remark has no Copy",
+        );
         let Some(imap) = descendants::<adw::ActionRow>(main.window.upcast_ref())
             .into_iter()
             .find(|row| row.title() == "IMAP port")
-            .and_then(|row| descendants::<gtk::SpinButton>(row.upcast_ref()).into_iter().next())
+            .and_then(|row| descendants::<gtk::Entry>(row.upcast_ref()).into_iter().next())
         else {
             self.check(false, "Overview has the IMAP port row");
             return;
         };
         let changed = free_port();
-        imap.set_value(f64::from(changed));
+        imap.set_text(&changed.to_string());
         self.wait("a changed port shows the restart bar", || {
             self.app.state.borrow().changed() && main.restart_bar.reveals_child()
         })
@@ -191,8 +209,11 @@ impl Test {
         if let Some(row) = main.list.selected_row() {
             row.grab_focus();
         }
-        pause(200).await;
         let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
+        self.wait("the sidebar has the focus", || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
         main.next_pane();
         self.wait("F6 moves to the section", || {
             focus().is_some_and(|widget| !widget.is_ancestor(&main.list) && widget.is_ancestor(&main.split))
@@ -534,13 +555,16 @@ impl Test {
             stack.set_visible_child_name("parts");
         }
 
-        // Source in the reading pane, then back to the message
+        // Source in the reading pane, in the preview's web view, then back to the message
+        let shown = self.messages_view().map_or(0, |view| view.web.shown.get());
         if let Some(view) = self.messages_view() {
             view.source();
         }
         self.wait("Source shows the message as it is", || {
             self.messages_view().is_some_and(|view| {
-                view.mode.active_name().as_deref() == Some("source") && view.source_web.loaded.get()
+                view.mode.active_name().as_deref() == Some("source")
+                    && view.web.shown.get() > shown
+                    && view.web.loaded.get()
             })
         })
         .await;
@@ -557,38 +581,29 @@ impl Test {
         if let Some(view) = self.messages_view() {
             view.toggle_flag();
         }
-        let mut flagged = false;
-        for _ in 0..50 {
-            flagged = self.folder_messages("INBOX").await.iter().any(|message| {
+        self.wait_for("Flag flags the message", || async {
+            self.folder_messages("INBOX").await.iter().any(|message| {
                 message["subject"] == "Remote pictures"
                     && message["flags"]
                         .as_array()
                         .is_some_and(|flags| flags.iter().any(|f| f == "\\Flagged"))
-            });
-            if flagged {
-                break;
-            }
-            pause(200).await;
-        }
-        self.check(flagged, "Flag flags the message");
+            })
+        })
+        .await;
+
         self.wait("the list shows the flag", || self.shows("\u{2605}")).await;
 
         if let Some(view) = self.messages_view() {
             view.delete();
         }
-        let mut trashed = false;
-        for _ in 0..50 {
-            trashed = self
-                .folder_messages("Trash")
+        self.wait_for("Delete moves the message to Trash", || async {
+            self.folder_messages("Trash")
                 .await
                 .iter()
-                .any(|message| message["subject"] == "Remote pictures");
-            if trashed {
-                break;
-            }
-            pause(200).await;
-        }
-        self.check(trashed, "Delete moves the message to Trash");
+                .any(|message| message["subject"] == "Remote pictures")
+        })
+        .await;
+
         self.wait("the list no longer shows it", || !self.shows("Remote pictures"))
             .await;
 

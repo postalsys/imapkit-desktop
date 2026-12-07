@@ -14,15 +14,14 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
-use crate::app::App;
-use crate::forms;
+use crate::app::{App, OneAtATime, local_date};
 use crate::generated::words;
 use crate::mail::{self, Folder, OUTBOX, Summary};
-use crate::sections::{Field, edit_dialog};
+use crate::sections::{Field, edit_dialog, icon_button};
 use crate::sidecar::Reply;
 use crate::structure::StructurePane;
 use crate::web::DocumentView;
-use crate::window::SectionView;
+use crate::window::{SectionView, icon_name};
 
 /// What Messages shows, kept by the app so the section comes back where it was
 #[derive(Default)]
@@ -34,23 +33,9 @@ pub struct MessagesState {
     pub pictures: HashSet<(String, String, u64)>,
 }
 
-fn flat_icon(icon: &str, words: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(words)
-        .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
-    button
-}
-
 /// The date of a message as the list shows it: the time for today, else the date in the locale's format
 pub fn list_date(iso: &str) -> String {
-    let Some(time) = glib::DateTime::from_iso8601(iso, None)
-        .ok()
-        .and_then(|time| time.to_local().ok())
-    else {
+    let Some(time) = local_date(iso) else {
         return String::new();
     };
     let today = glib::DateTime::now_local()
@@ -63,9 +48,7 @@ pub fn list_date(iso: &str) -> String {
 
 /// The date of the reading pane: the day, the month's short name in the locale's language, the year and the time
 fn full_date(iso: &str) -> String {
-    glib::DateTime::from_iso8601(iso, None)
-        .ok()
-        .and_then(|time| time.to_local().ok())
+    local_date(iso)
         .and_then(|time| time.format("%-d %b %Y, %X").ok())
         .map(|text| text.to_string())
         .unwrap_or_default()
@@ -84,7 +67,7 @@ const COLUMNS: &[(&str, bool, CellText)] = &[
     }),
     ("Subject", true, |m| m.subject.clone()),
     ("Date", false, |m| list_date(&m.received)),
-    ("Size", false, |m| forms::size(m.size)),
+    ("Size", false, |m| glib::format_size(m.size).to_string()),
 ];
 
 pub struct MessagesView {
@@ -101,7 +84,13 @@ pub struct MessagesView {
     pub selection: gtk::SingleSelection,
     table: gtk::ColumnView,
     list_stack: gtk::Stack,
+    /// what an empty folder or Outbox says
+    empty: adw::StatusPage,
     empty_outbox: gtk::Button,
+    /// the test accounts as the sidecar describes them (`accounts`)
+    account_info: RefCell<Vec<Value>>,
+    /// store events of the last moments, taken together
+    store_events: RefCell<Vec<Value>>,
     /// the folder's messages as the sidecar sent them
     messages: RefCell<Vec<Value>>,
     reading: gtk::Stack,
@@ -110,10 +99,11 @@ pub struct MessagesView {
     modes: gtk::Stack,
     pub copy_bodystructure: gtk::Button,
     pub structure_pane: StructurePane,
-    pub source_web: DocumentView,
-    /// the message (account, folder and UID) Structure and Source show
-    structure_of: RefCell<Option<(String, String, u64)>>,
-    source_of: RefCell<Option<(String, String, u64)>>,
+    /// the header, the pictures bar and the attachments over the web view, hidden while it shows the source
+    message_header: gtk::Box,
+    /// the message (account, folder and UID) Structure shows, and the one whose source the web view shows
+    structure_of: RefCell<Option<MessageKey>>,
+    source_of: RefCell<Option<MessageKey>>,
     pub subject: gtk::Label,
     header: gtk::Grid,
     pub banner: adw::Banner,
@@ -125,9 +115,8 @@ pub struct MessagesView {
     pub shown: RefCell<Option<Value>>,
     /// set while the list is filled again, so the selection's signal does not open a message for each step
     reloading: Cell<bool>,
-    /// a reload asked for while one is out
-    reload_again: Cell<bool>,
-    loading: Cell<bool>,
+    /// the folder's messages, one request at a time
+    list_requests: OneAtATime,
     /// Show messages as sent as the preview shows it
     as_sent: Cell<bool>,
 }
@@ -192,9 +181,9 @@ impl MessagesView {
             .width_chars(8)
             .hexpand(true)
             .build();
-        let new_mail = flat_icon("mail-message-new-symbolic", "New mail\u{2026}");
-        let import = flat_icon("document-open-symbolic", "Import messages\u{2026}");
-        let empty_outbox = flat_icon("user-trash-full-symbolic", "Empty Outbox\u{2026}");
+        let new_mail = icon_button("mail-message-new-symbolic", "New mail\u{2026}", "");
+        let import = icon_button("document-open-symbolic", "Import messages\u{2026}", "");
+        let empty_outbox = icon_button("user-trash-full-symbolic", "Empty Outbox\u{2026}", "");
         empty_outbox.set_visible(false);
         let list_bar = gtk::Box::builder()
             .spacing(4)
@@ -282,8 +271,7 @@ impl MessagesView {
         let table_scroll = gtk::ScrolledWindow::builder().child(&table).vexpand(true).build();
         let empty = adw::StatusPage::builder()
             .icon_name("mail-read-symbolic")
-            .title("No messages")
-            .description("There are no messages in this folder.")
+            .description(words::MESSAGES_EMPTY)
             .css_classes(["compact"])
             .build();
         let list_stack = gtk::Stack::new();
@@ -299,18 +287,22 @@ impl MessagesView {
             .valign(gtk::Align::Center)
             .can_shrink(false)
             .build();
-        for (name, label) in [("message", "Message"), ("structure", "Structure"), ("source", "Source")] {
+        for (name, label) in [
+            ("message", words::VIEW_MESSAGE),
+            ("structure", words::VIEW_STRUCTURE),
+            ("source", words::VIEW_SOURCE),
+        ] {
             mode.add(adw::Toggle::builder().name(name).label(label).build());
         }
         mode.set_active_name(Some("message"));
         mode.upcast_ref::<gtk::Widget>()
             .update_property(&[gtk::accessible::Property::Label("View")]);
-        let copy_bodystructure = flat_icon("edit-copy-symbolic", "Copy BODYSTRUCTURE");
+        let copy_bodystructure = icon_button("edit-copy-symbolic", words::COPY_BODYSTRUCTURE, "");
         copy_bodystructure.set_visible(false);
         let spacer = gtk::Box::builder().hexpand(true).build();
-        let flag_button = flat_icon("non-starred-symbolic", "Flag");
-        let read_button = flat_icon("mail-unread-symbolic", "Mark as unread");
-        let delete = flat_icon("user-trash-symbolic", "Delete");
+        let flag_button = icon_button("non-starred-symbolic", "Flag", "");
+        let read_button = icon_button("mail-unread-symbolic", "Mark as unread", "");
+        let delete = icon_button("user-trash-symbolic", "Delete", "");
         let more = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text("More")
@@ -370,30 +362,30 @@ impl MessagesView {
             .build();
         let web = DocumentView::new();
         web.inset();
+        let message_header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        message_header.append(&header_box);
+        message_header.append(&banner);
+        message_header.append(&attachments);
+        message_header.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        // Message and Source share the web view: Source hides the header over it
         let message_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        message_view.append(&header_box);
-        message_view.append(&banner);
-        message_view.append(&attachments);
-        message_view.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        message_view.append(&message_header);
         message_view.append(&web.view);
         let structure_pane = StructurePane::new();
-        let source_web = DocumentView::new();
-        source_web.inset();
         // the web views draw only inside the pane, off the window's border and corner
         let modes = gtk::Stack::builder()
             .vexpand(true)
             .overflow(gtk::Overflow::Hidden)
             .build();
-        modes.add_named(&message_view, Some("message"));
+        modes.add_named(&message_view, Some("document"));
         modes.add_named(&structure_pane.root, Some("structure"));
-        modes.add_named(&source_web.view, Some("source"));
         let message_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         message_pane.append(&pane_bar);
         message_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         message_pane.append(&modes);
         let none = adw::StatusPage::builder()
             .icon_name("ic-mail-symbolic")
-            .title("No message selected")
+            .title(words::NO_MESSAGE_SELECTED)
             .css_classes(["compact"])
             .build();
         let reading = gtk::Stack::new();
@@ -454,14 +446,17 @@ impl MessagesView {
             selection,
             table,
             list_stack,
+            empty,
             empty_outbox,
+            account_info: RefCell::default(),
+            store_events: RefCell::default(),
             messages: RefCell::default(),
             reading,
             mode,
             modes,
             copy_bodystructure,
             structure_pane,
-            source_web,
+            message_header,
             structure_of: RefCell::default(),
             source_of: RefCell::default(),
             subject,
@@ -473,8 +468,7 @@ impl MessagesView {
             web,
             shown: RefCell::default(),
             reloading: Cell::new(false),
-            reload_again: Cell::new(false),
-            loading: Cell::new(false),
+            list_requests: OneAtATime::default(),
             as_sent: Cell::new(app.state.borrow().preferences.messages_as_sent),
         });
         view.add_actions();
@@ -761,9 +755,9 @@ impl MessagesView {
     fn more_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         menu.append_submenu(Some("Move to"), &self.move_menu());
-        menu.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
-        menu.append(Some("Structure"), Some("msg.structure"));
-        menu.append(Some("Source"), Some("msg.source"));
+        menu.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+        menu.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+        menu.append(Some(words::SHOW_SOURCE), Some("msg.source"));
         menu
     }
 
@@ -797,9 +791,9 @@ impl MessagesView {
         menu.append_section(None, &marks);
         let others = gio::Menu::new();
         others.append_submenu(Some("Move to"), &self.move_menu());
-        others.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
-        others.append(Some("Structure"), Some("msg.structure"));
-        others.append(Some("Source"), Some("msg.source"));
+        others.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+        others.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+        others.append(Some(words::SHOW_SOURCE), Some("msg.source"));
         menu.append_section(None, &others);
         let delete = gio::Menu::new();
         delete.append(Some("Delete"), Some("msg.delete"));
@@ -853,6 +847,7 @@ impl MessagesView {
                 .unwrap_or(0);
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
             view.account_names.replace(names.clone());
+            view.account_info.replace(list.clone());
             view.accounts.set_model(Some(&gtk::StringList::new(&labels)));
             {
                 let mut state = app.messages.borrow_mut();
@@ -867,32 +862,47 @@ impl MessagesView {
         });
     }
 
-    /// The account's folders with their unread counts, then the Outbox with its own
+    /// The account's folders with their unread counts, then the Outbox with its own, both asked at once
     fn load_folders(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.call("mailboxes", json!({}), move |reply| {
-            let (Some(view), Ok(Value::Array(list))) = (weak.upgrade(), reply) else {
-                return;
-            };
-            let weak = Rc::downgrade(&view);
-            view.call("outboxStatus", json!({}), move |outbox| {
-                let Some(view) = weak.upgrade() else { return };
-                let mut folders = mail::folders(&list);
+        type Answers = (Option<Vec<Value>>, Option<u64>);
+        let answers: Rc<RefCell<Answers>> = Rc::default();
+        let show = {
+            let (weak, answers) = (Rc::downgrade(self), answers.clone());
+            move || {
+                let (Some(view), (Some(list), Some(unseen))) = (weak.upgrade(), answers.borrow().clone()) else {
+                    return;
+                };
+                let mut folders: Vec<Folder> = list.iter().filter_map(Folder::from_value).collect();
                 folders.push(Folder {
                     path: OUTBOX.to_string(),
                     name: "Outbox".to_string(),
+                    icon: "mail_arrow_up".to_string(),
                     depth: 0,
-                    unseen: outbox
-                        .ok()
-                        .and_then(|status| status.get("unseen").and_then(Value::as_u64))
-                        .unwrap_or(0),
-                    special_use: None,
+                    unseen,
                     selectable: true,
                     can_rename: false,
                     can_delete: false,
                 });
                 view.show_folders(folders);
+            }
+        };
+        let show = Rc::new(show);
+        let (got, then) = (answers.clone(), show.clone());
+        self.call("mailboxes", json!({}), move |reply| {
+            got.borrow_mut().0 = Some(match reply {
+                Ok(Value::Array(list)) => list,
+                _ => Vec::new(),
             });
+            then();
+        });
+        self.call("outboxStatus", json!({}), move |outbox| {
+            answers.borrow_mut().1 = Some(
+                outbox
+                    .ok()
+                    .and_then(|status| status.get("unseen").and_then(Value::as_u64))
+                    .unwrap_or(0),
+            );
+            show();
         });
     }
 
@@ -906,7 +916,7 @@ impl MessagesView {
             self.folder_list.remove(&row);
         }
         for folder in &folders {
-            let icon = gtk::Image::from_icon_name(mail::folder_icon(folder.special_use.as_deref(), &folder.path));
+            let icon = gtk::Image::from_icon_name(&icon_name(&folder.icon));
             let name = gtk::Label::builder()
                 .label(&folder.name)
                 .xalign(0.0)
@@ -948,14 +958,13 @@ impl MessagesView {
     /// Reads the folder's messages again, keeping the selection
     pub fn reload_list(self: &Rc<Self>) {
         let Some(path) = self.path() else { return };
-        if self.loading.replace(true) {
-            self.reload_again.set(true);
+        if !self.list_requests.start() {
             return;
         }
         let weak = Rc::downgrade(self);
         self.call("messages", json!({ "path": path }), move |reply| {
             let Some(view) = weak.upgrade() else { return };
-            view.loading.set(false);
+            let again = view.list_requests.done();
             if view.path().as_deref() == Some(&path) {
                 match reply {
                     Ok(Value::Array(list)) => view.messages.replace(list),
@@ -963,7 +972,7 @@ impl MessagesView {
                 };
                 view.fill_list();
             }
-            if view.reload_again.replace(false) {
+            if again {
                 view.reload_list();
             }
         });
@@ -982,6 +991,12 @@ impl MessagesView {
         self.reloading.set(false);
         self.list_stack
             .set_visible_child_name(if list.is_empty() { "empty" } else { "list" });
+        self.empty
+            .set_description(Some(if self.path().as_deref() == Some(OUTBOX) {
+                words::OUTBOX_EMPTY
+            } else {
+                words::MESSAGES_EMPTY
+            }));
         match index {
             Some(_) => {
                 // the message open: its flags in the list may have changed, the pane follows
@@ -1000,19 +1015,81 @@ impl MessagesView {
         }
     }
 
-    /// A store event: the counts of the folders, and the list when it is of the open folder
+    /// A store event of the account: taken together with those of the next 120 ms
     fn store_event(self: &Rc<Self>, event: &Value) {
         if let (Some(account), Some(own)) = (event.get("account").and_then(Value::as_str), self.account())
             && account != own
         {
             return;
         }
-        self.load_folders();
-        let path = event.get("path").and_then(Value::as_str);
-        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-        if path.is_none() || path == self.path().as_deref() || kind == "reset" || kind == "mailbox" {
-            self.reload_list();
+        let first = {
+            let mut events = self.store_events.borrow_mut();
+            events.push(event.clone());
+            events.len() == 1
+        };
+        if first {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+                if let Some(view) = weak.upgrade() {
+                    view.apply_store_events();
+                }
+            });
         }
+    }
+
+    /// The store events taken together: the counts of the folders, then the flags of the open folder's messages in
+    /// place, or the whole list for anything else that touched it
+    fn apply_store_events(self: &Rc<Self>) {
+        let events = self.store_events.take();
+        self.load_folders();
+        let open = self.path();
+        let mut reload = false;
+        let mut flags: Vec<Value> = Vec::new();
+        for event in &events {
+            let path = event.get("path").and_then(Value::as_str);
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind == "reset" || kind == "mailbox" || path.is_none() {
+                reload = true;
+            } else if path == open.as_deref() {
+                match event.get("messages").and_then(Value::as_array) {
+                    Some(changes) if kind == "flags" => flags.extend(changes.iter().cloned()),
+                    _ => reload = true,
+                }
+            }
+        }
+        if reload {
+            self.reload_list();
+        } else if !flags.is_empty() {
+            self.update_flags(&flags);
+        }
+    }
+
+    /// New flags of messages of the open folder, `[{ uid, flags }]`: their rows change in place
+    fn update_flags(&self, changes: &[Value]) {
+        for message in self.messages.borrow_mut().iter_mut() {
+            let uid = message.get("uid").and_then(Value::as_u64);
+            if let Some(change) = changes
+                .iter()
+                .find(|change| change.get("uid").and_then(Value::as_u64) == uid)
+            {
+                message["flags"] = change.get("flags").cloned().unwrap_or(Value::Null);
+            }
+        }
+        let selected = self.selection.selected();
+        self.reloading.set(true);
+        for position in 0..self.model.n_items() {
+            let Some(object) = self.model.item(position).and_downcast::<glib::BoxedAnyObject>() else {
+                continue;
+            };
+            let mut summary = object.borrow::<Summary>().clone();
+            if summary.take_flags(changes) {
+                // a new item, so the row is bound again
+                self.model.splice(position, 1, &[glib::BoxedAnyObject::new(summary)]);
+            }
+        }
+        self.selection.set_selected(selected);
+        self.reloading.set(false);
+        self.update_buttons();
     }
 
     // The reading pane
@@ -1057,14 +1134,19 @@ impl MessagesView {
     fn show_message(&self, message: Value) {
         let text = |key: &str| message.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         let subject = text("subject");
-        self.subject
-            .set_label(if subject.is_empty() { "(no subject)" } else { &subject });
+        self.subject.set_label(if subject.is_empty() {
+            words::NO_SUBJECT
+        } else {
+            &subject
+        });
         while let Some(child) = self.header.first_child() {
             self.header.remove(&child);
         }
         let mut lines: Vec<(String, String)> = Vec::new();
-        for (label, key) in [("From", "from"), ("To", "to"), ("Cc", "cc")] {
-            let value = text(key);
+        let from = mail::address_text(&text("fromName"), &text("fromAddress"));
+        let to = mail::addresses_text(message.get("toList"));
+        let cc = mail::addresses_text(message.get("ccList"));
+        for (label, value) in [("From", from), ("To", to), ("Cc", cc)] {
             if !value.is_empty() {
                 lines.push((label.to_string(), value));
             }
@@ -1073,14 +1155,10 @@ impl MessagesView {
         if !date.is_empty() {
             lines.push(("Date".to_string(), date));
         }
-        if let Some(envelope) = message.get("envelope") {
-            for (label, value) in mail::envelope_lines(envelope) {
-                lines.push((label.to_string(), value));
-            }
-            let user = text("user");
-            if !user.is_empty() {
-                lines.push(("Logged in as".to_string(), user));
-            }
+        // an Outbox message's SMTP envelope and login
+        for detail in message.get("details").and_then(Value::as_array).into_iter().flatten() {
+            let text = |key: &str| detail.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            lines.push((text("label"), text("value")));
         }
         for (row, (label, value)) in lines.iter().enumerate() {
             let name = gtk::Label::builder()
@@ -1121,6 +1199,12 @@ impl MessagesView {
         let Some(message) = self.shown.borrow().clone() else {
             return;
         };
+        // the web view shows the source: it is loaded again instead
+        self.source_of.replace(None);
+        if self.mode_name() == "source" {
+            self.show_mode();
+            return;
+        }
         let html = message.get("previewHtml").and_then(Value::as_str).unwrap_or("");
         let as_sent = self
             .app()
@@ -1164,7 +1248,7 @@ impl MessagesView {
                 .unwrap_or("attachment");
             let size = attachment.get("size").and_then(Value::as_u64).unwrap_or(0);
             let button = gtk::Button::builder()
-                .label(format!("{name}  \u{b7}  {}", forms::size(size)))
+                .label(format!("{name}  \u{b7}  {}", glib::format_size(size)))
                 .tooltip_text(format!("Save {name}\u{2026}"))
                 .build();
             let me = self.me.clone();
@@ -1280,14 +1364,14 @@ impl MessagesView {
         let (Some(path), Some(selected), Some(window)) = (self.path(), self.selected(), self.window()) else {
             return;
         };
-        let name = if selected.subject.trim().is_empty() {
-            "message".to_string()
+        let name = if selected.eml_name.is_empty() {
+            "message.eml".to_string()
         } else {
-            selected.subject.replace(['/', '\\', ':'], "-")
+            selected.eml_name.clone()
         };
         let dialog = gtk::FileDialog::builder()
             .title("Save the message")
-            .initial_name(format!("{name}.eml"))
+            .initial_name(name)
             .modal(true)
             .build();
         let me = self.me.clone();
@@ -1358,69 +1442,77 @@ impl MessagesView {
     }
 
     /// The message open: its account, folder and UID
-    fn shown_key(&self) -> Option<(String, String, u64)> {
+    fn shown_key(&self) -> Option<MessageKey> {
         let uid = self.shown.borrow().as_ref()?.get("uid")?.as_u64()?;
         Some((self.account().unwrap_or_default(), self.path()?, uid))
     }
 
-    /// Shows the view of the reading pane picked; Structure and Source load for the message open when they show
-    /// another one
-    fn show_mode(&self) {
-        let mode = self
-            .mode
+    /// Message, Structure or Source
+    fn mode_name(&self) -> String {
+        self.mode
             .active_name()
-            .map_or_else(|| "message".to_string(), |name| name.to_string());
-        self.modes.set_visible_child_name(&mode);
+            .map_or_else(|| "message".to_string(), |name| name.to_string())
+    }
+
+    /// Shows the view of the reading pane picked; Structure and Source load for the message open when they show
+    /// another one, Message shows the preview again after the source
+    fn show_mode(&self) {
+        let mode = self.mode_name();
+        self.modes
+            .set_visible_child_name(if mode == "structure" { "structure" } else { "document" });
+        self.message_header.set_visible(mode != "source");
         self.copy_bodystructure.set_visible(mode == "structure");
         let Some(key) = self.shown_key() else { return };
         match mode.as_str() {
-            "structure" if self.structure_of.borrow().as_ref() != Some(&key) => self.load_structure(key),
-            "source" if self.source_of.borrow().as_ref() != Some(&key) => self.load_source(key),
+            "structure" if self.structure_of.borrow().as_ref() != Some(&key) => {
+                self.structure_pane.show(&Value::Null);
+                self.load_view(
+                    key,
+                    "messageStructure",
+                    |view| &view.structure_of,
+                    |view, structure| view.structure_pane.show(&structure),
+                );
+            }
+            "source" if self.source_of.borrow().as_ref() != Some(&key) => {
+                self.web.clear();
+                self.load_view(
+                    key,
+                    "messageSource",
+                    |view| &view.source_of,
+                    |view, source| {
+                        view.web
+                            .show(source.get("sourceHtml").and_then(Value::as_str).unwrap_or(""), false)
+                    },
+                );
+            }
+            "message" if self.source_of.borrow().is_some() => self.show_document(),
             _ => {}
         }
     }
 
-    fn load_structure(&self, key: (String, String, u64)) {
-        self.structure_of.replace(Some(key.clone()));
-        self.structure_pane.show(&Value::Null);
+    /// Asks the sidecar for Structure or Source of a message (`method`), remembered in `slot` as shown; `show` puts
+    /// the answer in the pane unless another message was picked meanwhile
+    fn load_view(
+        &self,
+        key: MessageKey,
+        method: &'static str,
+        slot: fn(&MessagesView) -> &RefCell<Option<MessageKey>>,
+        show: fn(&MessagesView, Value),
+    ) {
+        slot(self).replace(Some(key.clone()));
         let me = self.me.clone();
         let params = json!({ "path": key.1, "uid": key.2 });
-        self.call("messageStructure", params, move |reply| {
+        self.call(method, params, move |reply| {
             let Some(view) = me.upgrade() else { return };
-            if view.structure_of.borrow().as_ref() != Some(&key) {
+            if slot(&view).borrow().as_ref() != Some(&key) {
                 return;
             }
             match reply {
-                Ok(structure) => view.structure_pane.show(&structure),
+                Ok(answer) => show(&view, answer),
                 Err(error) => {
-                    view.structure_of.replace(None);
+                    slot(&view).replace(None);
                     if let Some(app) = view.app() {
-                        app.alert("Could not show the structure", Some(&error.message));
-                    }
-                }
-            }
-        });
-    }
-
-    /// The source in a locked-down web view of its own
-    fn load_source(&self, key: (String, String, u64)) {
-        self.source_of.replace(Some(key.clone()));
-        self.source_web.clear();
-        let me = self.me.clone();
-        let params = json!({ "path": key.1, "uid": key.2 });
-        self.call("messageSource", params, move |reply| {
-            let Some(view) = me.upgrade() else { return };
-            if view.source_of.borrow().as_ref() != Some(&key) {
-                return;
-            }
-            match reply {
-                Ok(source) => view
-                    .source_web
-                    .show(source.get("sourceHtml").and_then(Value::as_str).unwrap_or(""), false),
-                Err(error) => {
-                    view.source_of.replace(None);
-                    if let Some(app) = view.app() {
-                        app.alert("Could not show the source", Some(&error.message));
+                        app.alert("Could not show the message", Some(&error.message));
                     }
                 }
             }
@@ -1433,7 +1525,16 @@ impl MessagesView {
     pub fn compose(&self) -> Option<adw::Dialog> {
         let app = self.app()?;
         let path = self.path()?;
-        let from = mail::account_address(&self.account().unwrap_or_else(|| "testuser".to_string()));
+        // the account's address, as the sidecar gives it
+        let account = self.account().unwrap_or_default();
+        let from = self
+            .account_info
+            .borrow()
+            .iter()
+            .find(|info| info.get("user").and_then(Value::as_str) == Some(account.as_str()))
+            .and_then(|info| info.get("address").and_then(Value::as_str))
+            .unwrap_or("testuser@imapkit.local")
+            .to_string();
         let values = json!({ "from": from, "to": from, "subject": "", "cc": "" })
             .as_object()
             .cloned()
@@ -1494,10 +1595,7 @@ impl MessagesView {
         dialog.set_content_width(560);
         // under the title: what New Mail does, and does not
         if let Some(header) = descendant::<adw::HeaderBar>(dialog.upcast_ref()) {
-            header.set_title_widget(Some(&adw::WindowTitle::new(
-                &dialog.title(),
-                "The message is added to the folder as it is, nothing is sent.",
-            )));
+            header.set_title_widget(Some(&adw::WindowTitle::new(&dialog.title(), words::COMPOSE_NOTE)));
         }
         Some(dialog)
     }
@@ -1651,67 +1749,45 @@ impl MessagesView {
 
     fn delete_folder(&self, folder: &Folder) {
         let Some(app) = self.app() else { return };
-        let dialog = adw::AlertDialog::new(
-            Some(&format!("Delete {}?", folder.name)),
-            Some("The folder and every message in it are deleted."),
-        );
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("delete", "Delete")]);
-        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
         let me = self.me.clone();
         let path = folder.path.clone();
-        dialog.connect_response(None, move |_, response| {
-            if response == "delete"
-                && let Some(view) = me.upgrade()
-            {
-                view.change("deleteMailbox", json!({ "path": path }), "Could not delete the folder");
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        app.confirm(
+            &words::DELETE_FOLDER_TITLE.replace("{name}", &folder.name),
+            words::DELETE_FOLDER_TEXT,
+            words::DELETE_ACTION,
+            move || {
+                if let Some(view) = me.upgrade() {
+                    view.change("deleteMailbox", json!({ "path": path }), "Could not delete the folder");
+                }
+            },
+        );
     }
 
     fn empty_outbox(&self) {
         let Some(app) = self.app() else { return };
-        let dialog = adw::AlertDialog::new(
-            Some("Empty the Outbox?"),
-            Some("Every message the clients sent is deleted."),
-        );
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("empty", "Empty")]);
-        dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
         let me = self.me.clone();
-        dialog.connect_response(None, move |_, response| {
-            if response == "empty"
-                && let Some(view) = me.upgrade()
-            {
-                view.change("emptyOutbox", json!({}), "Could not empty the Outbox");
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        app.confirm(
+            words::EMPTY_OUTBOX_TITLE,
+            words::EMPTY_OUTBOX_TEXT,
+            words::EMPTY_OUTBOX_ACTION,
+            move || {
+                if let Some(view) = me.upgrade() {
+                    view.change("emptyOutbox", json!({}), "Could not empty the Outbox");
+                }
+            },
+        );
     }
 
     /// A dialog with a name field
     fn ask_name(&self, heading: &str, current: &str, verb: &str, done: impl Fn(String) + 'static) {
-        let Some(app) = self.app() else { return };
-        let entry = gtk::Entry::builder().text(current).activates_default(true).build();
-        entry.update_property(&[gtk::accessible::Property::Label("Name")]);
-        let dialog = adw::AlertDialog::new(Some(heading), None);
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("ok", verb)]);
-        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("ok"));
-        dialog.set_close_response("cancel");
-        dialog.connect_response(None, move |_, response| {
-            let name = entry.text().trim().to_string();
-            if response == "ok" && !name.is_empty() {
-                done(name);
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        if let Some(app) = self.app() {
+            app.prompt(heading, None, current, verb, done);
+        }
     }
 }
+
+/// A message by its account, folder and UID
+type MessageKey = (String, String, u64);
 
 /// What an item of the folder list's menu does
 type FolderAction = Box<dyn Fn(&Rc<MessagesView>)>;
