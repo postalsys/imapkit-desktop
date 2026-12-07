@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structure view plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design plan for a developer tool, calm and exact
+   IDEA the page behaves like the editor it proposes: a live Structure pane opens the page
+   PICTURE the Outline/Wire editor with gutter, colors, size bars and inspector, clickable
+   COLOUR white or near-black ground, ink, the media type palette as the only colour
+   TYPE Inter for prose, JetBrains Mono for the editor
+   LAYOUT title over the full-width editor; decisions, palette, sidecar, shells, steps below in two columns */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101214);--ink:light-dark(#16191d,#e6e9ed);--dim:light-dark(#68717c,#8b949f);--line:light-dark(#e3e6ea,#262a30);--pane:light-dark(#f7f8fa,#16191d);--sel:light-dark(#dbe9ff,#1c2c44);--acc:light-dark(#0b62c4,#7ab8ff);
+--text:light-dark(#0b62c4,#7ab8ff);--image:light-dark(#7a3fd1,#c59bff);--av:light-dark(#0a7a80,#4fd1d9);--app:light-dark(#b34700,#ffa867);--msg:light-dark(#1c7c3a,#5fd483);--multi:light-dark(#5b6470,#9aa4b0);--num:light-dark(#0b5394,#9cc8ff);--warn:light-dark(#9a6700,#e3b341)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:0 0 12px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--dim);max-width:72ch}
+.ed{margin-top:22px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:0 1px 0 var(--line)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--pane)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button,.tb{font:500 14px Inter,sans-serif;background:transparent;color:var(--ink);border:0;padding:6px 12px;min-height:34px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
+.tb{border:1px solid var(--line);border-radius:7px}
+.tb[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.sp{flex:1}
+.code{font:13.5px/1.75 "JetBrains Mono",ui-monospace,monospace;overflow-x:auto;min-height:300px}
+.row{display:grid;grid-template-columns:4.2em 1fr;cursor:pointer;white-space:pre}
+.row:hover{background:color-mix(in srgb,var(--sel) 50%,transparent)}
+.row.on{background:var(--sel)}
+.g{color:var(--dim);text-align:right;padding-right:12px;border-right:1px solid var(--line);user-select:none;position:relative}
+.g .w{position:absolute;left:4px;color:var(--warn)}
+.c{padding-left:10px}
+.guide{color:var(--line)}
+.fold{color:var(--dim);display:inline-block;width:1.2em}
+.chip{display:inline-block;width:.62em;height:.62em;border-radius:2px;margin-right:.45em;vertical-align:.05em}
+.t{font-weight:600}
+.sz{display:inline-block;width:72px;height:6px;background:var(--line);border-radius:3px;vertical-align:.15em;margin:0 .7em;overflow:hidden}
+.sz i{display:block;height:100%}
+.d{color:var(--dim)}
+.s{color:var(--ink)}.n{color:var(--num)}.nil{color:var(--dim);opacity:.8}.h{color:var(--dim);font-style:italic;opacity:.85}.br{color:var(--dim)}
+.insp{border-top:1px solid var(--line);background:var(--pane);padding:12px 14px;font-size:14px}
+.insp .k{font:600 13.5px "JetBrains Mono",monospace}
+.insp .line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0}
+.mono{font-family:"JetBrains Mono",monospace;font-size:13.5px;overflow-wrap:anywhere}
+.cp{font:500 13px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:3px 10px;min-height:30px;cursor:pointer}
+.note{font-size:13px;color:var(--dim);margin-top:8px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px)}
+ol.dec{padding-left:1.3em;margin:0}ol.dec li{margin-bottom:10px}
+b{font-weight:600}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--dim);font-size:13px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+.lv{font:600 12px Inter,sans-serif;padding:1px 7px;border-radius:9px;border:1px solid currentColor}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:10px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:2em 1fr;gap:8px}
+.steps li::before{content:counter(s);font:700 18px Inter,sans-serif;color:var(--acc)}
+hr{border:0;border-top:1px solid var(--line);margin:0}
+@media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.sz{width:40px}.code{font-size:12.5px}}
+@media(prefers-reduced-motion:no-preference){.row{transition:background .12s}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>Structure becomes one editor: an outline you can read, the wire format a client parses</h1>
+<p class="lede">The plan for Messages > Structure in ImapKit Desktop 1.0, on the Mac, Linux and Windows. The editor below is a working sketch built on a real message from ImapKit 6.1.0. Click a part, switch between Outline and Wire, and turn the hints on and off.</p>
+<div class="ed" id="ed">
+<div class="bar">
+<div class="seg" role="group" aria-label="Mode"><button id="mO" aria-pressed="true">Outline</button><button id="mW" aria-pressed="false">Wire</button></div>
+<button class="tb" disabled style="opacity:.6">Headers</button>
+<span class="sp"></span>
+<button class="tb" id="hint" aria-pressed="true">Hints</button>
+<button class="tb" id="all">Collapse all</button>
+<button class="tb" id="cpy">Copy BODYSTRUCTURE</button>
+</div>
+<div class="code" id="code" role="tree" aria-label="Message structure"></div>
+<div class="insp" id="insp" aria-live="polite"></div>
+</div>
+<p class="note">A sample message: mixed, then alternative (plain text, and related with HTML and an inline logo), an invoice PDF and a forwarded message. The sizes are tiny because the sample is.</p>
+</div></section>
+<hr>
+<section class="band"><div class="wrap cols">
+<div>
+<h2>Your decisions</h2>
+<ol class="dec">
+<li><b>One editor, two modes.</b> Outline and Wire share the gutter, folding, the selection and the inspector. Headers stays its own tab. The Parts and BODYSTRUCTURE tabs go away.</li>
+<li><b>Both kinds of color, one palette.</b> A color per media type, and syntax colors in Wire. Light and dark, WCAG AA, and never the only signal.</li>
+<li><b>Inlay hints in Wire,</b> on by default, with a toggle that is remembered. Copy never includes them.</li>
+<li><b>Each shell builds the editor natively.</b> The sidecar sends parsed data, and the shared tables and golden fixtures keep the three in step.</li>
+<li><b>An inspector under the editor:</b> FETCH names, a ready UID FETCH command, and the part's Raw and Decoded content.</li>
+<li><b>Thin size bars</b> in Outline, scaled to the whole message.</li>
+<li><b>Interactions:</b> FETCH commands, part content, links with the Message view, folding, and search by type, file name or Content-ID.</li>
+<li><b>Extras:</b> the envelope of an embedded message (folded), a Problems lane, and fixture messages users can import.</li>
+<li><b>Ships in 1.0,</b> after Phase 2 merges and before the Phase 3 polish.</li>
+</ol>
+<p class="note">Left out for now: switching Wire to the BODY form or to message/global sessions.</p>
+</div>
+<div>
+<h2>The gutter works like line numbers</h2>
+<p>Section numbers are dimmed and right-aligned, so the eye reads them as an index, not as content. A multipart that is a message's body has none: it is that message's TEXT. In Wire a part's number sits on its opening bracket's line, and a faint rule marks where the part ends. The fold arrows, the problem icons and the indent guides live there too.</p>
+<h2 style="margin-top:22px">Palette</h2>
+<div class="scroll"><table id="pal"><thead><tr><th>Kind</th><th>Used for</th></tr></thead><tbody></tbody></table></div>
+<p class="note">These are starting values. The final ones go into shell/ui.toml as [colors.structure], gen-shells checks their contrast in both themes, and the UX review checks them on all three platforms.</p>
+</div>
+</div></section>
+<hr>
+<section class="band"><div class="wrap cols">
+<div>
+<h2>The sidecar does the parsing once</h2>
+<p><span class="mono">messageStructure</span> already returns the wire string, the tree and the headers. It will also return:</p>
+<ul>
+<li><span class="mono">list</span>: the BODYSTRUCTURE as nested JSON, so no shell parses IMAP.</li>
+<li>Per part: <span class="mono">fetch</span> names, <span class="mono">cid</span> references, the <span class="mono">envelope</span> of message parts, and <span class="mono">problems</span>.</li>
+<li><span class="mono">uid</span> and <span class="mono">mailbox</span>, for the ready command.</li>
+</ul>
+<p>The new <span class="mono">messagePart</span> returns a part's raw or decoded content, using ImapKit's own BINARY decoding, capped at 1 MB.</p>
+<h2 style="margin-top:22px">Problems lane</h2>
+<div class="scroll"><table id="prob"><thead><tr><th>Problem</th><th>Level</th></tr></thead><tbody></tbody></table></div>
+</div>
+<div>
+<h2>Native on each platform</h2>
+<div class="scroll"><table class="stack"><thead><tr><th></th><th>Mac</th><th>Linux</th><th>Windows</th></tr></thead><tbody>
+<tr><td>Outline</td><td>NSOutlineView, custom rows</td><td>GtkListView + TreeListModel</td><td>owner-drawn ListView</td></tr>
+<tr><td>Wire</td><td>NSTextView, hints as attachments</td><td>GtkTextView with tags</td><td>DirectWrite text</td></tr>
+<tr><td>Gutter</td><td>NSRulerView</td><td>GtkTextView gutter</td><td>drawn margin</td></tr>
+<tr><td>Inspector</td><td>NSSplitView</td><td>GtkPaned</td><td>splitter</td></tr>
+<tr><td>Images</td><td>NSImageView</td><td>GtkPicture</td><td>WIC bitmap</td></tr>
+</tbody></table></div>
+<p style="margin-top:12px">The same keys everywhere:
+<ul>
+<li>Up and Down move between parts.</li>
+<li>Left and Right fold and unfold.</li>
+<li>Return opens the inspector.</li>
+<li>Mod+C copies the part's slice of the list.</li>
+<li>Mod+F searches.</li>
+<li>Mod+1 and Mod+2 switch modes.</li>
+</ul>
+Screen readers hear each part as "1.2.2, image/png, inline, logo.png, 12 bytes, base64".</p>
+<h2 style="margin-top:22px">Fixture messages</h2>
+<p>There are about 12 tricky .eml files in <span class="mono">shell/fixtures/structure/</span>:</p>
+<ul>
+<li>a forward chain three deep;</li>
+<li>S/MIME and PGP signed, and encrypted;</li>
+<li>a calendar invite;</li>
+<li>a delivery report;</li>
+<li>UTF-8 headers;</li>
+<li>a missing closing boundary;</li>
+<li>nesting 12 levels deep;</li>
+<li>an empty part;</li>
+<li>a cid: reference that nothing matches.</li>
+</ul>
+<p>You can import them from the folder menu. Each one has a golden outline that the sidecar tests and all three shells' tests check.</p>
+</div>
+</div></section>
+<hr>
+<section class="band"><div class="wrap cols">
+<div>
+<h2>Steps</h2>
+<ol class="steps">
+<li><span><b>Sidecar:</b> list, fetch names, envelope, problems, messagePart, and the fixtures with their golden files and tests. Then /simplify and /security-review.</span></li>
+<li><span><b>Tables:</b> the structure colors, hint names, problem words and inspector words, with contrast validation in gen-shells.</span></li>
+<li><span><b>The three shells, in parallel:</b> Outline, Wire, the gutter, folding, search, the inspector, links with Message, the keyboard and accessibility.</span></li>
+<li><span><b>UI tests:</b> three fixtures each, both modes and the inspector, light and dark pictures.</span></li>
+<li><span><b>The UX review loop</b> until nothing is left, then /simplify, /security-review, prettier, CI and the merge.</span></li>
+</ol>
+</div>
+<div>
+<h2>Risks</h2>
+<p><b>Three implementations of one editor.</b> The data comes from one place, the golden outlines and one shared picture review hold them together.</p>
+<p><b>Decoded content is untrusted.</b> Text is shown as plain text, never rendered as HTML. Images are decoded natively, only PNG, JPEG, GIF and WebP, with a size cap. Anything else shows as hex.</p>
+<p><b>Big messages.</b> Both modes draw only the rows that are visible, and messagePart stops at 1 MB.</p>
+<p class="note">The full plan is in the repository at docs/structure-view-plan.md.</p>
+</div>
+</div></section>
+<script>
+{
+const P=[
+{p:'',d:0,t:'multipart/mixed',k:'multi',x:'boundary m',kids:[1,4,5]},
+{p:'1',d:1,t:'multipart/alternative',k:'multi',x:'boundary a',kids:[2,3]},
+{p:'1.1',d:2,t:'text/plain',k:'text',e:'quoted-printable',s:15,l:1,x:'charset utf-8',w:['qp','"QUOTED-PRINTABLE"']},
+{p:'1.2',d:2,t:'multipart/related',k:'multi',x:'boundary r',kids:[6,7]},
+{p:'2',d:1,t:'application/pdf',k:'app',e:'base64',s:12,x:'attachment “invoice.pdf”'},
+{p:'3',d:1,t:'message/rfc822',k:'msg',e:'7bit',s:81,l:5,x:'Forwarded, from b@example.com',kids:[8]},
+{p:'1.2.1',d:3,t:'text/html',k:'text',e:'7bit',s:32,l:0,x:'charset utf-8'},
+{p:'1.2.2',d:3,t:'image/png',k:'image',e:'base64',s:12,x:'inline “logo.png” <logo@x>'},
+{p:'3.1',d:2,t:'text/plain',k:'text',e:'7bit',s:12,l:1,x:'',warn:'text part without a charset'}];
+const order=[0,1,2,3,6,7,4,5,8];
+const W=[
+[0,'(',''],[1,'  (','1'],[2,'    ("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "QUOTED-PRINTABLE" 15 1 NIL NIL NIL)','1.1'],
+[3,'    (','1.2'],[6,'      ("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 32 0 NIL NIL NIL)','1.2.1'],
+[7,'      ("IMAGE" "PNG" NIL "<logo@x>" NIL "BASE64" 12 NIL ("INLINE" ("FILENAME" "logo.png")) NIL)','1.2.2'],
+[3,'    "RELATED" ("BOUNDARY" "r") NIL NIL)',''],[1,'  "ALTERNATIVE" ("BOUNDARY" "a") NIL NIL)',''],
+[4,'  ("APPLICATION" "PDF" ("NAME" "invoice.pdf") NIL NIL "BASE64" 12 NIL ("ATTACHMENT" ("FILENAME" "invoice.pdf")) NIL)','2'],
+[5,'  ("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 81 (NIL "Forwarded" ((NIL NIL "b" "example.com")) ...) ("TEXT" "PLAIN" NIL NIL NIL "7BIT" 12 1 NIL NIL NIL) 5 NIL NIL NIL)','3'],
+[0,'"MIXED" ("BOUNDARY" "m") NIL NIL)','']];
+const RAW='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "QUOTED-PRINTABLE" 15 1 NIL NIL NIL)(("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 32 0 NIL NIL NIL)("IMAGE" "PNG" NIL "<logo@x>" NIL "BASE64" 12 NIL ("INLINE" ("FILENAME" "logo.png")) NIL) "RELATED" ("BOUNDARY" "r") NIL NIL) "ALTERNATIVE" ("BOUNDARY" "a") NIL NIL)("APPLICATION" "PDF" ("NAME" "invoice.pdf") NIL NIL "BASE64" 12 NIL ("ATTACHMENT" ("FILENAME" "invoice.pdf")) NIL)("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 81 (NIL "Forwarded" ((NIL NIL "b" "example.com")) ((NIL NIL "b" "example.com")) ((NIL NIL "b" "example.com")) NIL NIL NIL NIL NIL) ("TEXT" "PLAIN" NIL NIL NIL "7BIT" 12 1 NIL NIL NIL) 5 NIL NIL NIL) "MIXED" ("BOUNDARY" "m") NIL NIL)';
+const HN=['type','subtype','params','id','description','encoding','size','lines','md5','disposition','language'];
+const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const total=81+30;let mode='o',hints=true,sel=7;const closed=new Set();
+const code=document.getElementById('code'),insp=document.getElementById('insp');
+const hidden=i=>{let p=P.findIndex(q=>q.kids&&q.kids.includes(i));while(p>=0){if(closed.has(p))return true;const pp=P.findIndex(q=>q.kids&&q.kids.includes(p));p=pp}return false};
+const guides=d=>'<span class="guide">'+'│ '.repeat(Math.max(0,d))+'</span>';
+function outline(){return order.filter(i=>!hidden(i)).map(i=>{const q=P[i];const f=q.kids?(closed.has(i)?'▸':'▾'):' ';const bar=q.s?`<span class="sz"><i style="width:${Math.max(3,q.s/total*100)}%;background:var(--${q.k})"></i></span>`:'<span class="sz" style="visibility:hidden"></span>';
+return `<div class="row${i===sel?' on':''}" data-i="${i}" role="treeitem" aria-selected="${i===sel}"><span class="g">${q.warn?'<span class="w" title="'+esc(q.warn)+'">!</span>':''}${esc(q.p)}</span><span class="c">${guides(q.d)}<span class="fold">${f}</span><span class="chip" style="background:var(--${q.k})"></span><span class="t" style="color:var(--${q.k})">${esc(q.t)}</span>${q.e?' <span class="d">'+esc(q.e)+'</span>':''}${q.s!=null?' '+q.s+' B':''}${bar}<span class="d">${esc(q.x)}</span></span></div>`}).join('')}
+function tok(s){let i=0,out='',n=0;const re=/("(?:[^"\\]|\\.)*")|(NIL)|(\d+)|([()])|([^"()\dN]+|N)/g;let m;while(m=re.exec(s)){if(m[1]){const typ=/^"(TEXT|IMAGE|APPLICATION|MESSAGE|AUDIO|VIDEO)"$/.exec(m[1]);out+=typ?`<span class="t" style="color:var(--${{TEXT:'text',IMAGE:'image',APPLICATION:'app',MESSAGE:'msg',AUDIO:'av',VIDEO:'av'}[typ[1]]})">${esc(m[1])}</span>`:`<span class="s">${esc(m[1])}</span>`}else if(m[2])out+='<span class="nil">NIL</span>';else if(m[3])out+=`<span class="n">${m[3]}</span>`;else if(m[4])out+=`<span class="br">${m[4]}</span>`;else out+=esc(m[5])}return out}
+function hinted(s){if(!hints||!/^\s*\("(TEXT|IMAGE|APPLICATION)"/.test(s))return tok(s);const pre=s.match(/^\s*/)[0];let body=s.slice(pre.length+1,-1);const parts=[];let depth=0,cur='',inq=false;for(const ch of body){if(ch==='"')inq=!inq;if(!inq&&ch==='(')depth++;if(!inq&&ch===')')depth--;if(!inq&&depth===0&&ch===' '){parts.push(cur);cur='';continue}cur+=ch}parts.push(cur);
+return esc(pre)+'<span class="br">(</span>'+parts.map((v,k)=>(k>=3&&HN[k]?`<span class="h">${HN[k]}: </span>`:'')+tok(v)).join(' ')+'<span class="br">)</span>'}
+function wire(){return W.map(([i,s,num])=>`<div class="row${i===sel&&num?' on':''}" data-i="${i}"><span class="g">${esc(num)}</span><span class="c">${hinted(s)}</span></div>`).join('')}
+function inspector(){const q=P[sel];const ref=q.p?`BODY[${q.p}]`:'BODY[TEXT]';const mime=q.p?` &nbsp;BODY[${q.p}.MIME]`:'';const cmd=`UID FETCH 12 (BODY.PEEK[${q.p||'TEXT'}])`;
+const content=q.k==='image'?'Decoded: a 1 x 1 px PNG, 8 bytes, shown as a picture':q.k==='text'?'Decoded: Hello there (from quoted-printable, utf-8)':q.k==='app'?'Decoded: 8 bytes, shown as hex: 25 50 44 46 2D 31 2E 34':q.k==='msg'?'Decoded: the embedded message, its envelope folded: Forwarded, from b@example.com':'A multipart has no content of its own: select one of its parts';
+insp.innerHTML=`<div class="line"><span class="k" style="color:var(--${q.k})">${esc(q.p||'body')}</span><span>${esc(q.t)}${q.x?', '+esc(q.x):''}</span></div><div class="line"><span class="mono">${ref}${mime}</span><button class="cp" data-c="${esc(ref)}">Copy</button></div><div class="line"><span class="mono">${esc(cmd)}</span><button class="cp" data-c="${esc(cmd)}">Copy</button></div><div class="line"><span class="seg"><button aria-pressed="false">Raw</button><button aria-pressed="true">Decoded</button></span><span class="d">${esc(content)}</span></div>${q.warn?`<div class="line" style="color:var(--warn)">! ${esc(q.warn)}</div>`:''}`}
+function draw(){code.innerHTML=mode==='o'?outline():wire();inspector()}
+code.addEventListener('click',e=>{const r=e.target.closest('.row');if(!r)return;const i=+r.dataset.i;if(mode==='o'&&P[i].kids&&e.target.closest('.fold')){closed.has(i)?closed.delete(i):closed.add(i)}else sel=i;draw()});
+const set=(id,m)=>{mode=m;document.getElementById('mO').setAttribute('aria-pressed',m==='o');document.getElementById('mW').setAttribute('aria-pressed',m==='w');draw()};
+document.getElementById('mO').onclick=()=>set('mO','o');document.getElementById('mW').onclick=()=>set('mW','w');
+const hb=document.getElementById('hint');hb.onclick=()=>{hints=!hints;hb.setAttribute('aria-pressed',hints);draw()};
+const all=document.getElementById('all');all.onclick=()=>{if(closed.size){closed.clear();all.textContent='Collapse all'}else{[1,3,5].forEach(i=>closed.add(i));all.textContent='Expand all'}draw()};
+const copy=(t,b)=>{try{navigator.clipboard.writeText(t).then(()=>{const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)},()=>{})}catch(e){}};
+document.getElementById('cpy').onclick=e=>copy(RAW,e.target);
+insp.addEventListener('click',e=>{const b=e.target.closest('.cp');if(b)copy(b.dataset.c,b)});
+const pal=[['text','text/*','chip, size bar, type token'],['image','image/*','chip, size bar, type token'],['av','audio/*, video/*','chip, size bar, type token'],['app','application/*','chip, size bar, type token'],['msg','message/*','chip, size bar, type token'],['multi','multipart/*','chip and type token, no bar'],['num','numbers in Wire','syntax'],['warn','problems','gutter icon, inspector line']];
+document.querySelector('#pal tbody').innerHTML=pal.map(([v,k,u])=>`<tr><td><span class="sw" style="background:var(--${v})"></span>${esc(k)}</td><td>${esc(u)}</td></tr>`).join('');
+const prob=[['A text part without a charset','info'],['An inline part without a Content-ID in multipart/related','warning'],['A cid: reference nothing matches','warning'],['A Content-ID nothing references','info'],['A file name only in the name parameter','info'],['An empty part (size 0)','info'],['Nesting deeper than 10 levels','warning'],['An unknown Content-Transfer-Encoding','warning'],['A multipart with a single part','info']];
+document.querySelector('#prob tbody').innerHTML=prob.map(([t,l])=>`<tr><td>${esc(t)}</td><td><span class="lv" style="color:var(--${l==='warning'?'warn':'dim'})">${l}</span></td></tr>`).join('');
+draw();
+}
+</script>
+</body>
+</html>
