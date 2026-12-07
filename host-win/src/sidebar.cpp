@@ -14,7 +14,7 @@ constexpr int kWidth = 240;
 constexpr int kCompactWidth = 48;
 constexpr int kStatusHeight = 64;
 // the rail's status band: the menu button over the server's
-constexpr int kRailStatusHeight = 78;
+constexpr int kRailStatusHeight = 76;
 constexpr int kHeaderHeight = 32;
 constexpr int kRowHeight = 34;
 // the rail: 40 pixels an item, a tight line between the groups, so eleven items fit a window 600 pixels high
@@ -134,9 +134,10 @@ void Sidebar::LayoutStatus() {
     int buttonSize = Px(36);
     if (g_compact) {
         // the menu button, then the server's state as a dot over its button, an icon
+        // the menu button, then the server's button with the state's dot as a badge on its corner (DrawButton)
         MoveWindow(menu_, (width - buttonSize) / 2 - ring, Px(2) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
-        MoveWindow(state_, 0, Px(35), width, Px(8), TRUE);
-        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(44) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
+        MoveWindow(state_, 0, 0, 0, 0, TRUE);
+        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(40) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
         return;
     }
     // the pane opened from the rail: the menu button before the state
@@ -405,6 +406,13 @@ void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
             ink = RGB(0, 0, 0);
         }
         canvas.Mask(icon, (face.left + face.right - icon.size) / 2, (face.top + face.bottom - icon.size) / 2, ink);
+        // the server's state: a full 8 pixel dot on the button's top right corner, with a ring of the rail's color
+        int size = Px(8), ring = Px(2);
+        RECT dot = {face.right - size + Px(2), face.top - Px(2), face.right + Px(2), face.top - Px(2) + size};
+        RECT edge = dot;
+        InflateRect(&edge, ring, ring);
+        canvas.Ellipse(edge, look::Argb(255, look::Color(look::Role::Mica)));
+        canvas.Ellipse(dot, look::Argb(255, look::StatusColor(shown_.server, look::Dark())));
         return;
     }
     look::DrawButton(canvas, face, kind, state, GetWindowString(item.hwndItem), fonts_.text, fonts_.dpi, Px(kRingSpace));

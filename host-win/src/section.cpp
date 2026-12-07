@@ -325,7 +325,8 @@ int SectionView::LayoutRestartBar(Placer& placer, int left, int width) {
         bar_ = {};
         return 0;
     }
-    bar_ = {left - Px(8), Px(12), left - Px(8) + width + Px(16), Px(12) + Px(kBarHeight)};
+    // as wide as the cards, on their edges
+    bar_ = {left - 1, Px(12), left + width + 1, Px(12) + Px(kBarHeight)};
     int buttonHeight = ui::ButtonHeight(fonts_.dpi);
     int middle = (bar_.top + bar_.bottom) / 2;
     int right = bar_.right - Px(10);

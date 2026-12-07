@@ -1331,6 +1331,21 @@ struct MessagesView::Impl {
                 return;
             }
             v.Show(result, false);
+            // opening marked it read: its row and the folder's unread count follow at once, whether a store event
+            // comes or not (the Outbox's counts are its own)
+            for (Summary& row : v.all) {
+                if (row.uid == uid && !row.seen) {
+                    row.seen = true;
+                    v.ApplyRows(v.SelectedUids());
+                    v.UpdateTitle();
+                    if (path == kOutbox) {
+                        v.LoadOutbox();
+                    } else {
+                        v.LoadMailboxes();
+                    }
+                    break;
+                }
+            }
         });
     }
 
@@ -1572,7 +1587,8 @@ struct MessagesView::Impl {
         bool open = message.is_object();
         ShowWindow(copyList, open && view == ReaderView::Structure && copyWords ? SW_SHOWNA : SW_HIDE);
         ShowWindow(copyIcon, open && view == ReaderView::Structure && !copyWords ? SW_SHOWNA : SW_HIDE);
-        MoveWindow(empty, pane.left, (pane.top + pane.bottom) / 2 - Px(12), pane.right - pane.left, Px(24), FALSE);
+        // inside the pane, clear of its divider and edge
+        MoveWindow(empty, pane.left + Px(8), (pane.top + pane.bottom) / 2 - Px(12), std::max<int>(0, pane.right - pane.left - Px(16)), Px(24), FALSE);
         if (open && view == ReaderView::Structure) {
             LayoutStructure(pane, y);
             return;
@@ -1846,9 +1862,18 @@ struct MessagesView::Impl {
         std::string type = JsonString(data, "type"), path = JsonString(data, "path");
         if (type == "flags" && path == g_place.path && (data.contains("account") ? JsonString(data, "account") == g_place.account || g_place.account.empty() : true) &&
             UpdateFlags(data.value("messages", json::array()))) {
-            pendingMailboxes = true;
-            path.clear();
+            // the rows changed in place: only the counts of the folder (the Outbox's are its own) are asked again
+            if (path == kOutbox) {
+                pendingOutbox = true;
+            } else {
+                pendingMailboxes = true;
+            }
             type = "counts";
+            path.clear();
+            if (!storeTimer) {
+                ScheduleStore();
+            }
+            return;
         }
         if (path == kOutbox || type == "outbox") {
             pendingOutbox = true;
@@ -1868,6 +1893,13 @@ struct MessagesView::Impl {
             }
         }
         if (!storeTimer) {
+            ScheduleStore();
+        }
+    }
+
+    // the store's changes of a burst, asked for together once it is over
+    void ScheduleStore() {
+        {
             storeTimer = SetTimer(nullptr, 0, kStoreDelay, [](HWND, UINT, UINT_PTR id, DWORD) {
                 KillTimer(nullptr, id);
                 if (!g_view) {

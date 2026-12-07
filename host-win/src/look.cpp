@@ -623,14 +623,20 @@ void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& 
             ink = TextOnAccent(dark);
         }
     } else {
-        uint32_t back = state.pressed ? fill::ButtonPressed(dark) : (state.hot && !state.disabled) ? fill::ButtonHot(dark) : fill::Button(dark);
-        canvas.Fill(face, back, radius);
-        // WinUI's control edge: a faint line around, a stronger one at the bottom in light
-        canvas.Stroke(face, fill::ControlStroke(dark), radius);
-        if (!dark && !state.pressed) {
-            canvas.BottomEdge(face, fill::ButtonEdge(dark), radius);
+        if (state.disabled) {
+            // WinUI's disabled button: no fill of its own, a faint edge, the disabled words
+            canvas.Stroke(face, fill::ControlStroke(dark), radius);
+            ink = Color(Role::Disabled);
+        } else {
+            uint32_t back = state.pressed ? fill::ButtonPressed(dark) : state.hot ? fill::ButtonHot(dark) : fill::Button(dark);
+            canvas.Fill(face, back, radius);
+            // WinUI's control edge: a faint line around, a stronger one at the bottom in light
+            canvas.Stroke(face, fill::ControlStroke(dark), radius);
+            if (!dark && !state.pressed) {
+                canvas.BottomEdge(face, fill::ButtonEdge(dark), radius);
+            }
+            ink = Color(state.pressed ? Role::GrayText : Role::Text);
         }
-        ink = Color(state.disabled || state.pressed ? Role::GrayText : Role::Text);
     }
     canvas.Text(text, face, ink, font, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     if (state.focus) {
