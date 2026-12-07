@@ -1,0 +1,10 @@
+- | 0 | multipart/mixed | - | - | - | boundary f0 | -
+1 | 1 | text/plain | 7bit | 20 | 0 | charset utf-8 | -
+2 | 1 | message/rfc822 | 7bit | 971 | 40 | “Fwd: Fwd: The original”, from Alice <alice@example.com>, attachment, “forwarded.eml” | -
+- | 2 | multipart/mixed | - | - | - | boundary f1 | -
+2.1 | 3 | text/plain | 7bit | 24 | 0 | charset utf-8 | -
+2.2 | 3 | message/rfc822 | 7bit | 577 | 23 | “Fwd: The original”, from Bob <bob@example.com> | -
+- | 4 | multipart/mixed | - | - | - | boundary f2 | -
+2.2.1 | 5 | text/plain | 7bit | 20 | 0 | charset utf-8 | -
+2.2.2 | 5 | message/rfc822 | 7bit | 232 | 7 | “The original”, from Carol <carol@example.com> | -
+2.2.2.1 | 6 | text/plain | 7bit | 31 | 0 | charset utf-8 | -

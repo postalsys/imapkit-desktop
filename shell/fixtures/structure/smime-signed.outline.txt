@@ -1,0 +1,3 @@
+- | 0 | multipart/signed | - | - | - | boundary s | -
+1 | 1 | text/plain | 7bit | 52 | 0 | charset utf-8 | -
+2 | 1 | application/pkcs7-signature | base64 | 122 | - | attachment, “smime.p7s” | -

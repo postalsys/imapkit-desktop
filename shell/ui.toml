@@ -1,0 +1,500 @@
+# The sections, commands and words of ImapKit Desktop, the same on every platform. scripts/gen-shells.mjs turns this
+# file and settings.toml into host-win/src/generated/ui.h, mac/Sources/ImapKitDesktopKit/Generated/UI.swift and
+# linux/src/generated/ui.rs (committed; CI checks that they match). docs/design.md describes the result.
+#
+# Keys: "mod" is Ctrl on Windows and Linux and Command on the Mac. Icons are the names of Fluent UI System Icons
+# (shell/icons, regular 20 px), which every platform draws from the same SVGs.
+
+[groups]
+server = "Server"
+activity = "Activity"
+tools = "Tools"
+
+[[sections]]
+id = "overview"
+group = "server"
+title = "Overview"
+subtitle = "Where the server listens and what to enter in an email client."
+icon = "home"
+key = "mod+1"
+
+[[sections]]
+id = "accounts"
+group = "server"
+title = "Accounts"
+subtitle = "The test accounts, each with mailboxes of its own."
+icon = "people"
+
+[[sections]]
+id = "extensions"
+group = "server"
+title = "Extensions"
+subtitle = "The IMAP capabilities the server advertises. Turn off what a client must cope without."
+icon = "puzzle_piece"
+
+[[sections]]
+id = "limits"
+group = "server"
+title = "Limits & ID"
+subtitle = "How far the server lets a client go, and what it says about itself."
+icon = "gauge"
+
+[[sections]]
+id = "faults"
+group = "server"
+title = "Faults"
+subtitle = "Make the server misbehave on purpose, to test how a client copes."
+icon = "bug"
+
+[[sections]]
+id = "smtp"
+group = "server"
+title = "SMTP"
+subtitle = "Rules of the SMTP server, to test how a client handles refused mail."
+icon = "mail_arrow_up"
+
+[[sections]]
+id = "oauth"
+group = "server"
+title = "OAuth"
+subtitle = "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with their tokens."
+icon = "key"
+
+[[sections]]
+id = "rest"
+group = "server"
+title = "REST API"
+subtitle = "Control the server from tests: add messages, disconnect sessions and follow events while a client runs."
+icon = "code"
+
+[[sections]]
+id = "connections"
+group = "activity"
+title = "Connections"
+subtitle = "The IMAP and SMTP sessions and everything they send."
+icon = "plug_connected"
+key = "mod+2"
+# the count after the title, one of the sidecar's counts (hidden at 0)
+badge = "openSessions"
+
+[[sections]]
+id = "messages"
+group = "activity"
+title = "Messages"
+subtitle = "The mailboxes of the test accounts, and the Outbox of mail clients sent."
+icon = "mail"
+key = "mod+3"
+badge = "outboxUnread"
+
+[[sections]]
+id = "client"
+group = "tools"
+title = "Client"
+subtitle = "Type IMAP or SMTP commands by hand, like telnet or openssl s_client."
+icon = "window_console"
+key = "mod+4"
+
+# The submenus of the commands: the letter of each in the Windows menu
+[submenus]
+Appearance = { access_key = "A" }
+"Reading pane" = { access_key = "R" }
+
+# The commands of the menus. menu is file, view, help or app (the Mac's application menu); a command without a menu
+# is only on a button or a key. A [commands.windows], [commands.mac] or [commands.linux] table replaces fields on that
+# platform, platforms limits a command to some. check ticks the command while the preference has the value.
+
+[[commands]]
+id = "start_server"
+label = "Start server"
+menu = "file"
+key = "mod+R"
+needs = "stopped"
+
+[[commands]]
+id = "restart_server"
+label = "Restart server"
+menu = "file"
+key = "mod+R"
+needs = "running"
+
+[[commands]]
+id = "stop_server"
+label = "Stop server"
+menu = "file"
+key = "mod+period"
+needs = "running"
+
+[[commands]]
+id = "import_mailboxes"
+label = "Import mailboxes…"
+menu = "file"
+separator_before = true
+
+[[commands]]
+id = "export_mailboxes"
+label = "Export mailboxes…"
+menu = "file"
+
+[[commands]]
+id = "reset_mailboxes"
+label = "Reset mailboxes…"
+menu = "file"
+
+[[commands]]
+id = "settings"
+label = "Settings…"
+menu = "app"
+key = "mod+comma"
+platforms = ["mac"]
+
+[[commands]]
+id = "quit"
+label = "Exit"
+menu = "file"
+separator_before = true
+
+[commands.mac]
+label = "Quit ImapKit Desktop"
+menu = "app"
+key = "mod+Q"
+
+[commands.linux]
+label = "Quit"
+key = "mod+Q"
+
+[[commands]]
+id = "appearance_system"
+label = "System"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "system" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "appearance_light"
+label = "Light"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "light" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "appearance_dark"
+label = "Dark"
+menu = "view"
+submenu = "Appearance"
+check = { preference = "appearance", value = "dark" }
+platforms = ["windows", "linux"]
+
+[[commands]]
+id = "messages_as_sent"
+label = "Show messages as sent"
+menu = "view"
+# the letter of the command in the Windows menu (Alt+V, M), where the first letter is taken
+access_key = "M"
+check = { preference = "messagesAsSent", value = true }
+separator_before = true
+
+[[commands]]
+id = "reading_pane_right"
+label = "Right"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "right" }
+separator_before = true
+
+[[commands]]
+id = "reading_pane_bottom"
+label = "Bottom"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "bottom" }
+
+[[commands]]
+id = "reading_pane_off"
+label = "Off"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "off" }
+
+[[commands]]
+id = "show_folders"
+label = "Show folders"
+menu = "view"
+check = { preference = "showFolders", value = true }
+
+[[commands]]
+id = "focus_message"
+label = "Focus on message"
+menu = "view"
+key = "mod+shift+Enter"
+
+# Ctrl+U is Mark as unread on Windows (as in Outlook) and Shift+Cmd+U Mark as read on the Mac; Alt and Option are not
+# modifiers of the table (Ctrl+Alt is AltGr on many layouts)
+[[commands]]
+id = "show_structure"
+label = "Show structure"
+menu = "view"
+key = "mod+shift+U"
+
+[commands.mac]
+key = "mod+shift+B"
+
+[[commands]]
+id = "show_source"
+label = "Show source"
+menu = "view"
+key = "mod+U"
+
+[commands.windows]
+key = "mod+shift+S"
+
+[[commands]]
+id = "check_updates"
+label = "Check for updates…"
+menu = "help"
+
+[commands.mac]
+menu = "app"
+
+[[commands]]
+id = "third_party_notices"
+label = "Third-party notices"
+menu = "help"
+
+[[commands]]
+id = "about"
+label = "About ImapKit Desktop"
+menu = "help"
+separator_before = true
+
+[commands.mac]
+menu = "app"
+
+# The orders of the message list, the sort of the sidecar's messages method (SORT_KEYS of sidecar/src/defaults.js).
+# access_key is the letter in the Windows menu, ascending the direction a key starts in when it is picked
+[[sort_keys]]
+id = "date"
+label = "Date"
+access_key = "D"
+
+[[sort_keys]]
+id = "sender"
+label = "Sender"
+access_key = "S"
+ascending = true
+
+[[sort_keys]]
+id = "subject"
+label = "Subject"
+access_key = "U"
+ascending = true
+
+[[sort_keys]]
+id = "size"
+label = "Size"
+access_key = "Z"
+
+[[sort_keys]]
+id = "flagged"
+label = "Flagged"
+access_key = "F"
+
+[[sort_keys]]
+id = "unread"
+label = "Unread"
+access_key = "N"
+
+# The panes of Messages by the content width C (docs/design.md, Messages), in points on the Mac and DIPs on Windows
+# and Linux: three panes from wide_from, the folders folded into a picker from middle_from, one pane at a time under
+# it, with hysteresis of slack around each line so the layout does not flip back and forth there. Widths are a
+# default with its bounds; the reading pane takes the rest, at least reader_min, and the folder picker or flyout is
+# at most picker_max_height tall. With the reading pane at the bottom the list starts at list_percent of the height
+# and the reading pane keeps at least reader_min
+[messages_layout]
+wide_from = 1000
+middle_from = 700
+hysteresis = 16
+folders = { width = 200, min = 160, max = 280 }
+list = { width = 320, min = 260, max = 480 }
+middle_list_width = 300
+reader_min = 420
+picker_max_height = 520
+bottom = { list_percent = 50, reader_min = 240 }
+
+# The colors of the Structure view of Messages (docs/structure-view-plan.md, Colors), each with a light and a dark
+# value. A color is "#RRGGBB"; every one but background is drawn as text, chips and bars, and reaches WCAG AA (4.5:1)
+# against background, which scripts/gen-shells.mjs checks. An alpha (above 0, at most 1) is not a color of its own:
+# nil and hint draw the text color of the platform (ink) at that alpha (hints in italics), bracket the accent color
+# behind the matching brackets
+[colors.structure]
+background = { light = "#FFFFFF", dark = "#1E1F22" }
+text = { light = "#0B62C4", dark = "#7AB8FF" }
+image = { light = "#7A3FD1", dark = "#C59BFF" }
+audio_video = { light = "#0A7A80", dark = "#4FD1D9" }
+application = { light = "#B34700", dark = "#FFA867" }
+message = { light = "#1C7C3A", dark = "#5FD483" }
+multipart = { light = "#5B6470", dark = "#9AA4B0" }
+number = { light = "#0B5394", dark = "#9CC8FF" }
+# the warning glyph of the Problems lane and the gutter
+problem = { light = "#9A6700", dark = "#E3B341" }
+# NIL and the inlay hints are quiet but still WCAG AA on the background (an alpha of the ink would not be)
+nil = { light = "#6A6E75", dark = "#9EA3AA" }
+hint = { light = "#6A6E75", dark = "#9EA3AA" }
+bracket = { light = 0.18, dark = 0.25 }
+
+# The inlay hints of Wire mode: the names of the positional fields of a BODYSTRUCTURE part (RFC 3501 section 7.4.2),
+# shown dimmed before their values ("size: 15"). Copy leaves them out
+[structure_hints]
+type = "type"
+subtype = "subtype"
+params = "params"
+id = "id"
+description = "description"
+encoding = "encoding"
+size = "size"
+lines = "lines"
+md5 = "md5"
+disposition = "disposition"
+language = "language"
+location = "location"
+envelope = "envelope"
+body = "body"
+
+# The words of the problems the Structure view points out, one per problem id of the sidecar
+# (sidecar/src/problems.js, which gives each its level). Some come with a detail from the sidecar, shown after them.
+# deep_nesting names MAX_DEPTH of problems.js, which gen-shells checks
+[structure_problems]
+no_charset = "Text part without a charset"
+inline_without_cid = "Inline part without a Content-ID in a multipart/related"
+unmatched_cid = "cid: reference that no part matches"
+unused_cid = "Content-ID that nothing refers to"
+name_only = "File name only in the name parameter, not in Content-Disposition"
+empty_part = "Empty part"
+deep_nesting = "Nested deeper than 10 levels"
+unknown_encoding = "Unknown Content-Transfer-Encoding"
+single_part_multipart = "Multipart with a single part"
+
+# Words every platform shows. Text composed from the server's data comes from the sidecar, not from here. {name}
+# marks a value the shell puts in.
+[words]
+app_name = "ImapKit Desktop"
+state_running = "Running"
+state_stopped = "Stopped"
+state_starting = "Starting…"
+state_failed = "Could not start"
+start = "Start"
+stop = "Stop"
+restart = "Restart"
+discard = "Discard"
+restart_bar = "Restart the server to apply the changes. Connected clients are disconnected."
+copy = "Copy"
+copy_all = "Copy all"
+copied = "Copied"
+add = "Add…"
+edit = "Edit…"
+remove = "Remove"
+restore_defaults = "Restore defaults"
+appearance = "Appearance"
+appearance_system = "System"
+appearance_light = "Light"
+appearance_dark = "Dark"
+search = "Search"
+no_limit = "No limit"
+default_account = "receives mail that names no account"
+last_account = "At least one account is required."
+oauth_queue_off = "Turn on the OAuth provider and restart the server to queue outcomes."
+script_empty = "No script rules. Load a JSON file to add some."
+rule_reference = "Rule reference"
+rule_reference_url = "https://imapkit.com/docs/faults/scripted-faults"
+api_reference = "API reference"
+api_reference_url = "https://imapkit.com/docs/rest-api/endpoints"
+openapi_document = "OpenAPI document"
+client_empty = "Choose a preset and connect, then type commands below."
+after_restart = "After restart: {value}"
+after_restart_group = "After the restart"
+openapi_off = "Turn on the REST API and restart the server to open it."
+account_exists = "An account named {name} already exists."
+client_tls = "SSL/TLS"
+about = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."
+messages_as_sent_note = "Messages keep their own colors in dark mode."
+import_title = "Import mailboxes?"
+import_text = "The mailboxes of {account} are replaced with the ones in the file. Connected clients are disconnected."
+import_action = "Import"
+reset_title = "Reset mailboxes?"
+reset_text = "Every message and folder of every test account is removed and the default mailboxes come back."
+reset_action = "Reset"
+cancel = "Cancel"
+update_available = "ImapKit Desktop {latest} is available, you have {current}."
+update_latest = "ImapKit Desktop {current} is the latest version."
+update_failed = "Could not check for updates: {error}"
+download = "Download"
+later = "Later"
+
+# the checks of the editors
+user_name_spaces = "A user name has no spaces, like alice@example.com."
+user_name_missing = "Enter a user name, like alice@example.com."
+password_missing = "The account needs a password."
+address_missing = "Enter an address, * matches anything."
+reply_code = "The reply code is a 4xx or 5xx code."
+client_id_missing = "Enter the client ID of your app."
+client_exists = "There is already a client {id}."
+
+# empty lists
+tokens_empty = "No tokens yet. They show up here when a client signs in."
+rest_address_off = "Turn on the REST API and restart the server to get its address."
+
+# Messages
+no_subject = "(no subject)"
+messages_empty = "No messages. Drop .eml files here to import them."
+outbox_empty = "No mail sent yet. Mail that clients send after logging in shows here."
+empty_outbox_title = "Empty the Outbox?"
+empty_outbox_text = "Every message mail clients sent is deleted."
+empty_outbox_action = "Empty Outbox"
+delete_folder_title = "Delete the folder “{name}”?"
+delete_folder_text = "Every message in it is deleted too. Clients that have it open are told it went away."
+delete_action = "Delete"
+copy_bodystructure = "Copy BODYSTRUCTURE"
+save_eml = "Save as .eml"
+no_message_selected = "No message selected"
+show_structure = "Show structure"
+show_source = "Show source"
+view_message = "Message"
+view_structure = "Structure"
+view_source = "Source"
+sort_by = "Sort by {key}"
+compose_note = "The message is added to the folder as it is, nothing is sent."
+
+# the Structure view
+structure_outline = "Outline"
+structure_wire = "Wire"
+structure_headers = "Headers"
+show_hints = "Hints"
+expand_all = "Expand all"
+collapse_all = "Collapse all"
+part_raw = "Raw"
+part_decoded = "Decoded"
+# MAX_CONTENT of sidecar/src/problems.js in MB, which gen-shells checks
+part_truncated = "Truncated at 1 MB"
+import_samples = "Import sample messages"
+structure_envelope = "Envelope"
+show_in_structure = "Show in Structure"
+close_inspector = "Close the inspector"
+structure_problems_title = "Problems"
+show_problems = "Show problems"
+# what a screen reader says for a multipart that is the body of a message, which has no section number
+message_body = "message body"
+problem_info = "Info"
+problem_warning = "Warning"
+problems_warning_one = "1 warning"
+problems_warnings = "{n} warnings"
+problems_info_one = "1 info"
+problems_infos = "{n} info"
+problems_none = "No problems"
+inspector_caption = "{fetch}, {size}, {type}"
+inspector_image_size = "{width} × {height} px"
+structure_filter = "Filter by type, file name or Content-ID"
+structure_no_part = "Select a part to see its content."
+structure_no_match = "No parts match the filter."
+structure_no_problems = "No problems found."
+part_empty = "This part is empty."

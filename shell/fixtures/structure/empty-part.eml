@@ -1,0 +1,25 @@
+From: Sender <sender@example.com>
+To: Developer <dev@example.com>
+Subject: An empty part and a single part multipart
+Date: Mon, 07 Dec 2026 18:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="y"
+
+--y
+Content-Type: text/plain
+
+A text part without a charset.
+--y
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="empty.bin"
+Content-Transfer-Encoding: base64
+
+--y
+Content-Type: multipart/alternative; boundary="z"
+
+--z
+Content-Type: text/plain; charset=utf-8
+
+The only alternative.
+--z--
+--y--

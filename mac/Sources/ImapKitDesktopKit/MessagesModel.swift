@@ -1,0 +1,190 @@
+// The logic of the Messages section that needs no window: the sidecar's mailboxes and message summaries as values,
+// the folder tree, the search of the list (the sidecar sorts it), and the texts of the dates and sizes. Unit tests
+// cover them (mac/Tests).
+import Foundation
+
+/// The path the sidecar takes for the Outbox in the methods that take a mailbox path (OUTBOX in sidecar/src/outbox.js)
+let outboxPath = "\\Outbox"
+
+/// A mailbox of the sidecar's `mailboxes` method
+struct MailboxInfo: Equatable {
+    var path: String
+    var name: String
+    var parent: String?
+    var delimiter: String
+    var messages: Int
+    var unseen: Int
+    var specialUse: String?
+    /// the icon of shell/icons the sidecar picked by the special use (mail_inbox for INBOX)
+    var icon: String
+    var selectable: Bool
+    var canRename: Bool
+    var canDelete: Bool
+
+    init?(_ data: [String: Any]) {
+        guard let path = data["path"] as? String else { return nil }
+        self.path = path
+        name = data["name"] as? String ?? path
+        parent = data["parent"] as? String
+        delimiter = data["delimiter"] as? String ?? "/"
+        messages = data["messages"] as? Int ?? 0
+        unseen = data["unseen"] as? Int ?? 0
+        specialUse = data["specialUse"] as? String
+        icon = data["icon"] as? String ?? "folder"
+        selectable = data["selectable"] as? Bool ?? true
+        canRename = data["canRename"] as? Bool ?? false
+        canDelete = data["canDelete"] as? Bool ?? false
+    }
+}
+
+/// A mailbox with the mailboxes in it, for the folder list
+final class MailboxNode {
+    let info: MailboxInfo
+    var children: [MailboxNode] = []
+
+    init(_ info: MailboxInfo) {
+        self.info = info
+    }
+}
+
+/// The mailboxes as a tree, in the sidecar's order; a mailbox whose parent is missing goes to the top
+func mailboxTree(_ mailboxes: [MailboxInfo]) -> [MailboxNode] {
+    let nodes = mailboxes.map(MailboxNode.init)
+    let byPath = Dictionary(nodes.map { ($0.info.path, $0) }, uniquingKeysWith: { first, _ in first })
+    var roots: [MailboxNode] = []
+    for node in nodes {
+        if let parent = node.info.parent, let parentNode = byPath[parent], parentNode !== node {
+            parentNode.children.append(node)
+        } else {
+            roots.append(node)
+        }
+    }
+    return roots
+}
+
+/// A message of the sidecar's `messages` method, a row of the list
+struct MessageSummary: Equatable {
+    var uid: Int
+    var flags: [String]
+    var size: Int
+    var from: String
+    var fromName: String
+    var to: String
+    var subject: String
+    var received: Date?
+    var hasAttachments: Bool
+    /// the file name of Save as .eml, from the subject
+    var emlName: String
+
+    init?(_ data: [String: Any]) {
+        guard let uid = data["uid"] as? Int else { return nil }
+        self.uid = uid
+        flags = data["flags"] as? [String] ?? []
+        size = data["size"] as? Int ?? 0
+        from = data["from"] as? String ?? ""
+        fromName = data["fromName"] as? String ?? ""
+        to = data["to"] as? String ?? ""
+        subject = data["subject"] as? String ?? ""
+        received = (data["received"] as? String).flatMap(parseISODate)
+        hasAttachments = data["hasAttachments"] as? Bool ?? false
+        emlName = data["emlName"] as? String ?? "message.eml"
+    }
+
+    var seen: Bool { flags.contains("\\Seen") }
+    var flagged: Bool { flags.contains("\\Flagged") }
+    var deleted: Bool { flags.contains("\\Deleted") }
+
+    /// The marks a row shows, for its tooltip: Unread, Flagged, Deleted
+    var states: String {
+        [seen ? nil : "Unread", flagged ? "Flagged" : nil, deleted ? "Deleted" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// What the From column shows: the sender's name, or the address when it has none
+    var sender: String { fromName.isEmpty ? from : fromName }
+}
+
+/// An ISO 8601 date of the sidecar, with or without fractions of a second
+func parseISODate(_ text: String) -> Date? {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = formatter.date(from: text) { return date }
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter.date(from: text)
+}
+
+/// The messages that match the search field: every word in the sender, the subject or the recipients, ignoring case
+/// and accents
+func filterMessages(_ messages: [MessageSummary], _ query: String) -> [MessageSummary] {
+    let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !words.isEmpty else { return messages }
+    return messages.filter { message in
+        let haystack = [message.fromName, message.from, message.subject, message.to].joined(separator: "\n")
+        return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+}
+
+/// The date of a row: the time for today, then Yesterday, then the short date of the locale
+func listDateText(_ date: Date?, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+    guard let date else { return "" }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = locale
+    calendar.timeZone = timeZone
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.timeZone = timeZone
+    if calendar.isDate(date, inSameDayAs: now) {
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+    } else {
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        formatter.doesRelativeDateFormatting = true
+    }
+    return formatter.string(from: date)
+}
+
+/// The date of the reading pane's header, with the time
+func headerDateText(_ date: Date?, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+    guard let date else { return "" }
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.timeZone = timeZone
+    formatter.dateStyle = .long
+    formatter.timeStyle = .short
+    return formatter.string(from: date)
+}
+
+/// A size as Finder writes it: 452 bytes, 12 KB, 1.2 MB
+func sizeText(_ bytes: Int) -> String {
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .file
+    formatter.allowsNonnumericFormatting = false
+    return formatter.string(fromByteCount: Int64(bytes))
+}
+
+/// The initials of a sender for the reading pane: the first letters of the first two words of the name, or the first
+/// letter of the address
+func senderInitials(name: String, address: String) -> String {
+    let words = name.split(whereSeparator: { $0.isWhitespace || $0 == "." || $0 == "_" }).filter { $0.first?.isLetter == true }
+    if words.isEmpty {
+        return address.first.map { String($0).uppercased() } ?? "?"
+    }
+    return words.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+}
+
+/// Whether a link of a message opens in the default browser or mail app: http, https and mailto only
+func opensExternally(_ url: URL?) -> Bool {
+    guard let scheme = url?.scheme?.lowercased() else { return false }
+    return ["http", "https", "mailto"].contains(scheme)
+}
+
+/// The reader's default look for a document of the sidecar: the system font and margins like the header's, put right
+/// after the Content-Security-Policy, so the message's own styles come later and win. A document without the policy
+/// is returned as it is (the policy has to stay the first thing in the head)
+func readerDocument(_ html: String) -> String {
+    let style = "<style>html{font-family:-apple-system,\"Helvetica Neue\",Helvetica,sans-serif;font-size:14px}body{margin:12px 14px}</style>"
+    guard let policy = html.range(of: "http-equiv=\"Content-Security-Policy\""), let end = html.range(of: ">", range: policy.upperBound..<html.endIndex) else {
+        return html
+    }
+    return html.replacingCharacters(in: end.upperBound..<end.upperBound, with: style)
+}

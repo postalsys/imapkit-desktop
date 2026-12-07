@@ -1,0 +1,3 @@
+- | 0 | multipart/encrypted | - | - | - | boundary e | -
+1 | 1 | application/pgp-encrypted | 7bit | 10 | - | - | -
+2 | 1 | application/octet-stream | 7bit | 121 | - | inline, “encrypted.asc” | -

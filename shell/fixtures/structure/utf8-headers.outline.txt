@@ -1,0 +1,4 @@
+- | 0 | multipart/mixed | - | - | - | boundary u | -
+1 | 1 | text/plain | 8bit | 23 | 0 | charset iso-8859-1 | -
+2 | 1 | text/plain | 8bit | 33 | 0 | attachment, “märkmed.txt”, charset utf-8 | -
+3 | 1 | application/octet-stream | base64 | 44 | - | “=?UTF-8?Q?r=C3=A4=C3=A4kimine.bin?=” | name_only

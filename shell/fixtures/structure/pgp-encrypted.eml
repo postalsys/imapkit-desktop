@@ -1,0 +1,24 @@
+From: Sender <sender@example.com>
+To: Developer <dev@example.com>
+Subject: A PGP encrypted message
+Date: Mon, 07 Dec 2026 12:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="e"
+
+This is an OpenPGP/MIME encrypted message (RFC 4880 and 3156)
+--e
+Content-Type: application/pgp-encrypted
+Content-Description: PGP/MIME version identification
+
+Version: 1
+--e
+Content-Type: application/octet-stream; name="encrypted.asc"
+Content-Description: OpenPGP encrypted message
+Content-Disposition: inline; filename="encrypted.asc"
+
+-----BEGIN PGP MESSAGE-----
+
+hQEMA2R1bW15IGVuY3J5cHRlZCBkYXRhLCBub3QgcmVhbAAAAAAAAAAA
+=wxyz
+-----END PGP MESSAGE-----
+--e--

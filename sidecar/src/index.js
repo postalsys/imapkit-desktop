@@ -16,13 +16,20 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import imapkit, { quirks, validateStorage } from 'imapkit';
-import { MailServer } from './mail-server.js';
-import { Outbox, OUTBOX } from './outbox.js';
+import { MailServer, specialPath } from './mail-server.js';
+import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
-import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
-import { DEFAULT_CONFIG, defaultStorage } from './defaults.js';
+import { summarize, sortMessages, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage, PREVIEW_RULES } from './messages.js';
+import { extensionsView } from './extensions.js';
+import { oauthView, decisionOf } from './oauth-view.js';
+import { overview } from './overview.js';
+import { statsLine } from './stats.js';
+import { mailboxStructure, sourceStructure } from './structure.js';
+import { messagePart } from './part-content.js';
+import { sampleMessages } from './samples.js';
+import { APPEARANCES, READING_PANES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
 // kept in step with the version of the app (package.json at the root of the repository)
@@ -31,15 +38,36 @@ const VERSION = require('../package.json').version;
 // mailbox changes are written at most this often, every write serializes all mailboxes
 const SAVE_INTERVAL = 3000;
 
-// the plugins ImapKit has, with their --help text, for the extension list of the GUI
+// the --help text of ImapKit's plugins, for the Extensions section
 const pluginHelp = readJson(path.join(path.dirname(require.resolve('imapkit/package.json')), 'dist', 'plugin-help.json'), {});
-const PLUGINS = Object.keys(pluginHelp).map(name => ({ name, help: pluginHelp[name].join(' ') }));
-const QUIRKS = Object.keys(quirks).map(name => ({ name, description: quirks[name].description }));
+// the quirk presets of ImapKit for Faults, with a title for people; "plugins" are extensions in the app
+const QUIRK_TITLES = {
+    'james-fetchgroup': 'Apache James: FetchGroup sections',
+    'james-late-fetch': 'Apache James: late FETCH responses',
+    'yahoo-quoted-sections': 'Yahoo: quoted body sections',
+    'm365-throttle': 'Microsoft 365: throttling',
+    'no-uidplus': 'No UIDPLUS',
+    'no-move': 'No MOVE'
+};
+const QUIRKS = Object.keys(quirks).map(name => ({
+    name,
+    title: QUIRK_TITLES[name] || name,
+    description: quirkDescription(quirks[name].description)
+}));
+
+// the description under the title: without the leading "Vendor:" the title already names, in the app's words
+function quirkDescription(text) {
+    const rest = text.replace(/^[^:]{1,40}: /, '').trim();
+    // a sentence, like the other descriptions of the forms
+    const sentence = /[.!?]$/.test(rest) ? rest : rest + '.';
+    return (sentence.charAt(0).toUpperCase() + sentence.slice(1)).replace(/\bplugins\b/g, 'extensions');
+}
 
 const { values: args } = parseArgs({ options: { 'data-dir': { type: 'string' }, 'no-autostart': { type: 'boolean' } } });
 const dataDir = args['data-dir'] || (process.env.APPDATA ? path.join(process.env.APPDATA, 'ImapKitDesktop') : path.join(os.homedir(), '.imapkit-desktop'));
 const configFile = path.join(dataDir, 'config.json');
 const storageFile = path.join(dataDir, 'storage.json');
+const preferencesFile = path.join(dataDir, 'preferences.json');
 const outboxFile = path.join(dataDir, 'outbox.json');
 
 function readJson(file, fallback) {
@@ -92,7 +120,43 @@ for (const name of ['status', 'session', 'trace', 'store', 'log', 'oauth']) {
     server.on(name, data => send({ event: name, data }));
 }
 server.on('store', saveSoon);
+
+// the counts of the sidebars, open sessions and unread mail in the Outbox, sent at most every 250 ms when they change
+const openSessions = new Set();
+let lastCounts = null;
+let countsTimer = null;
+const counts = () => ({ openSessions: openSessions.size, outboxUnread: outbox.unseen() });
+function countsChanged() {
+    if (countsTimer) {
+        return;
+    }
+    countsTimer = setTimeout(() => {
+        countsTimer = null;
+        const now = counts();
+        if (!lastCounts || now.openSessions !== lastCounts.openSessions || now.outboxUnread !== lastCounts.outboxUnread) {
+            lastCounts = now;
+            send({ event: 'counts', data: now });
+        }
+    }, 250);
+}
+server.on('session', event => {
+    if (event.type === 'close') {
+        openSessions.delete(event.id);
+    } else {
+        openSessions.add(event.id);
+    }
+    countsChanged();
+});
+// a stopped server has no sessions
+server.on('status', status => {
+    if (!status.running && openSessions.size) {
+        openSessions.clear();
+        countsChanged();
+    }
+});
+
 outbox.on('change', changed => {
+    countsChanged();
     // a flag change comes with the messages, the GUI updates its rows without a reload
     send({ event: 'store', data: changed ? { type: 'flags', path: OUTBOX, messages: changed } : { type: 'outbox', path: OUTBOX } });
     saveSoon();
@@ -128,15 +192,15 @@ async function replaceStorage(storage, account) {
     return server.status();
 }
 
-/**
- * Finds the Trash mailbox, deleted messages go there first like in Outlook Express
- *
- * @return {String|null} path
- */
-function trashPath() {
-    const trash = server.control.listMailboxes().find(mailbox => (mailbox.specialUse || []).includes('\\Trash'));
-    return trash ? trash.path : null;
-}
+// the icons of shell/icons for the special folders, the rest are folder (and INBOX is mail_inbox)
+const FOLDER_ICONS = {
+    '\\Sent': 'send',
+    '\\Drafts': 'drafts',
+    '\\Trash': 'delete',
+    '\\Junk': 'mail_prohibited',
+    '\\Archive': 'archive',
+    '\\All': 'archive'
+};
 
 /**
  * A mailbox as the folder tree shows it
@@ -146,6 +210,7 @@ function trashPath() {
  */
 function folderInfo(mailbox) {
     const cut = mailbox.path.lastIndexOf(mailbox.delimiter);
+    const specialUse = (mailbox.specialUse || [])[0] || null;
     return {
         path: mailbox.path,
         // INBOX is the one name the server keeps in upper case, a mail client shows it as Inbox
@@ -154,7 +219,8 @@ function folderInfo(mailbox) {
         delimiter: mailbox.delimiter,
         messages: mailbox.messages,
         unseen: mailbox.unseen,
-        specialUse: (mailbox.specialUse || [])[0] || null,
+        specialUse,
+        icon: mailbox.path.toUpperCase() === 'INBOX' ? 'mail_inbox' : FOLDER_ICONS[specialUse] || 'folder',
         selectable: mailbox.selectable,
         // the GUI keeps INBOX in place, DELETE of INBOX is refused and RENAME of it moves its messages
         canRename: mailbox.path !== 'INBOX',
@@ -168,7 +234,7 @@ const FOLDER_ORDER = ['\\Drafts', '\\Templates', '\\Sent', '\\Archive', '\\Junk'
 
 /**
  * Orders folders for the folder tree: at every level Inbox, then the special folders, then the rest by name.
- * Subfolders come right after their parent
+ * Subfolders come right after their parent, each folder gets its `depth` in the tree
  *
  * @param {Array} folders Folders of folderInfo()
  * @return {Array} folders
@@ -188,18 +254,19 @@ function sortFolders(folders) {
         byParent.set(folder.parent, siblings);
     }
     const sorted = [];
-    const visit = parent => {
+    const visit = (parent, depth) => {
         const siblings = (byParent.get(parent) || []).sort(
             (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true })
         );
         for (const folder of siblings) {
-            sorted.push(folder);
-            visit(folder.path);
+            sorted.push(Object.assign(folder, { depth }));
+            visit(folder.path, depth + 1);
         }
     };
-    visit(null);
-    // folders whose parent is not listed (a \\Noselect level that LIST left out) go at the end, nothing is lost
-    return sorted.concat(folders.filter(folder => !sorted.includes(folder)));
+    visit(null, 0);
+    // folders whose parent is not listed (a \\Noselect level that LIST left out) go at the end at the top level,
+    // nothing is lost
+    return sorted.concat(folders.filter(folder => !sorted.includes(folder)).map(folder => Object.assign(folder, { depth: 0 })));
 }
 
 /**
@@ -216,16 +283,63 @@ function childPath(parent, name) {
     return parent + server.control.getMailbox(parent).delimiter + name;
 }
 
+// what each preference accepts
+const PREFERENCE_CHECKS = {
+    appearance: [value => APPEARANCES.includes(value), 'appearance is one of ' + APPEARANCES.join(', ')],
+    messagesAsSent: [value => typeof value === 'boolean', 'messagesAsSent is true or false'],
+    readingPane: [value => READING_PANES.includes(value), 'readingPane is one of ' + READING_PANES.join(', ')],
+    showFolders: [value => typeof value === 'boolean', 'showFolders is true or false']
+};
+
+let preferences = Object.assign({}, DEFAULT_PREFERENCES, readJson(preferencesFile, {}));
+
 const methods = {
-    hello: () => ({ version: VERSION, dataDir, config: server.config, defaults: DEFAULT_CONFIG, plugins: PLUGINS, quirks: QUIRKS, status: server.status() }),
+    hello: () => ({
+        version: VERSION,
+        dataDir,
+        config: server.config,
+        defaults: DEFAULT_CONFIG,
+        preferences,
+        counts: counts(),
+        // the content rules of the preview's web view, without and with remote images
+        previewRules: PREVIEW_RULES,
+        quirks: QUIRKS,
+        status: server.status()
+    }),
 
     getConfig: () => server.config,
+
+    // the Extensions section: the catalog with the selection's state, of `plugins` or the saved settings
+    extensions: params => extensionsView(params.plugins || server.config.plugins || [], pluginHelp),
+
+    // with `config`, the overview of settings the shell has not applied yet
+    overview: params =>
+        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), {
+            pending: !!params.config,
+            applied: server.config,
+            account: params.account
+        }),
 
     start: async params => {
         const config = params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config;
         // saved also when the start fails (a port in use), the settings are what the user entered
         writeJson(configFile, config);
         return server.start(config);
+    },
+
+    setPreferences: params => {
+        const changed = {};
+        for (const [key, [valid, message]] of Object.entries(PREFERENCE_CHECKS)) {
+            if (params[key] !== undefined) {
+                if (!valid(params[key])) {
+                    throw Object.assign(new Error(message), { code: 'INVALID' });
+                }
+                changed[key] = params[key];
+            }
+        }
+        preferences = Object.assign({}, preferences, changed);
+        writeJson(preferencesFile, preferences);
+        return preferences;
     },
 
     stop: async () => {
@@ -253,8 +367,14 @@ const methods = {
     // the test accounts, each with mailboxes of its own
     accounts: () => server.accounts(),
 
-    // the load counters of imapkit: sessions, commands, bytes and latency, also per account
-    stats: () => (server.imap ? server.imap.control.stats({ accounts: false }) : null),
+    // the load counters of imapkit: sessions, commands, bytes and latency, with the line the shells show
+    stats: () => {
+        if (!server.imap) {
+            return null;
+        }
+        const stats = server.imap.control.stats({ accounts: false });
+        return Object.assign(stats, { line: statsLine(stats) });
+    },
 
     createMailbox: params => server.control.createMailbox(params.path || childPath(params.parent, params.name), { subscribed: true }),
 
@@ -270,10 +390,17 @@ const methods = {
 
     deleteMailbox: params => server.control.deleteMailbox(params.path),
 
-    messages: params => (params.path === OUTBOX ? outbox.list() : server.control.listMessages(params.path, { raw: true })).map(summarize),
+    messages: params => {
+        const summaries = (params.path === OUTBOX ? outbox.list() : server.control.listMessages(params.path, { raw: true })).map(summarize);
+        // in the order of the folder without a sort, until every shell asks for one
+        return params.sort || params.ascending !== undefined ? sortMessages(summaries, params.sort, !!params.ascending) : summaries;
+    },
 
     // the number of messages in the Outbox, for the folder tree
     outboxStatus: () => ({ messages: outbox.messages.length, unseen: outbox.unseen() }),
+
+    // the counts of the sidebars, also sent as the counts event when they change
+    counts: () => counts(),
 
     emptyOutbox: () => outbox.remove(outbox.messages.map(message => message.uid)),
 
@@ -284,7 +411,11 @@ const methods = {
                 logAction('Opened message ' + params.uid + ' of the Outbox, marked as read');
             }
             const message = outbox.get(params.uid);
-            return Object.assign(await parseMessage(message, !!params.remoteImages), { envelope: message.envelope, user: message.user });
+            return Object.assign(await parseMessage(message, !!params.remoteImages), {
+                envelope: message.envelope,
+                user: message.user,
+                details: envelopeDetails(message.envelope, message.user)
+            });
         }
         const message = server.control.getMessage(params.path, params.uid);
         if (params.markSeen && !message.flags.includes('\\Seen')) {
@@ -295,7 +426,19 @@ const methods = {
         return parseMessage(message, !!params.remoteImages);
     },
 
-    messageSource: params => ({ sourceHtml: sourceDocument(messageOf(params.path, params.uid).raw) }),
+    messageSource: params => {
+        const { raw } = messageOf(params.path, params.uid);
+        return { sourceDocument: sourceDocument(raw, { wrap: params.wrap !== false }) };
+    },
+
+    // the message the way IMAP describes it: the BODYSTRUCTURE, the tree of its parts and the header fields
+    messageStructure: params =>
+        params.path === OUTBOX
+            ? sourceStructure(outbox.get(params.uid).raw, { uid: params.uid, mailbox: OUTBOX })
+            : mailboxStructure(server.control, params.path, params.uid),
+
+    // the content of one part, as BODY[n] (raw) or BINARY[n] (decoded) gives it
+    messagePart: params => messagePart(messageOf(params.path, params.uid).raw, params.part, !!params.decoded, { mailbox: params.path, uid: params.uid }),
 
     setFlags: params =>
         params.path === OUTBOX
@@ -316,7 +459,7 @@ const methods = {
         if (params.path === OUTBOX) {
             return outbox.remove(params.uids);
         }
-        const trash = trashPath();
+        const trash = specialPath(server.control.listMailboxes(), '\\Trash');
         if (trash && trash !== params.path) {
             return server.control.moveMessages(params.path, params.uids, trash);
         }
@@ -331,6 +474,12 @@ const methods = {
             params.path === OUTBOX
                 ? outbox.add(fs.readFileSync(file), { from: '', to: [] }, null).uid
                 : server.control.addMessage(params.path, { raw: fs.readFileSync(file) }).uid
+        ),
+
+    // adds the sample messages of the Structure view to a mailbox, returns the new UIDs
+    importSamples: params =>
+        sampleMessages().map(({ raw }) =>
+            params.path === OUTBOX ? outbox.add(raw, { from: '', to: [] }, null).uid : server.control.addMessage(params.path, { raw }).uid
         ),
 
     composeMessage: async params => {
@@ -409,8 +558,12 @@ const methods = {
     // the OAuth provider while it runs
     oauthState: () => server.oauthState(),
 
+    // the OAuth section of the shells (src/oauth-view.js)
+    oauthView: () => oauthView(server.oauthState()),
+
     // the outcome of the next sign-in, e.g. "deny", { error: "temporarily_unavailable" } or "wrong-state"
-    oauthQueue: params => server.oauthControl.queueOAuthDecision({ decision: params.decision }),
+    oauthQueue: params =>
+        server.oauthControl.queueOAuthDecision({ decision: typeof params.decision === 'string' ? decisionOf(params.decision) : params.decision }),
 
     oauthClearQueue: () => server.oauthControl.clearOAuthDecisions(),
 
@@ -435,7 +588,7 @@ const methods = {
  * @param {String} text What was done
  */
 function logAction(text) {
-    send({ event: 'trace', data: { id: 'app', direction: 'ui', text: text + '\r\n', time: new Date().toISOString() } });
+    send({ event: 'trace', data: { id: 'app', title: 'app', direction: 'ui', text: text + '\r\n', time: new Date().toISOString() } });
 }
 
 const where = mailbox => (mailbox === OUTBOX ? 'the Outbox' : mailbox);
@@ -477,6 +630,7 @@ const ACTIONS = {
             : 'Deleted ' + which(params.path, params.uids) + ' from ' + where(params.path),
     addMessage: (params, result) => 'Added UID ' + result.uid + ' to ' + params.path,
     importMessages: (params, result) => 'Imported ' + result.length + ' message' + (result.length === 1 ? '' : 's') + ' into ' + where(params.path),
+    importSamples: (params, result) => 'Imported ' + result.length + ' sample messages into ' + where(params.path),
     composeMessage: params => 'Wrote a new message into ' + where(params.path),
     importStorage: () => 'Replaced the mailboxes with an imported file',
     reset: () => 'Reset the mailboxes to the defaults',
@@ -534,5 +688,7 @@ send({ event: 'ready', data: { version: VERSION, dataDir } });
 
 // a mock server is useful right away, a failure (a port in use) is reported with the status event
 if (!args['no-autostart']) {
+    // starting from the first answer on, a hello before the servers listen does not see them stopped
+    server.state = 'starting';
     server.start(server.config).catch(() => false);
 }

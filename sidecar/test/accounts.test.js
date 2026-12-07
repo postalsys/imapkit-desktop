@@ -9,7 +9,7 @@ import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { freePort, startSidecar } from './helpers.js';
-import { accountStorage } from '../src/mail-server.js';
+import { accountStorage, sessionTitle } from '../src/mail-server.js';
 
 const USERS = [
     { username: 'testuser', password: 'testpass' },
@@ -41,8 +41,11 @@ describe('test accounts', () => {
         // without an account the first one is meant
         assert.deepStrictEqual(await paths(), await paths('testuser'));
         assert.deepStrictEqual(
-            (await sidecar.call('accounts')).map(account => account.user),
-            ['testuser', 'alice']
+            (await sidecar.call('accounts')).map(account => [account.user, account.address, account.draftsPath, account.trashPath]),
+            [
+                ['testuser', 'testuser@imapkit.local', 'Drafts', 'Trash'],
+                ['alice', 'alice@imapkit.local', 'Drafts', 'Trash']
+            ]
         );
     });
 
@@ -73,12 +76,14 @@ describe('test accounts', () => {
         assert.ok(list.some(mailbox => mailbox.path === 'Projects'));
         const session = await sidecar.waitFor(item => item.event === 'session' && item.data.kind === 'imap' && item.data.user === 'alice');
         assert.strictEqual(session.data.store, 'alice');
+        assert.ok((await sidecar.call('sessions')).every(item => item.title === item.kind.toUpperCase() + ' ' + item.number));
         await client.logout();
         const stats = await sidecar.call('stats');
         assert.ok(stats.commands.total > 0);
         assert.strictEqual(stats.logins, 1);
         // the GUI reads the server totals only
         assert.strictEqual(stats.accounts, undefined);
+        assert.match(stats.line, /^IMAP: \d+ sessions?  \u00b7  1 login  \u00b7  \d+ commands \(\d+ NO, \d+ BAD\)  \u00b7  .*in \d.*, out \d/);
         const accounts = await sidecar.call('accounts');
         assert.ok(accounts.find(account => account.user === 'alice').messages >= 2);
     });
@@ -108,5 +113,11 @@ describe('storage of older versions', () => {
         assert.deepStrictEqual(accountStorage(old, USERS), { accounts: { testuser: old } });
         assert.deepStrictEqual(accountStorage({ accounts: { alice: old } }, USERS), { accounts: { alice: old } });
         assert.deepStrictEqual(accountStorage(null, USERS), { accounts: {} });
+    });
+});
+
+describe('sessionTitle', () => {
+    it('names a session the way the shells show it', () => {
+        assert.deepStrictEqual(['imap-3', 'smtp-12', 'app', 'oauth', 'imap-x'].map(sessionTitle), ['IMAP 3', 'SMTP 12', 'app', 'oauth', 'imap-x']);
     });
 });
