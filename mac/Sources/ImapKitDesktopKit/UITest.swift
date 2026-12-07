@@ -301,6 +301,8 @@ final class UITest {
         date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
         let message = [
             "From: Picture Sender <sender@example.com>", "To: Test User <testuser@example.com>", "Subject: \(subject)",
+            // a long header, so Source shows how a wrapped line goes on
+            "X-Test-Note: " + String(repeating: "a line longer than the pane wraps under itself after the marker, ", count: 3),
             "Date: \(date.string(from: Date()))", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8", "", html, ".",
         ].joined(separator: "\r\n")
         let auth = Data("\0testuser\0testpass".utf8).base64EncodedString()
@@ -474,6 +476,7 @@ final class UITest {
         await wait("focus mode gives the message the section") { view.layout.focus && view.reader.view.frame.width >= view.view.frame.width - 2 }
         check(text(in: view.reader.view).contains { $0.contains(" of \(view.rows.count)") }, "the bar says which message of how many")
         check(text(in: view.reader.view).contains { $0.contains("mock@imapkit.local") }, "the header shows the sender's address")
+        check(abs(app.mainWindow.sidebar.view.frame.width - 220) < 2, "focus mode leaves the sidebar at 220 points")
         await shot(window, "mac-light-messages-focus")
         view.goBack()
         await wait("Esc leaves focus mode") { !view.layout.focus }
@@ -495,6 +498,12 @@ final class UITest {
         await wait("760 points keep the picker over the list") { view.layout.tier == .middle && !view.picker.isHidden }
         await wait("the list stays 300 points at 760") { abs((view.table.enclosingScrollView?.superview?.frame.width ?? 0) - 300) < 2 }
         await shot(window, "mac-light-narrow-messages")
+        // focus mode in the narrow window keeps the folded sidebar folded
+        view.toggleFocus()
+        await wait("focus mode at 760 points") { view.layout.focus }
+        check(!app.mainWindow.sidebarShown, "the sidebar stays folded in focus mode at 760 points")
+        view.goBack()
+        await wait("back from focus mode at 760 points") { !view.layout.focus }
         // with the sidebar shown by hand the section is narrower still: one pane at a time
         if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
             _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)

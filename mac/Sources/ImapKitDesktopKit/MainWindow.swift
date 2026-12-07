@@ -25,8 +25,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.delegate = self
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // the sidebar is 220 points whatever the section does (the list hidden in focus mode gives its width to the
+        // reading pane, not to the sidebar)
         sidebarItem.minimumThickness = 220
-        sidebarItem.maximumThickness = 280
+        sidebarItem.maximumThickness = 220
         sidebarItem.canCollapse = true
         // the sidebar keeps its width, the section takes what the window gains or loses
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
@@ -69,15 +71,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// the section's items in the toolbar: next to the title, or after a flexible space at its trailing end
     private var sectionItems: [NSToolbarItem] = []
 
-    private func showToolbarItems(_ items: [NSToolbarItem], afterTitle: Bool) {
+    private func showToolbarItems(_ items: [NSToolbarItem]) {
         guard let toolbar = window?.toolbar else { return }
         let fixed = Self.fixedItems.count
         while toolbar.items.count > fixed { toolbar.removeItem(at: fixed) }
         sectionItems = items
         guard !items.isEmpty else { return }
-        // a flexible space before the items puts them at the trailing end; navigational items sit by the title
-        let ids = items.map(\.itemIdentifier)
-        let identifiers = afterTitle ? ids : [.flexibleSpace] + ids
+        let identifiers = [NSToolbarItem.Identifier.flexibleSpace] + items.map(\.itemIdentifier)
         for (index, identifier) in identifiers.enumerated() {
             toolbar.insertItem(withItemIdentifier: identifier, at: fixed + index)
         }
@@ -114,7 +114,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         guard let info = sections.first(where: { $0.id == section }) else { return }
         content.show(info, app: app)
         content.refresh()
-        showToolbarItems(content.fullSection?.toolbarItems ?? [], afterTitle: content.fullSection?.toolbarItemsAfterTitle ?? false)
+        showToolbarItems(content.fullSection?.toolbarItems ?? [])
         window?.title = info.title
         window?.subtitle = ""
     }

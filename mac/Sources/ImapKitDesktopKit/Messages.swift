@@ -302,11 +302,10 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         ])
     }
 
-    /// New message and Import, in the window's toolbar by the title while Messages shows
+    /// New message and Import, at the trailing end of the window's toolbar while Messages shows
     let composeItem = MessagesView.toolbarItem("compose", "New message", icon: "compose")
     let importItem = MessagesView.toolbarItem("import", "Import .eml files", icon: "arrow_import")
     var toolbarItems: [NSToolbarItem] { [composeItem, importItem] }
-    var toolbarItemsAfterTitle: Bool { true }
 
     private static func toolbarItem(_ id: String, _ label: String, icon: String) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("messages.\(id)"))
@@ -314,8 +313,6 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         item.toolTip = label
         item.image = Icons.image(icon)
         item.isBordered = true
-        // by the title, as Finder's back and forward
-        item.isNavigational = true
         return item
     }
 
@@ -1225,7 +1222,8 @@ final class MessageRowView: NSTableCellView {
     var onToggleSeen: (() -> Void)?
     var onToggleFlag: (() -> Void)?
     private let dot = NSButton(image: MessageRowView.dotImage, target: nil, action: nil)
-    private let flag = NSButton(image: Icons.image("flag"), target: nil, action: nil)
+    private static let flagImage = Icons.image("flag")
+    private let flag = NSButton(image: MessageRowView.flagImage, target: nil, action: nil)
     private let sender = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
     private let subject = NSTextField(labelWithString: "")
@@ -1347,8 +1345,12 @@ final class MessageRowView: NSTableCellView {
     /// The dot and the flag in their colors, white on the selection; the flag shows only when it is set
     private func updateColors() {
         let selected = backgroundStyle == .emphasized
-        dot.contentTintColor = seen ? .clear : selected ? .white : .controlAccentColor
-        flag.contentTintColor = flagged ? (selected ? .white : .systemOrange) : .clear
+        // a read message has no dot and an unflagged one no flag, in every selection style (a template image would
+        // still draw white in the blue selection, whatever its tint): the buttons keep their place to be clicked
+        dot.image = seen ? nil : Self.dotImage
+        flag.image = flagged ? Self.flagImage : nil
+        dot.contentTintColor = selected ? .white : .controlAccentColor
+        flag.contentTintColor = selected ? .white : .systemOrange
         date.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
         size.textColor = date.textColor
         subject.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor

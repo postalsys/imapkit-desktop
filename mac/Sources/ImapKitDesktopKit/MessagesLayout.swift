@@ -50,6 +50,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     private let readerPane: NSView
     private let outer = NSSplitView()
     private var middleWidth: NSLayoutConstraint!
+    /// the reading pane under the list keeps at least 240 points
+    private var bottomHeight: NSLayoutConstraint!
     private let inner = NSSplitView()
 
     private(set) var tier: MessagesTier?
@@ -90,6 +92,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         list.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
         middleWidth = list.widthAnchor.constraint(equalToConstant: 300)
         middleWidth.priority = NSLayoutConstraint.Priority(496)
+        bottomHeight = reader.heightAnchor.constraint(greaterThanOrEqualToConstant: 240)
+        bottomHeight.priority = NSLayoutConstraint.Priority(496)
     }
 
     /// The folders show in the section (not in the picker)
@@ -155,12 +159,14 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         if listShown { inner.addArrangedSubview(listPane) }
         if readerShown { inner.addArrangedSubview(readerPane) }
         middleWidth.isActive = tier == .middle && inner.isVertical && listShown && readerShown
+        bottomHeight.isActive = !inner.isVertical && listShown && readerShown
         // the folders and the list keep their sizes, the reading pane takes what the window gains or loses; they hold
         // above the reading pane's bar (480, 490), which gives way first, and below a window resize (500)
         outer.setHoldingPriority(foldersInPane ? Self.holds + 1 : .defaultLow - 1, forSubviewAt: 0)
         if outer.arrangedSubviews.count > 1 { outer.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1) }
         if inner.arrangedSubviews.count > 1 {
-            inner.setHoldingPriority(Self.holds, forSubviewAt: 0)
+            // under the list the two share a height change, beside it the list keeps its width
+            inner.setHoldingPriority(inner.isVertical ? Self.holds : .defaultLow, forSubviewAt: 0)
             inner.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1)
         }
         view.layoutSubtreeIfNeeded()
@@ -200,7 +206,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
             inner.setPosition(tier == .middle ? 300 : min(remembered(Self.listKey, 320, 260, 480), max(260, inner.bounds.width - 420)),
                               ofDividerAt: 0)
         } else {
-            inner.setPosition(remembered(Self.listHeightKey, max(160, inner.bounds.height * 0.4), 120, max(120, inner.bounds.height - 200)),
+            // an even split the first time; the reading pane keeps at least 240 points
+            inner.setPosition(remembered(Self.listHeightKey, (inner.bounds.height / 2).rounded(), 120, max(120, inner.bounds.height - 240)),
                               ofDividerAt: 0)
         }
     }
@@ -223,6 +230,9 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     /// The panes stay in their bounds while a divider is dragged
     func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         if splitView === outer, foldersInPane { return min(280, max(160, proposedPosition)) }
+        if splitView === inner, !splitView.isVertical, splitView.arrangedSubviews.count == 2 {
+            return min(max(120, splitView.bounds.height - 240), max(120, proposedPosition))
+        }
         if splitView === inner, splitView.isVertical, splitView.arrangedSubviews.count == 2 {
             let most = min(480, splitView.bounds.width - 420)
             return min(max(260, most), max(260, proposedPosition))

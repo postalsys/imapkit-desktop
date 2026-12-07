@@ -14,13 +14,10 @@ protocol FullSectionView: AnyObject {
     func stop()
     /// Items the window's toolbar shows while the section does, at its trailing end
     var toolbarItems: [NSToolbarItem] { get }
-    /// The items go next to the title instead of the trailing end
-    var toolbarItemsAfterTitle: Bool { get }
 }
 
 extension FullSectionView {
     var toolbarItems: [NSToolbarItem] { [] }
-    var toolbarItemsAfterTitle: Bool { false }
 }
 
 @MainActor
@@ -129,7 +126,7 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     /// An empty session says what to do, in a quiet line
     private func showEmpty() {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        session.textStorage?.setAttributedString(NSAttributedString(string: Words.clientEmpty, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]))
+        session.textStorage?.setAttributedString(NSAttributedString(string: Words.clientEmpty, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
     }
 
     @objc private func applyPreset() {
