@@ -521,7 +521,9 @@ void SectionView::Paint(HDC dc, const RECT& area) {
 LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
     // a field's words on the field's color; a label on the card it lies on, else on the layer or the bar
     look::Role back = look::Role::Layer;
-    if (message == WM_CTLCOLOREDIT || IsClass(control, L"Edit")) {
+    // (a read-only field, the BODYSTRUCTURE of Messages, shows its words on what it lies on)
+    bool readOnly = (GetWindowLongPtrW(control, GWL_STYLE) & ES_READONLY) != 0;
+    if ((message == WM_CTLCOLOREDIT || IsClass(control, L"Edit")) && !readOnly) {
         back = look::Role::Field;
     } else if (control == barText_) {
         back = look::Role::Note;

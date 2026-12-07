@@ -3,8 +3,10 @@
 // then the Outbox of what mail clients sent), the messages of the folder in two-line rows with a search and an order,
 // and the reading pane: the header (the sender's initials, the subject, To, Cc, the date; for the Outbox the SMTP
 // envelope with the Bcc recipients and who logged in), the bar while pictures from the internet are blocked, the
-// attachments, and the message in the locked-down preview (preview.cpp). Store events refresh what changed, at most
-// every 120 milliseconds; the open folder and message stay while other sections show
+// attachments, and the message in the locked-down preview (preview.cpp). A switcher at the pane's top shows instead
+// the message's Structure (its parts, its header fields and its BODYSTRUCTURE, structure.cpp) or its Source. Store
+// events refresh what changed, at most every 120 milliseconds; the open folder and message stay while other sections
+// show
 #include "app.h"
 
 #include <shellapi.h>
@@ -230,6 +232,7 @@ enum MenuId {
     kFlagOff,
     kSaveEml,
     kSource,
+    kStructure,
     kDeleteIt,
     kNewFolder,
     kRenameFolder,
@@ -239,9 +242,6 @@ enum MenuId {
 
 }  // namespace
 
-// the source of a message in a window of its own (below)
-void SourceDialog(const std::wstring& title, const std::wstring& html);
-
 struct MessagesView::Impl {
     HWND parent = nullptr;
     Fonts fonts;
@@ -249,8 +249,20 @@ struct MessagesView::Impl {
     std::vector<HWND> tools;
     HWND from = nullptr, address = nullptr, subject = nullptr, details = nullptr, empty = nullptr, remoteText = nullptr, pictures = nullptr, saveAll = nullptr;
     std::vector<HWND> attachments;
+    // the reading pane's switcher (Message, Structure, Source), Structure's own (Parts, Headers, BODYSTRUCTURE)
+    HWND views[3] = {}, inner[3] = {};
+    HWND copyList = nullptr, copyIcon = nullptr, parts = nullptr, headers = nullptr, bodystructure = nullptr;
+    // what the pane shows: 0 the message, 1 its structure, 2 its source; and which of the structure
+    int view = 0, innerView = 0;
+    // whether Copy BODYSTRUCTURE shows its words (else its icon), as the pane's width allows
+    bool copyWords = true;
+    // the structure and the source of the open message, once loaded (their uid, -1 before)
+    long long structureUid = -1, sourceUid = -1;
+    std::wstring sourceHtml;
     Preview preview;
     RECT card = {}, folderPane = {}, listPane = {}, readerPane = {}, header = {}, remoteBar = {}, avatar = {};
+    // under the selected item of each switcher, a pill in the accent color
+    RECT viewPill = {}, innerPill = {}, structureCard = {};
     int toolbarTop = 0;
 
     std::vector<std::string> accounts;
@@ -649,6 +661,7 @@ struct MessagesView::Impl {
         }
         EnableWindow(GetDlgItem(parent, IDC_MSG_SAVE), one);
         EnableWindow(GetDlgItem(parent, IDC_MSG_SOURCE), one);
+        EnableWindow(GetDlgItem(parent, IDC_MSG_STRUCTURE), one);
         // the toggles say what a click does
         bool markRead = selected.empty() || std::any_of(selected.begin(), selected.end(), [](const Summary* s) { return !s->seen; });
         ui::SetIcon(GetDlgItem(parent, IDC_MSG_READ), markRead ? "mail_read" : "mail_unread", markRead ? L"Mark as read (Ctrl+Q)" : L"Mark as unread (Ctrl+U)");
@@ -792,7 +805,6 @@ struct MessagesView::Impl {
         }
     }
 
-    void ShowSource();
 
     // ---- folders ----
 
@@ -931,6 +943,7 @@ struct MessagesView::Impl {
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(MoveMenu()), IsOutbox() ? L"De&liver to" : L"&Move to");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kSaveEml, L"&Save as .eml…");
+        AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kStructure, L"Show s&tructure");
         AppendMenuW(menu, MF_STRING | (one ? 0 : MF_GRAYED), kSource, L"Show s&ource");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, kDeleteIt, forGood ? L"&Delete for good\tDel" : L"&Delete\tDel");
@@ -953,7 +966,10 @@ struct MessagesView::Impl {
                 SaveSelected();
                 break;
             case kSource:
-                ShowSource();
+                SetView(2);
+                break;
+            case kStructure:
+                SetView(1);
                 break;
             case kDeleteIt:
                 DeleteSelected();
@@ -998,6 +1014,7 @@ struct MessagesView::Impl {
         shownUid = -1;
         shownPath.clear();
         message = json();
+        structureUid = sourceUid = -1;
         SetWindowTextW(empty, count > 1 ? (std::to_wstring(count) + L" messages selected").c_str() : L"No message selected");
         Arrange();
         preview.Clear();
@@ -1006,6 +1023,8 @@ struct MessagesView::Impl {
     void Open(long long uid) {
         shownUid = uid;
         shownPath = g_place.path;
+        structureUid = sourceUid = -1;
+        LoadView();
         std::string path = g_place.path;
         Call("message", {{"path", path}, {"uid", uid}, {"markSeen", true}}, [uid, path](const json& result, const std::string& error) {
             if (!g_view) {
@@ -1075,20 +1094,121 @@ struct MessagesView::Impl {
             attachments.push_back(button);
         }
         Arrange();
-        preview.Show(JsonText(shown, "previewHtml"), remoteImages);
+        ShowDocument();
+    }
+
+    // ---- the switcher: Message, Structure, Source ----
+
+    void SetView(int index) {
+        view = index;
+        LoadView();
+        Arrange();
+        ShowDocument();
+        if (index == 1) {
+            SetFocus(innerView == 2 ? bodystructure : innerView == 1 ? headers : parts);
+        }
+    }
+
+    void SetInner(int index) {
+        innerView = index;
+        Arrange();
+    }
+
+    // what the preview shows: the message, or its source; nothing while the structure shows
+    void ShowDocument() {
+        if (!message.is_object()) {
+            return;
+        }
+        if (view == 0) {
+            preview.Show(JsonText(message, "previewHtml"), remoteShown);
+        } else if (view == 2 && sourceUid == shownUid) {
+            preview.Show(sourceHtml);
+        } else if (view == 2) {
+            preview.Clear();
+        }
+    }
+
+    // the structure or the source of the open message, when the pane shows it and it is not loaded yet
+    void LoadView() {
+        long long uid = shownUid;
+        std::string path = shownPath;
+        if (uid < 0) {
+            return;
+        }
+        auto current = [uid, path]() -> Impl* {
+            return g_view && g_view->impl_->shownUid == uid && g_view->impl_->shownPath == path ? g_view->impl_.get() : nullptr;
+        };
+        if (view == 1 && structureUid != uid) {
+            Call("messageStructure", {{"path", path}, {"uid", uid}}, [current, uid](const json& result, const std::string& error) {
+                Impl* v = current();
+                if (!v) {
+                    return;
+                }
+                if (!error.empty()) {
+                    ReportError(error);
+                    return;
+                }
+                v->structureUid = uid;
+                FillStructure(v->parts, v->headers, result);
+                SetWindowTextW(v->bodystructure, JsonText(result, "bodystructure").c_str());
+                v->Arrange();
+            });
+        }
+        if (view == 2 && sourceUid != uid) {
+            Call("messageSource", {{"path", path}, {"uid", uid}}, [current, uid](const json& result, const std::string& error) {
+                Impl* v = current();
+                if (!v) {
+                    return;
+                }
+                if (!error.empty()) {
+                    ReportError(error);
+                    return;
+                }
+                v->sourceUid = uid;
+                v->sourceHtml = JsonText(result, "sourceHtml");
+                v->ShowDocument();
+            });
+        }
+    }
+
+    void CopyBodystructure() {
+        CopyToClipboard(MainWindow(), GetWindowString(bodystructure));
+    }
+
+    void ThemeLists() {
+        ThemeStructureList(parts);
+        ThemeStructureList(headers);
+        SetWindowTheme(bodystructure, look::Dark() ? L"DarkMode_Explorer" : nullptr, nullptr);
     }
 
     // which parts of the reading pane show: the message, or the note when none is open
     void Arrange() {
         bool open = message.is_object();
-        bool remote = open && !remoteShown && message.value("remoteImages", false);
+        bool reading = open && view == 0;
+        bool remote = reading && !remoteShown && message.value("remoteImages", false);
         for (HWND window : {from, address, subject, details}) {
-            ShowWindow(window, open ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(window, reading ? SW_SHOWNA : SW_HIDE);
+        }
+        for (int i = 0; i < 3; i++) {
+            ShowWindow(views[i], open ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(inner[i], open && view == 1 ? SW_SHOWNA : SW_HIDE);
+            // the selected item's words semibold, the others plain
+            SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == view ? fonts.semibold : fonts.text), FALSE);
+            SendMessageW(inner[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == innerView ? fonts.semibold : fonts.text), FALSE);
+        }
+        bool structure = open && view == 1 && structureUid == shownUid;
+        EnableWindow(copyList, structure);
+        EnableWindow(copyIcon, structure);
+        ShowWindow(parts, structure && innerView == 0 ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(headers, structure && innerView == 1 ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(bodystructure, structure && innerView == 2 ? SW_SHOWNA : SW_HIDE);
+        for (HWND button : attachments) {
+            ShowWindow(button, reading ? SW_SHOWNA : SW_HIDE);
         }
         ShowWindow(empty, open ? SW_HIDE : SW_SHOWNA);
         ShowWindow(remoteText, remote ? SW_SHOWNA : SW_HIDE);
         ShowWindow(pictures, remote ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(saveAll, open && !attachments.empty() ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(saveAll, reading && !attachments.empty() ? SW_SHOWNA : SW_HIDE);
         LayoutReader();
         InvalidateRect(parent, &readerPane, FALSE);
     }
@@ -1128,7 +1248,39 @@ struct MessagesView::Impl {
             return;
         }
         int left = pane.left + Px(68), right = pane.right - Px(16), width = std::max(0, right - left);
-        int y = pane.top + Px(16);
+        int y = pane.top + Px(8);
+        // the switcher: Message, Structure, Source; the pane's toolbar at its right (Copy BODYSTRUCTURE)
+        int top = y;
+        y = LayoutSwitcher(views, view, pane.left + Px(16), y, viewPill) + Px(4);
+        // the words when they fit beside the switcher, else the icon with them as its tip
+        RECT last;
+        GetWindowRect(views[2], &last);
+        MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&last), 2);
+        int ring = ui::RingSpace(fonts.dpi), buttonHeight = ui::ButtonHeight(fonts.dpi);
+        int copyWidth = ui::ButtonWidth(copyList), iconWidth = ui::ButtonWidth(copyIcon);
+        int copyRight = pane.right - Px(12) + ring;
+        copyWords = copyRight - copyWidth >= last.right + Px(8);
+        MoveWindow(copyList, copyRight - copyWidth, top, copyWidth, buttonHeight, FALSE);
+        MoveWindow(copyIcon, copyRight - iconWidth, top, iconWidth, buttonHeight, FALSE);
+        bool open = message.is_object();
+        ShowWindow(copyList, open && view == 1 && copyWords ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(copyIcon, open && view == 1 && !copyWords ? SW_SHOWNA : SW_HIDE);
+        MoveWindow(empty, pane.left, (pane.top + pane.bottom) / 2 - Px(12), pane.right - pane.left, Px(24), FALSE);
+        if (open && view == 1) {
+            LayoutStructure(pane, y);
+            return;
+        }
+        structureCard = {};
+        if (open && view == 2) {
+            header = {};
+            avatar = {};
+            remoteBar = {};
+            preview.Resize({pane.left + 1, y, pane.right - 1, pane.bottom - 1});
+            preview.SetVisible(true);
+            InvalidateRect(parent, &pane, FALSE);
+            return;
+        }
+        y += Px(4);
         avatar = {pane.left + Px(18), y, pane.left + Px(18) + Px(38), y + Px(38)};
         auto height = [&](HWND label, int w) {
             return look::TextHeight(label, reinterpret_cast<HFONT>(SendMessageW(label, WM_GETFONT, 0, 0)), GetWindowString(label), w);
@@ -1147,9 +1299,8 @@ struct MessagesView::Impl {
         MoveWindow(details, left, y, width, h, FALSE);
         y += h + Px(10);
         // the attachments, then Save all
-        if (!attachments.empty() && message.is_object()) {
-            int x = left - ui::RingSpace(fonts.dpi);
-            int buttonHeight = ui::ButtonHeight(fonts.dpi);
+        if (!attachments.empty() && open) {
+            int x = left - ring;
             for (HWND button : attachments) {
                 int w = std::min(ui::ButtonWidth(button), std::max(Px(80), right - x - Px(100)));
                 MoveWindow(button, x, y, w, buttonHeight, FALSE);
@@ -1175,8 +1326,6 @@ struct MessagesView::Impl {
         } else {
             remoteBar = {};
         }
-        MoveWindow(empty, pane.left, (pane.top + pane.bottom) / 2 - Px(12), pane.right - pane.left, Px(24), FALSE);
-        bool open = message.is_object();
         RECT bounds = {pane.left + 1, open ? y : pane.bottom, pane.right - 1, pane.bottom - 1};
         preview.Resize(bounds);
         preview.SetVisible(open);
@@ -1184,6 +1333,46 @@ struct MessagesView::Impl {
         for (HWND window : {from, address, subject, details, remoteText, pictures, saveAll, empty}) {
             InvalidateRect(window, nullptr, FALSE);
         }
+    }
+
+    // a switcher's items from (x, y), as wide as their words; returns the bottom of the row and puts the selected
+    // item's pill in `pill`
+    int LayoutSwitcher(HWND (&items)[3], int selected, int x, int y, RECT& pill) {
+        int ring = ui::RingSpace(fonts.dpi), buttonHeight = ui::ButtonHeight(fonts.dpi);
+        x -= ring;
+        for (int i = 0; i < 3; i++) {
+            int w = ui::ButtonWidth(items[i]);
+            MoveWindow(items[i], x, y, w, buttonHeight, FALSE);
+            InvalidateRect(items[i], nullptr, FALSE);
+            if (i == selected) {
+                // under the button's window, which would paint over it
+                int middle = x + w / 2;
+                int top = y + buttonHeight;
+                pill = {middle - Px(8), top, middle + Px(8), top + Px(3)};
+            }
+            x += w - 2 * ring + Px(2);
+        }
+        return y + buttonHeight + Px(3);
+    }
+
+    // Structure: its switcher, then the parts, the headers or the BODYSTRUCTURE
+    void LayoutStructure(const RECT& pane, int y) {
+        header = {};
+        avatar = {};
+        remoteBar = {};
+        preview.SetVisible(false);
+        y = LayoutSwitcher(inner, innerView, pane.left + Px(16), y, innerPill) + Px(8);
+        structureCard = {pane.left + Px(12), y, pane.right - Px(12), std::max<int>(y, pane.bottom - Px(12))};
+        RECT box = {structureCard.left + 1, structureCard.top + 1, structureCard.right - 1, structureCard.bottom - 1};
+        int width = std::max<int>(0, box.right - box.left), height = std::max<int>(0, box.bottom - box.top);
+        MoveWindow(parts, box.left, box.top, width, height, FALSE);
+        MoveWindow(headers, box.left, box.top, width, height, FALSE);
+        MoveWindow(bodystructure, box.left + Px(10), box.top + Px(8), std::max<int>(0, width - Px(14)), std::max<int>(0, height - Px(16)), FALSE);
+        SizeStructureColumns(parts, headers, width);
+        for (HWND window : {copyList, parts, headers, bodystructure}) {
+            InvalidateRect(window, nullptr, FALSE);
+        }
+        InvalidateRect(parent, &pane, FALSE);
     }
 
     // ---- the store ----
@@ -1232,6 +1421,7 @@ struct MessagesView::Impl {
     void FollowLook() {
         bool asSent = TheState().preferences.value("messagesAsSent", false);
         preview.SetLook(look::Dark() && !asSent);
+        ThemeLists();
     }
 
     // ---- drawing ----
@@ -1462,23 +1652,6 @@ struct MessagesView::Impl {
     }
 };
 
-// TODO(structure): the Structure view (the BODYSTRUCTURE tree of a message, cross-platform plan decision 13) waits for
-// imapkit's control.getMessage with the structure, as on the Mac
-void MessagesView::Impl::ShowSource() {
-    auto selected = Selected();
-    if (selected.size() != 1) {
-        return;
-    }
-    std::wstring heading = selected[0]->subject.empty() ? L"(no subject)" : selected[0]->subject;
-    Call("messageSource", {{"path", g_place.path}, {"uid", selected[0]->uid}}, [heading](const json& result, const std::string& error) {
-        if (!error.empty()) {
-            ReportError(error);
-            return;
-        }
-        SourceDialog(L"Source of “" + heading + L"”", JsonText(result, "sourceHtml"));
-    });
-}
-
 void MessagesStoreEvent(const json& data) {
     if (g_view) {
         g_view->impl_->StoreEvent(data);
@@ -1498,7 +1671,8 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE), ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT),
                ui::IconButton(parent, "delete", L"Delete (Del)", IDC_MSG_DELETE), ui::IconButton(parent, "mail_read", L"Mark as read (Ctrl+Q)", IDC_MSG_READ),
                ui::IconButton(parent, "flag", L"Flag (Insert)", IDC_MSG_FLAG), ui::IconButton(parent, "folder_arrow_right", L"Move to", IDC_MSG_MOVE),
-               ui::IconButton(parent, "save", L"Save as .eml", IDC_MSG_SAVE), ui::IconButton(parent, "code", L"Show source", IDC_MSG_SOURCE)};
+               ui::IconButton(parent, "save", L"Save as .eml", IDC_MSG_SAVE), ui::IconButton(parent, "text_bullet_list_tree", L"Show structure", IDC_MSG_STRUCTURE),
+               ui::IconButton(parent, "code", L"Show source", IDC_MSG_SOURCE)};
     v.account = ui::Choice(parent, IDC_MSG_ACCOUNT);
     v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
                                 0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
@@ -1520,6 +1694,19 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.remoteText = ui::Label(parent, L"Pictures from the internet are blocked.", IDC_MSG_REMOTE, SS_LEFT);
     v.pictures = ui::Button(parent, L"Show pictures", IDC_MSG_PICTURES);
     v.saveAll = ui::Button(parent, L"Save all…", IDC_MSG_SAVE_ALL);
+    const wchar_t* views[3] = {L"Message", L"Structure", L"Source"};
+    const wchar_t* inner[3] = {L"Parts", L"Headers", L"BODYSTRUCTURE"};
+    for (int i = 0; i < 3; i++) {
+        v.views[i] = ui::Button(parent, views[i], IDC_MSG_VIEW + i, look::ButtonKind::Subtle);
+        v.inner[i] = ui::Button(parent, inner[i], IDC_MSG_INNER + i, look::ButtonKind::Subtle);
+    }
+    v.copyList = ui::Button(parent, L"Copy BODYSTRUCTURE", IDC_MSG_COPY_LIST);
+    v.copyIcon = ui::IconButton(parent, "copy", L"Copy BODYSTRUCTURE", IDC_MSG_COPY_ICON);
+    v.parts = MakePartsList(parent, IDC_MSG_PARTS, fonts.dpi);
+    v.headers = MakeHeadersList(parent, IDC_MSG_HEADERS, fonts.dpi);
+    // the list a FETCH sends, selectable to copy a part of it
+    v.bodystructure = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 0, 0, parent,
+                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_BODYSTRUCTURE)), GetModuleHandleW(nullptr), nullptr);
     SetFonts(fonts);
     v.UpdateSortTitle();
     g_view = this;
@@ -1537,7 +1724,10 @@ MessagesView::~MessagesView() {
     if (v.storeTimer) {
         KillTimer(nullptr, v.storeTimer);
     }
-    std::vector<HWND> windows = {v.account, v.folders, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll};
+    std::vector<HWND> windows = {v.account, v.folders, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll,
+                                 v.copyList, v.copyIcon, v.parts, v.headers, v.bodystructure};
+    windows.insert(windows.end(), std::begin(v.views), std::end(v.views));
+    windows.insert(windows.end(), std::begin(v.inner), std::end(v.inner));
     windows.insert(windows.end(), v.tools.begin(), v.tools.end());
     windows.insert(windows.end(), v.attachments.begin(), v.attachments.end());
     for (HWND window : windows) {
@@ -1548,7 +1738,7 @@ MessagesView::~MessagesView() {
 void MessagesView::SetFonts(const Fonts& fonts) {
     Impl& v = *impl_;
     v.fonts = fonts;
-    for (HWND window : {v.account, v.search, v.sort, v.address, v.details, v.empty, v.remoteText, v.pictures, v.saveAll}) {
+    for (HWND window : {v.account, v.search, v.sort, v.address, v.details, v.empty, v.remoteText, v.pictures, v.saveAll, v.copyList, v.parts, v.headers}) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
     for (HWND window : v.tools) {
@@ -1560,6 +1750,7 @@ void MessagesView::SetFonts(const Fonts& fonts) {
     SendMessageW(v.title, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.heading), FALSE);
     SendMessageW(v.from, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.heading), FALSE);
     SendMessageW(v.subject, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.body), FALSE);
+    SendMessageW(v.bodystructure, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.mono), FALSE);
     SendMessageW(v.folders, LB_SETITEMHEIGHT, 0, v.Px(kFolderRow));
     SendMessageW(v.list, LB_SETITEMHEIGHT, 0, v.Px(kMessageRow));
 }
@@ -1611,7 +1802,7 @@ void MessagesView::Layout(const RECT& area) {
     if (width - folderWidth - listWidth < v.Px(300)) {
         // too narrow for three panes side by side: the reading pane under the list, as Outlook's "Bottom"
         listWidth = width - folderWidth;
-        int listHeight = std::max<int>(v.Px(200), (area.bottom - y) * 2 / 5);
+        int listHeight = std::max<int>(v.Px(230), (area.bottom - y) / 2);
         v.listPane = {v.folderPane.right, y, area.right, std::min<int>(area.bottom, y + listHeight)};
         v.readerPane = {v.folderPane.right, v.listPane.bottom, area.right, area.bottom};
     }
@@ -1639,6 +1830,17 @@ void MessagesView::Paint(look::Canvas& canvas) {
         canvas.Fill({v.listPane.right, v.card.top + 1, v.listPane.right + 1, v.card.bottom - 1}, look::Argb(255, line));
     }
     if (v.message.is_object()) {
+        // the selected items of the switchers
+        COLORREF accent = look::Color(look::Role::Accent);
+        canvas.Fill(v.viewPill, look::Argb(255, accent), v.Px(2));
+        if (v.view == 1) {
+            canvas.Fill(v.innerPill, look::Argb(255, accent), v.Px(2));
+            if (v.structureCard.bottom > v.structureCard.top) {
+                canvas.Stroke(v.structureCard, look::Argb(255, line), v.Px(4));
+            }
+        }
+    }
+    if (v.message.is_object() && v.view == 0) {
         // the sender's initials in a circle of the accent's tint
         canvas.Ellipse(v.avatar, look::Argb(255, look::Color(look::Role::Note)));
         canvas.Text(v.initials, v.avatar, look::Color(look::Role::Accent), v.fonts.heading, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -1707,7 +1909,7 @@ bool MessagesView::Command(int id, int code) {
             return true;
     }
     if (code != BN_CLICKED) {
-        return id >= IDC_MSG_ACCOUNT && id <= IDC_MSG_SAVE_ALL;
+        return id >= IDC_MSG_COPY_ICON && id <= IDC_MSG_SAVE_ALL;
     }
     switch (id) {
         case IDC_MSG_SORT:
@@ -1735,7 +1937,24 @@ bool MessagesView::Command(int id, int code) {
             v.SaveSelected();
             return true;
         case IDC_MSG_SOURCE:
-            v.ShowSource();
+            v.SetView(2);
+            return true;
+        case IDC_MSG_STRUCTURE:
+            v.SetView(1);
+            return true;
+        case IDC_MSG_VIEW:
+        case IDC_MSG_VIEW + 1:
+        case IDC_MSG_VIEW + 2:
+            v.SetView(id - IDC_MSG_VIEW);
+            return true;
+        case IDC_MSG_INNER:
+        case IDC_MSG_INNER + 1:
+        case IDC_MSG_INNER + 2:
+            v.SetInner(id - IDC_MSG_INNER);
+            return true;
+        case IDC_MSG_COPY_LIST:
+        case IDC_MSG_COPY_ICON:
+            v.CopyBodystructure();
             return true;
         case IDC_MSG_PICTURES:
             v.ShowPictures();
@@ -1745,118 +1964,4 @@ bool MessagesView::Command(int id, int code) {
             return true;
     }
     return false;
-}
-
-namespace {
-
-const wchar_t* kSourceClass = L"ImapKitDesktopSource";
-
-struct SourceWindow {
-    Preview preview;
-    // the window the WebView2 lies in, under the title line
-    HWND host = nullptr;
-    HWND title = nullptr;
-    HWND close = nullptr;
-    HFONT font = nullptr;
-    HFONT heading = nullptr;
-};
-
-void LayoutSource(HWND hwnd, SourceWindow& source) {
-    RECT client;
-    GetClientRect(hwnd, &client);
-    UINT dpi = GetDpiForWindow(hwnd);
-    auto px = [dpi](int pixels) { return look::Scale(pixels, dpi); };
-    int buttonHeight = ui::ButtonHeight(dpi), buttonWidth = ui::ButtonWidth(source.close);
-    MoveWindow(source.close, client.right - px(16) + ui::RingSpace(dpi) - buttonWidth, px(10), buttonWidth, buttonHeight, TRUE);
-    MoveWindow(source.title, px(20), px(10) + (buttonHeight - px(22)) / 2, client.right - buttonWidth - px(48), px(22), TRUE);
-    MoveWindow(source.host, 0, px(58), client.right, std::max<int>(0, client.bottom - px(58)), TRUE);
-    source.preview.Resize({0, 0, client.right, std::max<int>(0, client.bottom - px(58))});
-}
-
-LRESULT CALLBACK SourceProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    auto* source = reinterpret_cast<SourceWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    switch (message) {
-        case WM_ERASEBKGND: {
-            RECT client;
-            GetClientRect(hwnd, &client);
-            FillRect(reinterpret_cast<HDC>(wParam), &client, look::Brush(look::Role::Layer));
-            return 1;
-        }
-        case WM_SIZE:
-            if (source) {
-                LayoutSource(hwnd, *source);
-            }
-            return 0;
-        case WM_CTLCOLORSTATIC:
-            SetTextColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Text));
-            SetBkColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Layer));
-            return reinterpret_cast<LRESULT>(look::Brush(look::Role::Layer));
-        case WM_DRAWITEM:
-            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
-                return TRUE;
-            }
-            break;
-        case WM_COMMAND:
-            // clicks only: the buttons also tell when they get and lose the focus
-            if ((LOWORD(wParam) == IDCANCEL || LOWORD(wParam) == IDOK) && HIWORD(wParam) == BN_CLICKED) {
-                DestroyWindow(hwnd);
-            }
-            return 0;
-        case WM_NCDESTROY:
-            if (source) {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                DeleteObject(source->font);
-                DeleteObject(source->heading);
-                delete source;
-            }
-            break;
-    }
-    return DefWindowProcW(hwnd, message, wParam, lParam);
-}
-
-}  // namespace
-
-// the source of a message in a window of its own, in the same locked-down preview as the message
-void SourceDialog(const std::wstring& title, const std::wstring& html) {
-    HINSTANCE instance = GetModuleHandleW(nullptr);
-    WNDCLASSW wc = {};
-    if (!GetClassInfoW(instance, kSourceClass, &wc)) {
-        wc.lpfnWndProc = SourceProc;
-        wc.hInstance = instance;
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kSourceClass;
-        RegisterClassW(&wc);
-    }
-    HWND root = MainWindow();
-    UINT dpi = GetDpiForWindow(root);
-    RECT owner;
-    GetWindowRect(root, &owner);
-    int width = look::Scale(760, dpi), height = look::Scale(540, dpi);
-    // a window of its own beside the main one (owned by it), as a message's source opens in Outlook; it lives until
-    // it is closed (WM_NCDESTROY deletes what it holds)
-    auto* source = new SourceWindow();
-    HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, kSourceClass, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                                  owner.left + (owner.right - owner.left - width) / 2, owner.top + (owner.bottom - owner.top - height) / 3, width, height, root,
-                                  nullptr, instance, nullptr);
-    if (!window) {
-        delete source;
-        ReportError("Could not open the source window (" + std::to_string(GetLastError()) + ")");
-        return;
-    }
-    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(source));
-    source->font = look::MakeFont(9, FW_NORMAL, dpi);
-    source->heading = look::MakeFont(10.5, FW_SEMIBOLD, dpi);
-    source->title = ui::Label(window, title, 0, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
-    SendMessageW(source->title, WM_SETFONT, reinterpret_cast<WPARAM>(source->heading), FALSE);
-    source->close = ui::Button(window, L"Close", IDCANCEL);
-    SendMessageW(source->close, WM_SETFONT, reinterpret_cast<WPARAM>(source->font), FALSE);
-    source->host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, instance, nullptr);
-    LayoutSource(window, *source);
-    ShowWindow(window, SW_SHOW);
-    bool asSent = TheState().preferences.value("messagesAsSent", false);
-    source->preview.Create(source->host, [](const std::wstring& error) { ReportError(Narrow(error)); });
-    source->preview.SetLook(look::Dark() && !asSent);
-    source->preview.Show(html);
-    LayoutSource(window, *source);
-    SetFocus(source->close);
 }

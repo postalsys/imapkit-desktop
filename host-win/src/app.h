@@ -47,6 +47,8 @@ void JsonSet(json& root, const std::string& path, const json& value);
 // a JSON value as words: a string as it is, anything else as JSON
 std::wstring JsonWords(const json& value);
 void CopyToClipboard(HWND owner, const std::wstring& text);
+// "1 session", "2 sessions"
+std::wstring Plural(long long count, const wchar_t* word);
 // writes text as UTF-8, false on failure
 bool WriteTextFile(const std::wstring& file, const std::wstring& text);
 
@@ -244,6 +246,13 @@ enum ControlId {
     IDC_CLIENT_HOST = 446,
     IDC_CLIENT_PORT = 447,
     IDC_CLIENT_TLS = 448,
+    IDC_MSG_COPY_ICON = 449,  // Copy BODYSTRUCTURE as an icon, when the pane is narrow
+    IDC_MSG_INNER = 450,     // Messages, Structure: Parts, Headers and BODYSTRUCTURE (450 to 452)
+    IDC_MSG_COPY_LIST = 453,  // Copy BODYSTRUCTURE
+    IDC_MSG_PARTS = 454,     // the parts
+    IDC_MSG_HEADERS = 455,   // the header fields
+    IDC_MSG_BODYSTRUCTURE = 456,  // the BODYSTRUCTURE
+    IDC_MSG_VIEW = 457,      // the reading pane's switcher: Message, Structure, Source (457 to 459)
     IDC_MSG_ACCOUNT = 460,   // Messages: the account
     IDC_MSG_FOLDERS = 461,   // its folders and the Outbox
     IDC_MSG_LIST = 462,      // the messages of the folder
@@ -258,6 +267,7 @@ enum ControlId {
     IDC_MSG_MOVE = 475,      // Move to
     IDC_MSG_SAVE = 476,      // Save as .eml
     IDC_MSG_SOURCE = 477,    // Show source
+    IDC_MSG_STRUCTURE = 478,  // Show structure
     IDC_MSG_FROM = 480,      // the reading pane: the sender
     IDC_MSG_SUBJECT = 481,   // the subject
     IDC_MSG_DETAILS = 482,   // To, Cc, Date and the SMTP envelope
@@ -509,6 +519,20 @@ private:
     friend void MessagesLookChanged();
     std::unique_ptr<Impl> impl_;
 };
+
+// ---- Structure of a message (structure.cpp): list views of the reading pane ----
+
+// what else a developer looks for in a part: disposition, "filename", charset, boundary, Content-ID, joined with ", "
+std::wstring StructureDetails(const json& part);
+// the Parts list (Part, Type, Encoding, Size, Lines, Details) and the Headers list (Name, Value)
+HWND MakePartsList(HWND parent, int id, UINT dpi);
+HWND MakeHeadersList(HWND parent, int id, UINT dpi);
+// both lists from the sidecar's messageStructure
+void FillStructure(HWND parts, HWND headers, const json& structure);
+// their last columns take the rest of `width`
+void SizeStructureColumns(HWND parts, HWND headers, int width);
+// a list's colors and theme for the app's look
+void ThemeStructureList(HWND list);
 
 // ---- Client (client.cpp) ----
 

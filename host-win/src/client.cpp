@@ -185,7 +185,7 @@ struct ClientView::Impl {
             rtf += "\\cf1 " + Rtf(Marker(entry.kind)) + "\\cf" + std::to_string(color) + " " + Rtf(entry.text) + "\\par\n";
         }
         if (g_client.transcript.empty()) {
-            rtf += "\\cf1 " + Rtf(L"Choose a server and Connect, then type commands below.") + "\\par\n";
+            rtf += "\\cf1 " + Rtf(gen::words::ClientEmpty) + "\\par\n";
         }
         rtf += "}";
         SCROLLINFO info = {sizeof(info), SIF_ALL};
