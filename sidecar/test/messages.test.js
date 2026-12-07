@@ -3,7 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
-import { previewDocument, parseMessage, safeFilename, summarize, findHistory, emlName } from '../src/messages.js';
+import { previewDocument, parseMessage, safeFilename, summarize, findHistory, emlName, PREVIEW_RULES } from '../src/messages.js';
 import { envelopeDetails } from '../src/outbox.js';
 
 describe('previewDocument', () => {
@@ -159,5 +159,19 @@ describe('reply history', () => {
     it('leaves messages without history alone', async () => {
         assert.strictEqual(await findHistory({ text: 'Just a message.\nNothing quoted.\n' }), null);
         assert.strictEqual(await findHistory({ html: '<p>Hello</p>' }), null);
+    });
+});
+
+describe('the content rules of the preview', () => {
+    it('are the JSON the Mac and Linux built, without and with remote images', () => {
+        const blocked =
+            '[{"action":{"type":"block"},"trigger":{"url-filter":".*"}},' +
+            '{"action":{"type":"ignore-previous-rules"},"trigger":{"url-filter":"^data:"}},' +
+            '{"action":{"type":"ignore-previous-rules"},"trigger":{"url-filter":"^about:"}}]';
+        assert.strictEqual(JSON.stringify(PREVIEW_RULES.blocked), blocked);
+        assert.strictEqual(
+            JSON.stringify(PREVIEW_RULES.remoteImages),
+            blocked.slice(0, -1) + ',{"action":{"type":"ignore-previous-rules"},"trigger":{"resource-type":["image"],"url-filter":"^https?://"}}]'
+        );
     });
 });

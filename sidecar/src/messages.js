@@ -8,6 +8,17 @@ import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { darkLook, markDarkText, lookHead } from './dark.js';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 
+// The content rules of the preview's web view (WebKit content blockers, on the Mac and Linux): every load is blocked
+// but the document itself (about:) and embedded data: URLs, with remote images allowed http and https images too.
+// The document's own Content-Security-Policy says the same; the rules hold even if a message got past it. Keys in
+// sorted order, so the JSON is the same as the shells built it
+const allow = trigger => ({ action: { type: 'ignore-previous-rules' }, trigger });
+const BLOCKED = [{ action: { type: 'block' }, trigger: { 'url-filter': '.*' } }, allow({ 'url-filter': '^data:' }), allow({ 'url-filter': '^about:' })];
+export const PREVIEW_RULES = {
+    blocked: BLOCKED,
+    remoteImages: BLOCKED.concat(allow({ 'resource-type': ['image'], 'url-filter': '^https?://' }))
+};
+
 // the preview loads nothing from the network and runs no scripts, embedded images are data: URLs. Remote images
 // load only when the user asks for them, a sender could tell from them when and where the message was read
 const policy = remoteImages =>

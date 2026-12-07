@@ -28,6 +28,9 @@ describe('sidecar', () => {
     it('starts IMAP, IMAPS and SMTP', async () => {
         const hello = await sidecar.call('hello');
         assert.strictEqual(hello.status.running, false);
+        assert.strictEqual(hello.previewRules.blocked.length, 3);
+        assert.strictEqual(hello.previewRules.remoteImages.length, 4);
+        assert.strictEqual(hello.plugins, undefined);
         const status = await sidecar.call('start', { config: Object.assign({ host: '127.0.0.1' }, ports) });
         assert.deepStrictEqual(
             status,

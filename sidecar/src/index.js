@@ -21,7 +21,7 @@ import { Outbox, OUTBOX, envelopeDetails } from './outbox.js';
 import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
-import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
+import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage, PREVIEW_RULES } from './messages.js';
 import { extensionsView } from './extensions.js';
 import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
@@ -295,6 +295,8 @@ const methods = {
         defaults: DEFAULT_CONFIG,
         preferences,
         counts: counts(),
+        // the content rules of the preview's web view, without and with remote images
+        previewRules: PREVIEW_RULES,
         quirks: QUIRKS,
         status: server.status()
     }),
