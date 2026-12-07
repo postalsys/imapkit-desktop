@@ -243,7 +243,7 @@ impl Test {
             return;
         };
         switch.set_active(true);
-        self.wait("SEARCHRES loads ESEARCH", || self.shows("Loaded by SEARCHRES."))
+        self.wait("SEARCHRES loads ESEARCH", || self.shows("Needed by SEARCHRES."))
             .await;
         self.check(
             self.app.state.borrow().changed() && main.restart_bar.reveals_child(),
@@ -252,7 +252,7 @@ impl Test {
         self.shot("linux-light-extensions-changed").await;
         main.discard.emit_clicked();
         self.wait("Discard drops the change", || {
-            !self.app.state.borrow().changed() && !self.shows("Loaded by SEARCHRES.")
+            !self.app.state.borrow().changed() && !self.shows("Needed by SEARCHRES.")
         })
         .await;
     }

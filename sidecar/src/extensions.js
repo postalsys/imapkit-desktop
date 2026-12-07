@@ -572,6 +572,6 @@ export function extensionsView(selected, help = {}) {
  * @return {String|null}
  */
 function noteOf(loadedBy, conflictsWith) {
-    const lines = [loadedBy && `Loaded by ${loadedBy}.`, conflictsWith && `Can not run together with ${conflictsWith}, the server refuses to start.`];
+    const lines = [loadedBy && `Needed by ${loadedBy}.`, conflictsWith && `Can not run together with ${conflictsWith}, the server refuses to start.`];
     return lines.filter(Boolean).join(' ') || null;
 }

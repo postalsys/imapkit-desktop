@@ -150,11 +150,11 @@ final class UITest {
         }
         searchres.state = .on
         if let action = searchres.action { NSApp.sendAction(action, to: searchres.target, from: searchres) }
-        await wait("SEARCHRES loads ESEARCH") { text(in: window.contentView!).contains { $0.contains("Loaded by SEARCHRES.") } }
+        await wait("SEARCHRES loads ESEARCH") { text(in: window.contentView!).contains { $0.contains("Needed by SEARCHRES.") } }
         check(app.state.changed, "a changed extension shows the restart bar")
         await shot(window, "mac-light-extensions-changed")
         app.discardChanges()
-        await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Loaded by SEARCHRES.") } }
+        await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Needed by SEARCHRES.") } }
     }
 
     /// Accounts: the list, Add through its sheet with a refused name first, Discard

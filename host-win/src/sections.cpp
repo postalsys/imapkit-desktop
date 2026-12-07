@@ -482,7 +482,7 @@ private:
     // changes when the catalog's groups or extensions change, so the rows are made again
     int extensionsShape_ = 0;
 
-    // the description of an extension: what it does, then the sidecar's note (Loaded by X., or why it can not run)
+    // the description of an extension: what it does, then the sidecar's note (Needed by X., or why it can not run)
     static std::wstring ExtensionWords(const json& info) {
         std::wstring note = JsonText(info, "note");
         return JsonText(info, "summary") + (note.empty() ? L"" : L"\r\n" + note);

@@ -146,12 +146,12 @@ function ExtensionsSteps {
     $searchres = ButtonNamed (Section) 'SEARCHRES'
     if (-not $searchres) { Check $false 'SEARCHRES has a switch'; return }
     ClickWindow $searchres
-    Check ([bool](WaitFor { HasText 'Loaded by SEARCHRES.' } 10)) 'SEARCHRES loads ESEARCH'
+    Check ([bool](WaitFor { HasText 'Needed by SEARCHRES.' } 10)) 'SEARCHRES loads ESEARCH'
     Check (BarShown) 'a changed extension shows the restart bar'
     MouseAway
     [void](Shot 'win-light-extensions-changed')
     ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
-    Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'Loaded by SEARCHRES.') } 10)) 'Discard drops the change'
+    Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'Needed by SEARCHRES.') } 10)) 'Discard drops the change'
     if ($search) { SetText $search '' }
 }
 

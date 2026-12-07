@@ -52,7 +52,7 @@ describe('the extension catalog', () => {
     it('writes the note under an extension and its search text', () => {
         const view = extensionsView(['QRESYNC', 'LITERALPLUS', 'LITERALMINUS'], help);
         const find = name => view.groups.flatMap(group => group.extensions).find(extension => extension.name === name);
-        assert.equal(find('CONDSTORE').note, 'Loaded by QRESYNC.');
+        assert.equal(find('CONDSTORE').note, 'Needed by QRESYNC.');
         assert.equal(find('LITERALPLUS').note, 'Can not run together with LITERALMINUS, the server refuses to start.');
         assert.equal(find('IDLE').note, null);
         const utf8 = find('UTF8-ACCEPT');
