@@ -141,7 +141,8 @@ row.conflict .subtitle {
     background-color: var(--sidebar-bg-color);
 }
 
-/* The Structure editor: the type chips, the size bars on their track, the indent guides, the fold arrows */
+/* The Structure editor: the type chips, the size bars on their track, the indent guides, the fold chevrons (12 px
+   in a 16 px column) */
 .structure .structure-chip {
     border-radius: 3px;
 }
@@ -162,9 +163,13 @@ row.conflict .subtitle {
 }
 
 .structure .structure-fold {
-    min-width: 20px;
-    min-height: 20px;
+    min-width: 16px;
+    min-height: 16px;
     padding: 0;
+}
+
+.structure .structure-fold image {
+    -gtk-icon-size: 12px;
 }
 
 .structure-outline row {
@@ -175,16 +180,6 @@ row.conflict .subtitle {
 /* NIL in the Envelope, in the NIL color of Wire (the editor's colors set it) */
 .structure .structure-nil {
     font-size: 0.9em;
-}
-
-/* A decoded picture on a checkerboard, so transparency shows */
-.structure .checkerboard {
-    background-color: #ffffff;
-    background-image:
-        linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%),
-        linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%);
-    background-size: 16px 16px;
-    background-position: 0 0, 8px 8px;
 }
 
 /* The attachment of the part selected in Structure */

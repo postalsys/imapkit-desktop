@@ -4,6 +4,8 @@
 //! BODYSTRUCTURE of Wire mode laid out from the sidecar's `list`, one part per block, with its inlay hints and where
 //! each part starts and ends. Nothing here parses IMAP: the sidecar sends the structure as data.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::forms::plural;
@@ -484,32 +486,54 @@ fn leaf_hints(kind: TypeColor, message: bool) -> Vec<&'static str> {
 
 /// Lays out the BODYSTRUCTURE `list`, one part per block: a multipart opens, its parts follow indented, and its
 /// subtype and extension data close it; a leaf part is one line (an embedded message holds its body as a block)
-pub fn wire_doc(list: &Value, parts: &[Part], with_hints: bool) -> WireDoc {
+pub fn wire_doc(list: &Value, parts: &[Part], with_hints: bool, folded: &HashSet<usize>) -> WireDoc {
     let mut doc = WireDoc::default();
     let mut path = Vec::new();
-    wire_part(&mut doc, list, parts, &mut path, 0, with_hints);
+    let wiring = Wiring {
+        parts,
+        with_hints,
+        folded,
+    };
+    wire_part(&mut doc, list, &wiring, &mut path, 0);
     doc
 }
 
-fn wire_part(doc: &mut WireDoc, list: &Value, parts: &[Part], path: &mut Vec<usize>, indent: usize, with_hints: bool) {
+/// What Wire lays out with: the parts, the hints or not, the parts folded (their parts show as "…")
+struct Wiring<'a> {
+    parts: &'a [Part],
+    with_hints: bool,
+    folded: &'a HashSet<usize>,
+}
+
+/// The mark of a folded part's parts, a hint so a copy leaves it out
+const FOLDED: &str = "\u{2026}";
+
+fn wire_part(doc: &mut WireDoc, list: &Value, wiring: &Wiring, path: &mut Vec<usize>, indent: usize) {
+    let (parts, with_hints) = (wiring.parts, wiring.with_hints);
     let Some(items) = list.as_array() else {
         value(doc, list, Token::Plain);
         return;
     };
     let part = parts.iter().position(|part| part.list_path == *path);
+    let folded = part.is_some_and(|part| wiring.folded.contains(&part));
     let open = doc.chars;
     let line = doc.line;
     doc.push("(", Token::Bracket);
     let multipart = items.first().is_some_and(Value::is_array);
     if multipart {
         let count = items.iter().take_while(|item| item.is_array()).count();
-        for (at, child) in items[..count].iter().enumerate() {
+        if folded {
+            doc.push(FOLDED, Token::Hint);
+            doc.push(" ", Token::Plain);
+        } else {
+            for (at, child) in items[..count].iter().enumerate() {
+                doc.newline(indent + 2);
+                path.push(at);
+                wire_part(doc, child, wiring, path, indent + 2);
+                path.pop();
+            }
             doc.newline(indent + 2);
-            path.push(at);
-            wire_part(doc, child, parts, path, indent + 2, with_hints);
-            path.pop();
         }
-        doc.newline(indent + 2);
         let subtype = TypeColor::Multipart;
         for (at, item) in items[count..].iter().enumerate() {
             if at > 0 {
@@ -547,11 +571,15 @@ fn wire_part(doc: &mut WireDoc, list: &Value, parts: &[Part], path: &mut Vec<usi
                 // a NIL parameter list is named too, so every positional NIL has its hint
                 doc.hint(hints::PARAMS, with_hints);
             }
+            if message && at == 8 && folded {
+                doc.push(FOLDED, Token::Hint);
+                continue;
+            }
             if message && at == 8 {
                 // the body of the embedded message, as a block of its own
                 path.push(8);
                 doc.newline(indent + 2);
-                wire_part(doc, item, parts, path, indent + 2, with_hints);
+                wire_part(doc, item, wiring, path, indent + 2);
                 path.pop();
                 doc.newline(indent + 2);
                 continue;
@@ -620,7 +648,7 @@ mod tests {
         for (name, structure) in fixtures() {
             let parts = parts(&structure);
             let list = structure.get("list").cloned().unwrap_or(Value::Null);
-            let plain = wire_doc(&list, &parts, true);
+            let plain = wire_doc(&list, &parts, true, &HashSet::new());
             assert_eq!(
                 plain.parts.len(),
                 parts.len(),
@@ -688,7 +716,7 @@ mod tests {
     fn wire_lays_out_a_part_per_block_with_hints() {
         let structure = sample();
         let parts = parts(&structure);
-        let doc = wire_doc(&structure["list"], &parts, true);
+        let doc = wire_doc(&structure["list"], &parts, true, &HashSet::new());
         let text = doc.text();
         assert!(text.starts_with("(\n  (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") id: NIL description: NIL"));
         assert!(text.contains("size: 15 lines: 1 md5: NIL"));
@@ -705,22 +733,37 @@ mod tests {
         // a hint is held to its value and a string is one unit: no break opportunity inside either
         assert!(shown.contains("size: \u{2060}15"));
         assert!(shown.contains("\"\u{2060}u\u{2060}t\u{2060}f\u{2060}-\u{2060}8\u{2060}\""));
-        assert!(!wire_doc(&structure["list"], &parts, false).text().contains("size:"));
+        assert!(
+            !wire_doc(&structure["list"], &parts, false, &HashSet::new())
+                .text()
+                .contains("size:")
+        );
     }
 
     #[test]
     fn wire_names_a_nil_parameter_list() {
         let leaf = serde_json::json!(["TEXT", "PLAIN", null, null, null, "7BIT", 3, 1]);
         assert!(
-            wire_doc(&leaf, &[], true)
+            wire_doc(&leaf, &[], true, &HashSet::new())
                 .text()
                 .starts_with("(\"TEXT\" \"PLAIN\" params: NIL id: NIL")
         );
         let multipart = serde_json::json!([["TEXT", "PLAIN", null, null, null, "7BIT", 3, 1], "MIXED", null]);
         assert!(
-            wire_doc(&multipart, &[], true)
+            wire_doc(&multipart, &[], true, &HashSet::new())
                 .text()
                 .contains("\"MIXED\" params: NIL)")
         );
+    }
+
+    #[test]
+    fn wire_folds_a_part_to_one_line() {
+        let structure = sample();
+        let parts = parts(&structure);
+        let doc = wire_doc(&structure["list"], &parts, false, &HashSet::from([0]));
+        assert_eq!(doc.text(), "(\u{2026} \"MIXED\" (\"BOUNDARY\" \"m\") NIL NIL NIL)");
+        // the folded parts leave Wire, and a copy leaves the mark out
+        assert_eq!(doc.parts.len(), 1);
+        assert!(!doc.plain().contains('\u{2026}'));
     }
 }
