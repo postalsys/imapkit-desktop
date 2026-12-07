@@ -28,7 +28,7 @@ constexpr int kCommandBase = 1000;
 constexpr int kSectionBase = 2000;
 constexpr int IDM_NEXT_PANE = 2100;
 // Messages' View items the tables leave to the shells: Show structure and Show source (Ctrl+U is Mark as unread on
-// Windows, as in Outlook, so Source takes Ctrl+Alt+U)
+// Windows, as in Outlook, and Ctrl+Alt is AltGr on many layouts, so Source takes Ctrl+Shift+S)
 constexpr int IDM_SHOW_STRUCTURE = 2101;
 constexpr int IDM_SHOW_SOURCE = 2102;
 constexpr int IDM_TRAY_OPEN = 2101;
@@ -634,7 +634,7 @@ void FillMenu(HMENU popup, gen::Menu which) {
         InsertMenuItemW(target, static_cast<UINT>(GetMenuItemCount(target)), TRUE, &item);
         if (info.id == gen::Command::FocusMessage) {
             AppendMenuW(target, MF_STRING, IDM_SHOW_STRUCTURE, AccessKey(L"Show structure", used[target], reserved).append(L"\tCtrl+Shift+U").c_str());
-            AppendMenuW(target, MF_STRING, IDM_SHOW_SOURCE, AccessKey(L"Show source", used[target], reserved).append(L"\tCtrl+Alt+U").c_str());
+            AppendMenuW(target, MF_STRING, IDM_SHOW_SOURCE, AccessKey(L"Show source", used[target], reserved).append(L"\tCtrl+Shift+S").c_str());
         }
     }
 }
@@ -674,7 +674,7 @@ HACCEL BuildKeys() {
     keys.push_back({FVIRTKEY, VK_F6, IDM_NEXT_PANE});
     keys.push_back({FVIRTKEY | FSHIFT, VK_F6, IDM_NEXT_PANE});
     keys.push_back({FVIRTKEY | FCONTROL | FSHIFT, 'U', IDM_SHOW_STRUCTURE});
-    keys.push_back({FVIRTKEY | FCONTROL | FALT, 'U', IDM_SHOW_SOURCE});
+    keys.push_back({FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_SHOW_SOURCE});
     keys.push_back({FVIRTKEY | FCONTROL | FSHIFT, VK_RETURN, static_cast<WORD>(CommandId(gen::Command::FocusMessage))});
     return CreateAcceleratorTableW(keys.data(), static_cast<int>(keys.size()));
 }

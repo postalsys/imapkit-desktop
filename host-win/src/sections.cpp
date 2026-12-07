@@ -592,7 +592,7 @@ private:
         group.accessory.push_back(Button(gen::words::Add, [this] { EditAccount(-1); }));
         view_.Ask("accounts", json::object(), [this](const json& result) { view_.cache["accounts"] = result; });
         List(
-            group, [this] { return Items("users").dump() + view_.cache.value("accounts", json()).dump(); },
+            group, [this] { return Items("users").dump() + view_.cache.value("accounts", json()).dump() + TheState().config.value("users", json()).dump(); },
             L"No test accounts. Add one, clients need it to log in.",
             [this](Group& g) {
                 json users = Items("users");
@@ -612,9 +612,22 @@ private:
                     if (i == 0) {
                         detail += kDot + std::wstring(gen::words::DefaultAccount);
                     }
+                    // an account only the unsaved settings have comes with the restart
+                    if (!SavedAccount(name)) {
+                        detail += kDot + std::wstring(L"after the restart");
+                    }
                     Item(g, name, detail, {edit, remove});
                 }
             });
+    }
+
+    // whether an account is in the saved settings (the server has it), not only in the draft
+    static bool SavedAccount(const std::wstring& name) {
+        const json* saved = JsonAt(TheState().config, "users");
+        if (!saved || !saved->is_array()) {
+            return false;
+        }
+        return std::any_of(saved->begin(), saved->end(), [&](const json& user) { return JsonText(user, "username") == name; });
     }
 
     void RemoveItem(const std::string& key, int index) {

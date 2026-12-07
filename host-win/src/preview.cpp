@@ -38,7 +38,7 @@ std::wstring UserDataFolder() {
 // the reader's default look for a document of the sidecar: Segoe UI and margins like the header's, put right after
 // the Content-Security-Policy, so the message's own styles come later and win. A document without the policy is
 // returned as it is (the policy has to stay the first thing in the head)
-std::wstring ReaderDocument(const std::wstring& html, bool dark) {
+std::wstring ReaderDocument(const std::wstring& html, bool dark, bool remoteImages) {
     size_t policy = html.find(L"http-equiv=\"Content-Security-Policy\"");
     size_t end = policy == std::wstring::npos ? std::wstring::npos : html.find(L'>', policy);
     if (end == std::wstring::npos) {
@@ -52,8 +52,21 @@ std::wstring ReaderDocument(const std::wstring& html, bool dark) {
         COLORREF card = look::Color(look::Role::Card);
         swprintf_s(pane, L"html:root,html:root>body{background:#%02x%02x%02x!important}", GetRValue(card), GetGValue(card), GetBValue(card));
     }
+    // a picture from the network that is blocked: a box its size (64 by 64 without one) with a 1 pixel edge and its
+    // alt text, as on the Mac and Linux. The alt text lies over the broken picture mark Chromium draws, on the page's
+    // color
+    std::wstring blocked;
+    if (!remoteImages) {
+        COLORREF card = look::Color(look::Role::Card);
+        wchar_t cover[80] = L"";
+        swprintf_s(cover, L"background:#%02x%02x%02x;", GetRValue(card), GetGValue(card), GetBValue(card));
+        blocked = L"img[src^=\"http\"]{display:inline-block;position:relative;box-sizing:border-box;min-width:64px;min-height:64px;"
+                  L"border:1px solid rgba(128,128,128,.6);overflow:hidden;vertical-align:top}"
+                  L"img[src^=\"http\"]::before{content:attr(alt);position:absolute;inset:0;padding:4px 3px;font-size:14px;" +
+                  std::wstring(cover) + L"}";
+    }
     return html.substr(0, end + 1) +
-           L"<style>" + std::wstring(pane) + L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
+           L"<style>" + std::wstring(pane) + blocked + L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
            L"pre[style*=\"Courier New\"]{font-family:\"Cascadia Mono\",Consolas,monospace!important;font-size:12px!important}</style>" +
            html.substr(end + 1);
 }
@@ -272,7 +285,7 @@ void Preview::Show(const std::wstring& html, bool remoteImages) {
             L"<!doctype html><html><body style=\"font:14px 'Segoe UI'\"><p>This message is too large to preview. Use <b>Source</b> to see it.</p></body></html>");
         return;
     }
-    view_->NavigateToString(ReaderDocument(html, dark_).c_str());
+    view_->NavigateToString(ReaderDocument(html, dark_, remoteImages_).c_str());
 }
 
 void Preview::Clear() {
