@@ -3,7 +3,6 @@
 //! quits: the sidecar's input is closed, which stops the servers and saves the mailboxes, and the app waits for it.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -13,9 +12,9 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 
 use crate::generated::{COMMANDS, Command, Menu, SECTIONS, words};
-use crate::keys::{ActionKind, accel, action_of, command_for_value, detailed_action, info, section_id};
-use crate::sidecar::{Reply, Sidecar};
-use crate::state::{AppState, Appearance, ServerState};
+use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
+use crate::sidecar::Sidecar;
+use crate::state::{AppState, Appearance, Counts, Preferences, ServerState};
 use crate::window::MainWindow;
 
 pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
@@ -51,7 +50,9 @@ pub struct App {
     main: OnceCell<Rc<MainWindow>>,
     sidecar: OnceCell<Sidecar>,
     pub state: RefCell<AppState>,
-    sessions: RefCell<HashSet<String>>,
+    /// The server state and the appearance last applied to the actions and the style manager
+    shown_server: Cell<Option<ServerState>>,
+    shown_appearance: Cell<Option<Appearance>>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -65,7 +66,8 @@ impl App {
             main: OnceCell::new(),
             sidecar: OnceCell::new(),
             state: RefCell::default(),
-            sessions: RefCell::default(),
+            shown_server: Cell::new(None),
+            shown_appearance: Cell::new(None),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -107,7 +109,7 @@ impl App {
             _ => glib::Propagation::Proceed,
         });
         let _ = self.main.set(main);
-        self.refresh();
+        self.refresh_all();
         self.main().window.present();
         self.start_sidecar();
     }
@@ -148,14 +150,13 @@ impl App {
         });
         let _ = self.sidecar.set(sidecar.clone());
         self.state.borrow_mut().server = ServerState::Starting;
-        self.refresh();
+        self.refresh_status();
         let app = self.clone();
         glib::spawn_future_local(async move {
             match sidecar.call("hello", json!({})).await {
                 Ok(hello) => {
                     app.state.borrow_mut().hello(&hello);
-                    app.refresh();
-                    app.refresh_counts();
+                    app.refresh_all();
                     let ready = app.on_ready.take();
                     if let Some(ready) = ready {
                         ready();
@@ -171,102 +172,91 @@ impl App {
         match name {
             "status" => {
                 self.state.borrow_mut().apply_status(data);
-                self.refresh();
+                self.refresh_status();
             }
-            "session" => {
-                let Some(id) = data.get("id").and_then(Value::as_str) else {
-                    return;
-                };
-                {
-                    let mut sessions = self.sessions.borrow_mut();
-                    if data.get("type").and_then(Value::as_str) == Some("close") {
-                        sessions.remove(id);
-                    } else {
-                        sessions.insert(id.to_string());
-                    }
-                }
-                self.set_open_sessions();
+            "counts" => {
+                self.state.borrow_mut().counts = Counts::from_value(data);
+                self.refresh_counts();
             }
-            "store" => self.refresh_counts(),
             _ => {}
         }
     }
 
-    fn set_open_sessions(&self) {
-        let open = self.sessions.borrow().len();
-        if self.state.borrow().open_sessions != open {
-            self.state.borrow_mut().open_sessions = open;
-            self.refresh();
-        }
+    fn refresh_all(&self) {
+        self.refresh_status();
+        self.refresh_counts();
+        self.refresh_preferences();
     }
 
-    /// The counts of the sidebar: unread mail in the Outbox, open sessions
-    fn refresh_counts(self: &Rc<Self>) {
-        let Some(sidecar) = self.sidecar.get() else { return };
-        let weak = Rc::downgrade(self);
-        sidecar.send("outboxStatus", json!({}), move |reply| {
-            if let (Some(app), Ok(outbox)) = (weak.upgrade(), reply) {
-                let unread = outbox.get("unseen").and_then(Value::as_u64).unwrap_or(0);
-                if app.state.borrow().outbox_unread != unread {
-                    app.state.borrow_mut().outbox_unread = unread;
-                    app.refresh();
-                }
+    /// Shows the server's state; when it changed, Start, Restart and Stop follow it: each is enabled for the state it
+    /// needs, the menu hides the disabled ones, and the enabled one has the key (Start and Restart share Ctrl+R)
+    fn refresh_status(&self) {
+        let server = {
+            let state = self.state.borrow();
+            if let Some(main) = self.main.get() {
+                main.update_status(&state);
             }
-        });
-        let weak = Rc::downgrade(self);
-        sidecar.send("sessions", json!({}), move |reply| {
-            if let (Some(app), Ok(Value::Array(list))) = (weak.upgrade(), reply) {
-                *app.sessions.borrow_mut() = list
-                    .iter()
-                    .filter_map(|session| session.get("id").and_then(Value::as_str).map(str::to_string))
-                    .collect();
-                app.set_open_sessions();
-            }
-        });
-    }
-
-    /// Shows the state everywhere: the window, the actions of the menu and the appearance
-    fn refresh(&self) {
-        let state = self.state.borrow().clone();
-        if let Some(main) = self.main.get() {
-            main.update(&state);
+            state.server
+        };
+        if self.shown_server.replace(Some(server)) == Some(server) {
+            return;
         }
         for info in COMMANDS {
-            let (name, kind) = action_of(info);
-            let Some(action) = self
-                .application
-                .lookup_action(&name)
-                .and_downcast::<gio::SimpleAction>()
-            else {
-                continue;
-            };
-            // Start, Restart and Stop are enabled for the state they need; the menu hides the disabled ones, and the
-            // enabled one has the key (Start and Restart share Ctrl+R)
-            let enabled = match info.needs {
-                Some("stopped") => state.server != ServerState::Running && state.server != ServerState::Starting,
-                Some("running") => state.server == ServerState::Running,
+            let Some(needs) = info.needs else { continue };
+            let enabled = match needs {
+                "stopped" => server != ServerState::Running && server != ServerState::Starting,
+                "running" => server == ServerState::Running,
                 _ => true,
             };
-            if info.needs.is_some() {
+            if let Some(action) = self
+                .application
+                .lookup_action(&action_of(info).0)
+                .and_downcast::<gio::SimpleAction>()
+            {
                 action.set_enabled(enabled);
-                let accels: Vec<String> = info.key.iter().filter(|_| enabled).map(accel).collect();
-                let accels: Vec<&str> = accels.iter().map(String::as_str).collect();
-                self.application.set_accels_for_action(&detailed_action(info), &accels);
             }
+            let accels: Vec<String> = info.key.iter().filter(|_| enabled).map(accel).collect();
+            let accels: Vec<&str> = accels.iter().map(String::as_str).collect();
+            self.application.set_accels_for_action(&detailed_action(info), &accels);
+        }
+    }
+
+    /// The counts after the sections
+    fn refresh_counts(&self) {
+        if let Some(main) = self.main.get() {
+            main.update_counts(&self.state.borrow().counts);
+        }
+    }
+
+    /// The ticks of the menu and, when it changed, the appearance
+    fn refresh_preferences(&self) {
+        let preferences = self.state.borrow().preferences;
+        for info in COMMANDS {
+            let (name, kind) = action_of(info);
             let value = info
                 .check_preference
-                .and_then(|preference| state.preferences.text(preference));
-            match (kind, value) {
-                (ActionKind::Toggle, Some(value)) => action.set_state(&(value == "true").to_variant()),
-                (ActionKind::Radio(_), Some(value)) => action.set_state(&value.to_variant()),
-                _ => {}
+                .and_then(|preference| preferences.text(preference));
+            let (Some(action), Some(value)) = (
+                self.application
+                    .lookup_action(&name)
+                    .and_downcast::<gio::SimpleAction>(),
+                value,
+            ) else {
+                continue;
+            };
+            match kind {
+                ActionKind::Toggle => action.set_state(&(value == "true").to_variant()),
+                ActionKind::Radio(_) => action.set_state(&value.to_variant()),
+                ActionKind::Plain => {}
             }
         }
-        adw::StyleManager::default().set_color_scheme(match state.preferences.appearance {
-            Appearance::System => adw::ColorScheme::Default,
-            Appearance::Light => adw::ColorScheme::ForceLight,
-            Appearance::Dark => adw::ColorScheme::ForceDark,
-        });
+        if self.shown_appearance.replace(Some(preferences.appearance)) != Some(preferences.appearance) {
+            adw::StyleManager::default().set_color_scheme(match preferences.appearance {
+                Appearance::System => adw::ColorScheme::Default,
+                Appearance::Light => adw::ColorScheme::ForceLight,
+                Appearance::Dark => adw::ColorScheme::ForceDark,
+            });
+        }
     }
 
     /// The actions of the commands and the sections, with their keys
@@ -280,33 +270,27 @@ impl App {
             }
             let weak = Rc::downgrade(self);
             let action = match kind {
-                ActionKind::Plain => {
-                    let action = gio::SimpleAction::new(&name, None);
-                    let command = info.id;
-                    action.connect_activate(move |_, _| {
-                        if let Some(app) = weak.upgrade() {
-                            app.run(command);
-                        }
-                    });
-                    action
-                }
-                ActionKind::Toggle => {
-                    let action = gio::SimpleAction::new_stateful(&name, None, &false.to_variant());
-                    let command = info.id;
-                    action.connect_activate(move |_, _| {
-                        if let Some(app) = weak.upgrade() {
-                            app.run(command);
-                        }
-                    });
-                    action
-                }
+                // a value of a preference: the menu's switcher gives the value, which goes to the sidecar as it is
                 ActionKind::Radio(value) => {
                     let action =
                         gio::SimpleAction::new_stateful(&name, Some(glib::VariantTy::STRING), &value.to_variant());
-                    let action_name = name.clone();
+                    let preference = info.check_preference.unwrap_or_default();
                     action.connect_activate(move |_, parameter| {
-                        let value = parameter.and_then(|p| p.str()).unwrap_or("");
-                        if let (Some(app), Some(command)) = (weak.upgrade(), command_for_value(&action_name, value)) {
+                        if let (Some(app), Some(value)) = (weak.upgrade(), parameter.and_then(|p| p.str())) {
+                            app.set_preferences(json!({ preference: value }));
+                        }
+                    });
+                    action
+                }
+                kind => {
+                    let action = if kind == ActionKind::Toggle {
+                        gio::SimpleAction::new_stateful(&name, None, &false.to_variant())
+                    } else {
+                        gio::SimpleAction::new(&name, None)
+                    };
+                    let command = info.id;
+                    action.connect_activate(move |_, _| {
+                        if let Some(app) = weak.upgrade() {
                             app.run(command);
                         }
                     });
@@ -325,15 +309,15 @@ impl App {
         let action = gio::SimpleAction::new("section", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         action.connect_activate(move |_, parameter| {
-            let id = parameter.and_then(|p| p.str()).unwrap_or("");
-            if let (Some(app), Some(info)) = (weak.upgrade(), SECTIONS.iter().find(|s| section_id(s.id) == id)) {
+            let name = parameter.and_then(|p| p.str()).unwrap_or("");
+            if let (Some(app), Some(info)) = (weak.upgrade(), SECTIONS.iter().find(|s| s.name == name)) {
                 app.main().select(info.id);
             }
         });
         application.add_action(&action);
         for info in SECTIONS {
             if let Some(key) = &info.key {
-                application.set_accels_for_action(&format!("app.section::{}", section_id(info.id)), &[&accel(key)]);
+                application.set_accels_for_action(&format!("app.section::{}", info.name), &[&accel(key)]);
             }
         }
 
@@ -360,15 +344,18 @@ impl App {
     /// Every command of Linux, in one match: a command added to the table fails the build until it is handled here
     pub fn run(self: &Rc<Self>, command: Command) {
         match command {
-            Command::StartServer | Command::RestartServer => self.start_server(),
-            Command::StopServer => self.stop_server(),
+            Command::StartServer | Command::RestartServer => self.server_call("start"),
+            Command::StopServer => self.server_call("stop"),
             Command::ImportMailboxes => self.import_mailboxes(),
             Command::ExportMailboxes => self.export_mailboxes(),
             Command::ResetMailboxes => self.reset_mailboxes(),
             Command::Quit => self.main().window.close(),
-            Command::AppearanceSystem => self.set_preferences(json!({ "appearance": "system" })),
-            Command::AppearanceLight => self.set_preferences(json!({ "appearance": "light" })),
-            Command::AppearanceDark => self.set_preferences(json!({ "appearance": "dark" })),
+            Command::AppearanceSystem | Command::AppearanceLight | Command::AppearanceDark => {
+                let info = info(command);
+                if let (Some(preference), Some(value)) = (info.check_preference, info.check_value) {
+                    self.set_preferences(json!({ preference: value }));
+                }
+            }
             Command::MessagesAsSent => {
                 let on = self.state.borrow().preferences.messages_as_sent;
                 self.set_preferences(json!({ "messagesAsSent": !on }));
@@ -384,43 +371,29 @@ impl App {
         let weak = Rc::downgrade(self);
         sidecar.send("setPreferences", changes, move |reply| {
             if let (Some(app), Ok(preferences)) = (weak.upgrade(), reply) {
-                app.state.borrow_mut().preferences = crate::state::Preferences::from_value(&preferences);
-                app.refresh();
+                app.state.borrow_mut().preferences = Preferences::from_value(&preferences);
+                app.refresh_preferences();
             }
         });
     }
 
-    fn start_server(self: &Rc<Self>) {
+    /// Starts or stops the server; its reply is the status, a failure shows as a failed start
+    fn server_call(self: &Rc<Self>, method: &'static str) {
         let Some(sidecar) = self.sidecar.get() else { return };
-        self.state.borrow_mut().server = ServerState::Starting;
-        self.refresh();
-        let weak = Rc::downgrade(self);
-        sidecar.send("start", json!({}), move |reply| {
-            if let Some(app) = weak.upgrade() {
-                app.server_reply(reply);
-            }
-        });
-    }
-
-    fn stop_server(self: &Rc<Self>) {
-        let Some(sidecar) = self.sidecar.get() else { return };
-        let weak = Rc::downgrade(self);
-        sidecar.send("stop", json!({}), move |reply| {
-            if let Some(app) = weak.upgrade() {
-                app.server_reply(reply);
-            }
-        });
-    }
-
-    fn server_reply(&self, reply: Reply) {
-        match reply {
-            Ok(status) => self.state.borrow_mut().apply_status(&status),
-            Err(error) => self
-                .state
-                .borrow_mut()
-                .apply_status(&json!({ "running": false, "error": error.message })),
+        if method == "start" {
+            self.state.borrow_mut().server = ServerState::Starting;
+            self.refresh_status();
         }
-        self.refresh();
+        let weak = Rc::downgrade(self);
+        sidecar.send(method, json!({}), move |reply| {
+            let Some(app) = weak.upgrade() else { return };
+            let status = match reply {
+                Ok(status) => status,
+                Err(error) => json!({ "state": "failed", "detail": error.message }),
+            };
+            app.state.borrow_mut().apply_status(&status);
+            app.refresh_status();
+        });
     }
 
     // File and Help
@@ -435,10 +408,25 @@ impl App {
         filters
     }
 
+    /// Asks before a change that cannot be undone: `verb` does it (in red), Cancel does nothing
+    fn confirm(&self, heading: &str, body: &str, verb: &str, on_ok: impl Fn() + 'static) {
+        let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+        dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
+        dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(None, move |_, response| {
+            if response == "ok" {
+                on_ok();
+            }
+        });
+        dialog.present(Some(&self.main().window));
+    }
+
     fn import_mailboxes(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::builder()
-            .title("Import mailboxes")
-            .accept_label("Import")
+            .title(words::IMPORT_TITLE.trim_end_matches('?'))
+            .accept_label(words::IMPORT_ACTION)
             .filters(&Self::json_filter())
             .modal(true)
             .build();
@@ -447,21 +435,19 @@ impl App {
             let Some(path) = file.ok().and_then(|file| file.path()) else {
                 return;
             };
-            let confirm = adw::AlertDialog::new(
-                Some("Replace every mailbox?"),
-                Some("The mailboxes in the file replace the ones of the first test account. Connected clients are disconnected."),
+            let target = app.clone();
+            app.confirm(
+                words::IMPORT_TITLE,
+                &words::IMPORT_TEXT.replace("{account}", "the first test account"),
+                words::IMPORT_ACTION,
+                move || {
+                    target.request(
+                        "importStorage",
+                        json!({ "file": path }),
+                        "Could not import the mailboxes",
+                    )
+                },
             );
-            confirm.add_responses(&[("cancel", "Cancel"), ("replace", "Replace")]);
-            confirm.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
-            confirm.set_default_response(Some("cancel"));
-            confirm.set_close_response("cancel");
-            let app2 = app.clone();
-            confirm.connect_response(None, move |_, response| {
-                if response == "replace" {
-                    app2.request("importStorage", json!({ "file": path }), "Could not import the mailboxes");
-                }
-            });
-            confirm.present(Some(&app.main().window));
         });
     }
 
@@ -486,21 +472,10 @@ impl App {
     }
 
     fn reset_mailboxes(self: &Rc<Self>) {
-        let confirm = adw::AlertDialog::new(
-            Some("Reset mailboxes?"),
-            Some("Every message and folder is removed and the default mailboxes come back."),
-        );
-        confirm.add_responses(&[("cancel", "Cancel"), ("reset", "Reset")]);
-        confirm.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
-        confirm.set_default_response(Some("cancel"));
-        confirm.set_close_response("cancel");
         let app = self.clone();
-        confirm.connect_response(None, move |_, response| {
-            if response == "reset" {
-                app.request("reset", json!({}), "Could not reset the mailboxes");
-            }
+        self.confirm(words::RESET_TITLE, words::RESET_TEXT, words::RESET_ACTION, move || {
+            app.request("reset", json!({}), "Could not reset the mailboxes")
         });
-        confirm.present(Some(&self.main().window));
     }
 
     /// Calls a method of the sidecar and shows its error, if it fails, under `heading`
@@ -509,13 +484,13 @@ impl App {
         let weak = Rc::downgrade(self);
         sidecar.send(method, params, move |reply| {
             if let (Some(app), Err(error)) = (weak.upgrade(), reply) {
-                app.alert(heading, &error.message);
+                app.alert(heading, Some(&error.message));
             }
         });
     }
 
-    fn alert(&self, heading: &str, body: &str) {
-        let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    fn alert(&self, heading: &str, body: Option<&str>) {
+        let dialog = adw::AlertDialog::new(Some(heading), body);
         dialog.add_response("close", "Close");
         dialog.present(Some(&self.main().window));
     }
@@ -528,42 +503,32 @@ impl App {
             let update = match reply {
                 Ok(update) => update,
                 Err(error) => {
-                    app.alert("Could not check for updates", &error.message);
+                    app.alert(&words::UPDATE_FAILED.replace("{error}", &error.message), None);
                     return;
                 }
             };
             let text = |key: &str| update.get(key).and_then(Value::as_str).map(str::to_string);
             let current = text("current").unwrap_or_default();
             let newer = update.get("newer").and_then(Value::as_bool).unwrap_or(false);
-            match (newer, text("latest")) {
-                (true, Some(latest)) => {
-                    let dialog = adw::AlertDialog::new(
-                        Some("An update is available"),
-                        Some(&format!(
-                            "{} {latest} is available, you have {current}.",
-                            words::APP_NAME
-                        )),
-                    );
-                    dialog.add_responses(&[("later", "Later"), ("download", "Download")]);
-                    dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
-                    dialog.set_default_response(Some("download"));
-                    dialog.set_close_response("later");
-                    let link = text("download").or_else(|| text("url"));
-                    let window = app.main().window.clone();
-                    dialog.connect_response(None, move |_, response| {
-                        if response == "download"
-                            && let Some(link) = &link
-                        {
-                            gtk::UriLauncher::new(link).launch(Some(&window), gio::Cancellable::NONE, |_| {});
-                        }
-                    });
-                    dialog.present(Some(&app.main().window));
+            let (true, Some(latest), Some(link)) = (newer, text("latest"), text("download")) else {
+                app.alert(&words::UPDATE_LATEST.replace("{current}", &current), None);
+                return;
+            };
+            let heading = words::UPDATE_AVAILABLE
+                .replace("{latest}", &latest)
+                .replace("{current}", &current);
+            let dialog = adw::AlertDialog::new(Some(&heading), None);
+            dialog.add_responses(&[("later", words::LATER), ("download", words::DOWNLOAD)]);
+            dialog.set_response_appearance("download", adw::ResponseAppearance::Suggested);
+            dialog.set_default_response(Some("download"));
+            dialog.set_close_response("later");
+            let window = app.main().window.clone();
+            dialog.connect_response(None, move |_, response| {
+                if response == "download" {
+                    gtk::UriLauncher::new(&link).launch(Some(&window), gio::Cancellable::NONE, |_| {});
                 }
-                _ => app.alert(
-                    "No updates",
-                    &format!("{} {current} is the latest version.", words::APP_NAME),
-                ),
-            }
+            });
+            dialog.present(Some(&app.main().window));
         });
     }
 
@@ -582,7 +547,7 @@ impl App {
             }
             None => self.alert(
                 "Third-party notices",
-                "The notices are not part of this build. They come with the installed package.",
+                Some("The notices are not part of this build. They come with the installed package."),
             ),
         }
     }
@@ -601,7 +566,7 @@ impl App {
             .application_icon(APP_ID)
             .developer_name("Postal Systems OÜ")
             .version(version)
-            .comments("A mock IMAP and SMTP server for testing email clients, powered by ImapKit.")
+            .comments(words::ABOUT)
             .website("https://imapkit.com")
             .issue_url("https://github.com/postalsys/imapkit-desktop/issues")
             .license_type(gtk::License::MitX11)

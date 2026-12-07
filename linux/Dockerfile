@@ -12,10 +12,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-cantarell fonts-dejavu-core adwaita-icon-theme \
     && rm -rf /var/lib/apt/lists/*
 
-# a pinned stable Rust for every user of the image (the scripts run it as the caller's uid)
-ARG RUST_VERSION=1.100.1
+# the pinned Rust of rust-toolchain.toml, for every user of the image (the scripts run it as the caller's uid)
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/opt/node/bin:$PATH
-RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" \
+COPY rust-toolchain.toml /tmp/rust-toolchain.toml
+RUN version=$(sed -n 's/^channel = "\(.*\)"/\1/p' /tmp/rust-toolchain.toml) \
+    && curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$version" \
         --component clippy --component rustfmt \
     && chmod -R a+rwX /opt/rustup /opt/cargo
 

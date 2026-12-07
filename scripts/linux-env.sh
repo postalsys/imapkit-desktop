@@ -1,7 +1,12 @@
 # The Linux build container (linux/Dockerfile), sourced by the linux-*.sh scripts. LINUX_ARCH is arm64 (native on
-# Apple silicon) or amd64 (through emulation, slow); the first argument of a script sets it where it takes one.
+# Apple silicon) or amd64 (through emulation, slow); a first argument arm64 or amd64 of the script sets it and is
+# taken off the script's arguments.
 # LINUX_NATIVE=1 runs the commands here instead of in Docker, for CI jobs that already run in a debian:13 container
 # with the packages of the Dockerfile.
+if [ "${1:-}" = arm64 ] || [ "${1:-}" = amd64 ]; then
+    LINUX_ARCH=$1
+    shift
+fi
 LINUX_ARCH=${LINUX_ARCH:-arm64}
 case "$LINUX_ARCH" in
 arm64 | amd64) ;;

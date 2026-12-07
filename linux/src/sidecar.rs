@@ -44,20 +44,28 @@ type ExitHandler = Rc<dyn Fn(Option<i32>)>;
 #[derive(Default)]
 pub struct LineBuffer {
     pending: Vec<u8>,
+    /// How far `pending` is known to have no newline, so a long line is not searched again on every read
+    scanned: usize,
 }
 
 impl LineBuffer {
     pub fn push(&mut self, data: &[u8]) -> Vec<String> {
         self.pending.extend_from_slice(data);
         let mut lines = Vec::new();
-        while let Some(newline) = self.pending.iter().position(|&byte| byte == b'\n') {
-            let line: Vec<u8> = self.pending.drain(..=newline).collect();
-            let text = String::from_utf8_lossy(&line[..newline]);
+        let mut start = 0;
+        while let Some(offset) = self.pending[self.scanned..].iter().position(|&byte| byte == b'\n') {
+            let end = self.scanned + offset;
+            let text = String::from_utf8_lossy(&self.pending[start..end]);
             let text = text.trim_end_matches('\r');
             if !text.is_empty() {
                 lines.push(text.to_string());
             }
+            start = end + 1;
+            self.scanned = start;
         }
+        // what was read is cut once per read
+        self.pending.drain(..start);
+        self.scanned = self.pending.len();
         lines
     }
 }
@@ -72,29 +80,26 @@ pub enum Incoming {
 impl Incoming {
     /// Reads a line, None for one that is neither an event nor a reply
     pub fn parse(line: &str) -> Option<Incoming> {
-        let message: Value = serde_json::from_str(line).ok()?;
-        if let Some(event) = message.get("event").and_then(Value::as_str) {
-            let data = message.get("data").cloned().unwrap_or(Value::Null);
-            return Some(Incoming::Event(event.to_string(), data));
+        let mut message: Value = serde_json::from_str(line).ok()?;
+        let message = message.as_object_mut()?;
+        if let Some(Value::String(event)) = message.remove("event") {
+            return Some(Incoming::Event(event, message.remove("data").unwrap_or(Value::Null)));
         }
         let id = message.get("id")?.as_u64()?;
-        if let Some(error) = message.get("error") {
+        if let Some(mut error) = message.remove("error") {
+            let text = |error: &mut Value, key: &str| match error.as_object_mut()?.remove(key)? {
+                Value::String(text) => Some(text),
+                _ => None,
+            };
             return Some(Incoming::Reply(
                 id,
                 Err(SidecarError {
-                    message: error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Error")
-                        .to_string(),
-                    code: error.get("code").and_then(Value::as_str).map(str::to_string),
+                    message: text(&mut error, "message").unwrap_or_else(|| "Error".to_string()),
+                    code: text(&mut error, "code"),
                 }),
             ));
         }
-        Some(Incoming::Reply(
-            id,
-            Ok(message.get("result").cloned().unwrap_or(Value::Null)),
-        ))
+        Some(Incoming::Reply(id, Ok(message.remove("result").unwrap_or(Value::Null))))
     }
 }
 
@@ -133,7 +138,7 @@ impl Requests {
 
 /// What the reader thread hands to the window thread
 enum Received {
-    Line(String),
+    Lines(Vec<String>),
     Ended,
 }
 
@@ -180,10 +185,9 @@ impl Sidecar {
                 match output.read(&mut chunk) {
                     Ok(0) | Err(_) => break,
                     Ok(read) => {
-                        for line in lines.push(&chunk[..read]) {
-                            if sender.send_blocking(Received::Line(line)).is_err() {
-                                return;
-                            }
+                        let complete = lines.push(&chunk[..read]);
+                        if !complete.is_empty() && sender.send_blocking(Received::Lines(complete)).is_err() {
+                            return;
                         }
                     }
                 }
@@ -196,7 +200,11 @@ impl Sidecar {
                 let Some(inner) = weak.upgrade() else { return };
                 let sidecar = Sidecar(inner);
                 match received {
-                    Received::Line(line) => sidecar.receive(&line),
+                    Received::Lines(lines) => {
+                        for line in &lines {
+                            sidecar.receive(line);
+                        }
+                    }
                     Received::Ended => {
                         sidecar.ended().await;
                         return;
@@ -334,6 +342,15 @@ mod tests {
         let text = "{\"text\":\"\u{e9}\"}\n".as_bytes();
         assert!(buffer.push(&text[..10]).is_empty());
         assert_eq!(buffer.push(&text[10..]), vec!["{\"text\":\"\u{e9}\"}"]);
+        // a long line over many reads, then two lines in one
+        for _ in 0..100 {
+            assert!(buffer.push(b"xxxxxxxxxx").is_empty());
+        }
+        let lines = buffer.push(b"y\nz\nw");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].len(), 1001);
+        assert_eq!(lines[1], "z");
+        assert_eq!(buffer.push(b"\n"), vec!["w"]);
     }
 
     #[test]

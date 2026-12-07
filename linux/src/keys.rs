@@ -1,28 +1,6 @@
-//! The names GTK knows the commands and sections by: the actions of the commands, the accelerators of the table's
-//! keys, and the ids of the sections (those of shell/ui.toml).
+//! The names GTK knows the commands by: the actions of the commands and the accelerators of the table's keys.
 
-use crate::generated::{COMMANDS, Command, CommandInfo, Key, Section};
-
-/// `StartServer` as `start-server`, `MessagesAsSent` as `messages-as-sent`
-fn kebab(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('-');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The id of a section in shell/ui.toml: `overview`, `limits`, `smtp`
-pub fn section_id(section: Section) -> String {
-    format!("{section:?}").to_lowercase()
-}
+use crate::generated::{COMMANDS, Command, CommandInfo, Key};
 
 /// The accelerator of a key of the table: "mod" is Ctrl on Linux
 pub fn accel(key: &Key) -> String {
@@ -53,13 +31,15 @@ pub enum ActionKind {
     Radio(String),
 }
 
-/// The action of a command: its name (without `app.`) and kind. A command that ticks with a preference is the
-/// preference's stateful action, the others are named after the command
+/// The action of a command: its name (without `app.`) and kind. The values of a preference (the appearances) are
+/// one stateful action named after the preference, the other commands are named after their id in the table
+/// (`start-server`, `messages-as-sent`)
 pub fn action_of(info: &CommandInfo) -> (String, ActionKind) {
+    let named = || info.name.replace('_', "-");
     match (info.check_preference, info.check_value) {
-        (Some(preference), Some("true")) => (kebab(preference), ActionKind::Toggle),
-        (Some(preference), Some(value)) => (kebab(preference), ActionKind::Radio(value.to_string())),
-        _ => (kebab(&format!("{:?}", info.id)), ActionKind::Plain),
+        (Some(_), Some("true")) => (named(), ActionKind::Toggle),
+        (Some(preference), Some(value)) => (preference.to_string(), ActionKind::Radio(value.to_string())),
+        _ => (named(), ActionKind::Plain),
     }
 }
 
@@ -70,14 +50,6 @@ pub fn detailed_action(info: &CommandInfo) -> String {
         (name, ActionKind::Radio(value)) => format!("app.{name}::{value}"),
         (name, _) => format!("app.{name}"),
     }
-}
-
-/// The command of the table that a radio action's value stands for
-pub fn command_for_value(action: &str, value: &str) -> Option<Command> {
-    COMMANDS
-        .iter()
-        .find(|info| action_of(info) == (action.to_string(), ActionKind::Radio(value.to_string())))
-        .map(|info| info.id)
 }
 
 pub fn info(command: Command) -> &'static CommandInfo {
@@ -134,33 +106,10 @@ mod tests {
             ("messages-as-sent".to_string(), ActionKind::Toggle)
         );
         assert_eq!(detailed_action(info(Command::AppearanceDark)), "app.appearance::dark");
-        assert_eq!(command_for_value("appearance", "light"), Some(Command::AppearanceLight));
-        assert_eq!(command_for_value("appearance", "sepia"), None);
         // no two commands share an action, unless they are values of one radio action
         let mut seen = std::collections::HashSet::new();
         for info in COMMANDS {
             assert!(seen.insert(detailed_action(info)), "{:?}", info.id);
         }
-    }
-
-    #[test]
-    fn sections_have_the_ids_of_the_table() {
-        let ids: Vec<String> = SECTIONS.iter().map(|s| section_id(s.id)).collect();
-        assert_eq!(
-            ids,
-            [
-                "overview",
-                "accounts",
-                "extensions",
-                "limits",
-                "faults",
-                "smtp",
-                "oauth",
-                "rest",
-                "connections",
-                "messages",
-                "client"
-            ]
-        );
     }
 }

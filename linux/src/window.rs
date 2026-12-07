@@ -10,8 +10,8 @@ use gtk::{gio, pango};
 
 use crate::app::APPEARANCE_SWITCHER;
 use crate::generated::{COMMANDS, SECTIONS, Section, SectionInfo, group_title, words};
-use crate::keys::{ActionKind, action_of, section_id};
-use crate::state::{AppState, ServerState, count_text};
+use crate::keys::{ActionKind, action_of};
+use crate::state::{AppState, Counts, ServerState, count_text};
 
 /// The icon name of a section's icon of shell/icons (build.rs puts them in the resources as symbolic icons)
 pub fn icon_name(icon: &str) -> String {
@@ -80,9 +80,8 @@ impl StatusView {
             self.dot.remove_css_class(class);
         }
         self.dot.add_css_class(state.server.dot_class());
-        let detail = state.detail();
-        self.detail.set_label(&detail);
-        self.detail.set_tooltip_text(Some(&detail));
+        self.detail.set_label(&state.detail);
+        self.detail.set_tooltip_text(Some(&state.detail));
         let running = state.server == ServerState::Running;
         self.button.set_label(if running { words::STOP } else { words::START });
         if running {
@@ -98,7 +97,7 @@ impl StatusView {
 
 /// A section's row in the sidebar
 struct SectionRow {
-    section: Section,
+    info: &'static SectionInfo,
     row: gtk::ListBoxRow,
     count: gtk::Label,
 }
@@ -148,11 +147,7 @@ impl MainWindow {
         for info in SECTIONS {
             let (row, count) = section_row(info);
             list.append(&row);
-            rows.push(SectionRow {
-                section: info.id,
-                row,
-                count,
-            });
+            rows.push(SectionRow { info, row, count });
         }
         // a heading over the first section of each group
         list.set_header_func(|row, before| {
@@ -241,7 +236,7 @@ impl MainWindow {
 
     /// Shows a section and selects it in the sidebar; on a narrow window the section takes the window
     pub fn select(&self, section: Section) {
-        if let Some(row) = self.rows.iter().find(|row| row.section == section) {
+        if let Some(row) = self.rows.iter().find(|row| row.info.id == section) {
             self.list.select_row(Some(&row.row));
         }
         self.show(section);
@@ -275,19 +270,27 @@ impl MainWindow {
         }
     }
 
-    /// Shows the state of the app: the server's state and the counts after Connections and Messages
-    pub fn update(&self, state: &AppState) {
+    /// The count after a section, None when none shows
+    #[cfg(feature = "e2e")]
+    pub fn count_shown(&self, section: Section) -> Option<String> {
+        let row = self.rows.iter().find(|row| row.info.id == section)?;
+        row.count.is_visible().then(|| row.count.label().to_string())
+    }
+
+    /// Shows the server's state and the line under it
+    pub fn update_status(&self, state: &AppState) {
         self.status.update(state);
+    }
+
+    /// Shows the counts after the sections that have one (their `badge`), touching only the rows whose count changed
+    pub fn update_counts(&self, counts: &Counts) {
         for row in &self.rows {
-            let count = match row.section {
-                Section::Connections => count_text(state.open_sessions as u64),
-                Section::Messages => count_text(state.outbox_unread),
-                _ => None,
-            };
-            let title = SECTIONS
-                .iter()
-                .find(|info| info.id == row.section)
-                .map_or("", |info| info.title);
+            let Some(badge) = row.info.badge else { continue };
+            let count = count_text(counts.get(badge));
+            if row.count.is_visible() == count.is_some() && count.as_deref().is_none_or(|c| row.count.label() == c) {
+                continue;
+            }
+            let title = row.info.title;
             match count {
                 Some(count) => {
                     row.count.set_label(&count);
@@ -321,10 +324,7 @@ fn section_row(info: &SectionInfo) -> (gtk::ListBoxRow, gtk::Label) {
     line.append(&icon);
     line.append(&title);
     line.append(&count);
-    let row = gtk::ListBoxRow::builder()
-        .child(&line)
-        .name(section_id(info.id))
-        .build();
+    let row = gtk::ListBoxRow::builder().child(&line).name(info.name).build();
     row.update_property(&[gtk::accessible::Property::Label(info.title)]);
     (row, count)
 }

@@ -1,48 +1,49 @@
-//! What the window shows of the sidecar: the server's state, the preferences and the counts in the sidebar. The
-//! sidecar's replies and events update it; the app tells the window after every change.
+//! What the window shows of the sidecar: the server's state and the line under it, the preferences and the counts in
+//! the sidebar, all as the sidecar reports them. Its replies and events update it.
+
+use std::collections::HashMap;
 
 use serde_json::Value;
 
 use crate::generated::words;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ServerState {
-    NotStarted,
+    #[default]
+    Stopped,
     Starting,
     Running,
-    Stopped,
-    Failed(String),
+    Failed,
 }
 
 impl ServerState {
-    /// The state of a `status` reply or event
-    pub fn from_status(status: &Value) -> ServerState {
-        if let Some(error) = status.get("error").and_then(Value::as_str) {
-            return ServerState::Failed(error.to_string());
-        }
-        if status.get("running").and_then(Value::as_bool).unwrap_or(false) {
-            ServerState::Running
-        } else {
-            ServerState::Stopped
+    /// The `state` of a status: starting, running, stopped or failed
+    pub fn parse(state: &str) -> Option<ServerState> {
+        match state {
+            "starting" => Some(ServerState::Starting),
+            "running" => Some(ServerState::Running),
+            "stopped" => Some(ServerState::Stopped),
+            "failed" => Some(ServerState::Failed),
+            _ => None,
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            ServerState::NotStarted | ServerState::Stopped => words::STATE_STOPPED,
+            ServerState::Stopped => words::STATE_STOPPED,
             ServerState::Starting => words::STATE_STARTING,
             ServerState::Running => words::STATE_RUNNING,
-            ServerState::Failed(_) => words::STATE_FAILED,
+            ServerState::Failed => words::STATE_FAILED,
         }
     }
 
     /// The style class of the dot in front of the state
-    pub fn dot_class(&self) -> &'static str {
+    pub fn dot_class(self) -> &'static str {
         match self {
-            ServerState::NotStarted | ServerState::Stopped => "stopped",
+            ServerState::Stopped => "stopped",
             ServerState::Starting => "starting",
             ServerState::Running => "running",
-            ServerState::Failed(_) => "failed",
+            ServerState::Failed => "failed",
         }
     }
 }
@@ -104,27 +105,38 @@ impl Preferences {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct AppState {
-    pub server: ServerState,
-    pub status: Value,
-    pub preferences: Preferences,
-    pub version: String,
-    pub open_sessions: usize,
-    pub outbox_unread: u64,
+/// The counts of the sidebar by their names (`{ openSessions, outboxUnread }`), which the sections' `badge` names
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts(HashMap<String, u64>);
+
+impl Counts {
+    pub fn from_value(value: &Value) -> Counts {
+        Counts(
+            value
+                .as_object()
+                .map(|counts| {
+                    counts
+                        .iter()
+                        .filter_map(|(name, count)| Some((name.clone(), count.as_u64()?)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn get(&self, name: &str) -> u64 {
+        self.0.get(name).copied().unwrap_or(0)
+    }
 }
 
-impl Default for AppState {
-    fn default() -> AppState {
-        AppState {
-            server: ServerState::NotStarted,
-            status: Value::Null,
-            preferences: Preferences::default(),
-            version: String::new(),
-            open_sessions: 0,
-            outbox_unread: 0,
-        }
-    }
+#[derive(Debug, Default)]
+pub struct AppState {
+    pub server: ServerState,
+    /// The line under the state, as the sidecar says it
+    pub detail: String,
+    pub preferences: Preferences,
+    pub version: String,
+    pub counts: Counts,
 }
 
 impl AppState {
@@ -132,29 +144,19 @@ impl AppState {
     pub fn hello(&mut self, hello: &Value) {
         self.version = hello.get("version").and_then(Value::as_str).unwrap_or("").to_string();
         self.preferences = Preferences::from_value(hello.get("preferences").unwrap_or(&Value::Null));
+        self.counts = Counts::from_value(hello.get("counts").unwrap_or(&Value::Null));
         if let Some(status) = hello.get("status") {
             self.apply_status(status);
         }
     }
 
+    /// A status reply or event: its `state` and `detail`
     pub fn apply_status(&mut self, status: &Value) {
-        self.server = ServerState::from_status(status);
-        self.status = status.clone();
-    }
-
-    /// The line under the state, in every state so the block keeps its height: the error of a failed start, the
-    /// IMAP address while it runs, Not listening otherwise
-    pub fn detail(&self) -> String {
-        match &self.server {
-            ServerState::Failed(error) => error.clone(),
-            ServerState::Running => match self.status.get("imapPort").and_then(Value::as_u64) {
-                Some(port) => {
-                    let host = self.status.get("host").and_then(Value::as_str).unwrap_or("127.0.0.1");
-                    format!("IMAP {host}:{port}")
-                }
-                None => words::STATE_RUNNING.to_string(),
-            },
-            _ => words::STATE_NOT_LISTENING.to_string(),
+        if let Some(state) = status.get("state").and_then(Value::as_str).and_then(ServerState::parse) {
+            self.server = state;
+        }
+        if let Some(detail) = status.get("detail").and_then(Value::as_str) {
+            self.detail = detail.to_string();
         }
     }
 }
@@ -193,33 +195,42 @@ mod tests {
     }
 
     #[test]
-    fn the_state_follows_the_status() {
+    fn the_state_and_its_line_come_from_the_sidecar() {
         let mut state = AppState::default();
         assert_eq!(state.server.label(), words::STATE_STOPPED);
-        assert_eq!(state.detail(), words::STATE_NOT_LISTENING);
         state.hello(&json!({
             "version": "0.5.0",
             "preferences": { "appearance": "light" },
-            "status": { "running": true, "host": "0.0.0.0", "imapPort": 1143 }
+            "counts": { "openSessions": 2, "outboxUnread": 1 },
+            "status": { "state": "starting", "detail": "Not listening", "running": false }
         }));
         assert_eq!(state.version, "0.5.0");
         assert_eq!(state.preferences.appearance, Appearance::Light);
-        assert_eq!(state.server, ServerState::Running);
+        assert_eq!(state.server, ServerState::Starting);
+        assert_eq!(state.detail, "Not listening");
+        assert_eq!(state.counts.get("openSessions"), 2);
+
+        state.apply_status(&json!({ "state": "running", "detail": "IMAP 0.0.0.0:1143" }));
         assert_eq!(state.server.label(), words::STATE_RUNNING);
-        assert_eq!(state.detail(), "IMAP 0.0.0.0:1143");
+        assert_eq!(state.detail, "IMAP 0.0.0.0:1143");
 
-        state.apply_status(&json!({ "running": false, "imapPort": 1143 }));
-        assert_eq!(state.server, ServerState::Stopped);
-        assert_eq!(state.detail(), words::STATE_NOT_LISTENING);
-
-        state.apply_status(&json!({ "running": false, "error": "Port 1143 is in use" }));
+        state.apply_status(&json!({ "state": "failed", "detail": "Port 1143 is in use" }));
         assert_eq!(state.server.label(), words::STATE_FAILED);
         assert_eq!(state.server.dot_class(), "failed");
-        assert_eq!(state.detail(), "Port 1143 is in use");
+        assert_eq!(state.detail, "Port 1143 is in use");
+
+        // an unknown state changes nothing
+        state.apply_status(&json!({ "state": "sleeping" }));
+        assert_eq!(state.server, ServerState::Failed);
     }
 
     #[test]
-    fn counts_show_only_above_zero() {
+    fn counts_by_their_names() {
+        let counts = Counts::from_value(&json!({ "openSessions": 3, "outboxUnread": 0, "other": "x" }));
+        assert_eq!(counts.get("openSessions"), 3);
+        assert_eq!(counts.get("outboxUnread"), 0);
+        assert_eq!(counts.get("other"), 0);
+        assert_eq!(Counts::from_value(&Value::Null), Counts::default());
         assert_eq!(count_text(0), None);
         assert_eq!(count_text(3).as_deref(), Some("3"));
     }
