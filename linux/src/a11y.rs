@@ -1,20 +1,19 @@
-//! Names for screen readers: every control the app makes itself gets one through [`name`], which also keeps a weak
-//! reference to it, so the UI test can tell a named control from one that has none (GTK has no getter for the
-//! accessible properties it was given).
+//! Names for screen readers: every control the app makes itself gets one through [`name`]. The UI test build also
+//! keeps a weak reference to it, so the test can tell a named control from one that has none (GTK has no getter
+//! for the accessible properties it was given).
 
-use std::cell::RefCell;
-
-use gtk::glib;
 use gtk::prelude::*;
 
+#[cfg(feature = "e2e")]
 thread_local! {
-    static NAMED: RefCell<Vec<glib::WeakRef<gtk::Widget>>> = RefCell::default();
+    static NAMED: std::cell::RefCell<Vec<gtk::glib::WeakRef<gtk::Widget>>> = std::cell::RefCell::default();
 }
 
 /// Gives `widget` its accessible name
 pub fn name(widget: &impl IsA<gtk::Widget>, text: &str) {
     let widget = widget.as_ref();
     widget.update_property(&[gtk::accessible::Property::Label(text)]);
+    #[cfg(feature = "e2e")]
     NAMED.with(|named| {
         let mut named = named.borrow_mut();
         // the widgets gone are let go now and then, a list is built again on every refresh
@@ -25,13 +24,8 @@ pub fn name(widget: &impl IsA<gtk::Widget>, text: &str) {
     });
 }
 
-/// Whether `widget` was given a name with [`name`]
+/// The widgets given a name with [`name`] that are still there
 #[cfg(feature = "e2e")]
-pub fn is_named(widget: &gtk::Widget) -> bool {
-    NAMED.with(|named| {
-        named
-            .borrow()
-            .iter()
-            .any(|weak| weak.upgrade().as_ref() == Some(widget))
-    })
+pub fn named() -> std::collections::HashSet<gtk::Widget> {
+    NAMED.with(|named| named.borrow().iter().filter_map(|weak| weak.upgrade()).collect())
 }
