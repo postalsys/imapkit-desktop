@@ -36,7 +36,7 @@ The test accounts: one row each with the user name, the password (shown, these a
 
 ### Extensions
 
-The IMAP capabilities the server advertises: a search field, then the extensions in groups (Core, Mailboxes, Messages, Search and Sort, Authentication, Server, Other), each a row with a switch, its name and what it does. An extension another one needs is switched on with it and says so ("needed by QRESYNC"); one that conflicts says with what. Restore Defaults in the heading.
+The IMAP capabilities the server advertises: a search field, then the extensions in groups (Synchronization, Mailboxes, Messages, Search and sort, Authentication and session, Metadata, quota and access, Protocol versions and vendors), each a row with a switch, its name and what it does. An extension another one needs is switched on with it and says so ("Needed by QRESYNC."); one that conflicts says with what. A Presets drop-down and Restore defaults sit beside the search field.
 
 ### Limits & ID
 
