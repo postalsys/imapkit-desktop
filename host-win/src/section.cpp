@@ -24,7 +24,7 @@ constexpr int kRowPadding = 16;   // the words and controls of a row from the ca
 constexpr int kRowHeight = 52;
 constexpr int kHeadingRowHeight = 36;
 constexpr int kGap = 10;
-constexpr int kFullMargin = 16;  // Connections, Messages and Client: their content from the layer's edges
+constexpr int kFullMargin = 16;  // Connections, Messages and Client: their content from the layer's right and bottom
 constexpr int kTitleMinimum = 120;  // a row's title keeps this much width, its labels and drop-downs give it up          // between the controls of a row
 constexpr int kBarHeight = 52;
 
@@ -475,19 +475,20 @@ void SectionView::LayoutChildren() {
 
     if (full_) {
         // Connections, Messages and Client fill the section: the title with the view's toolbar on its row, no line
-        // under it, 16 pixel margins
+        // under it. The title and the content start where the other sections' do, so the title stays still between
+        // sections (as in File Explorer and Settings); 16 pixel margins at the right and the bottom
         int margin = Px(kFullMargin);
-        int y = top + Px(12);
+        int y = top + Px(20);
         int titleHeight = TextHeightOf(title_, client.right);
         HDC dc = GetDC(title_);
         int titleWidth = look::TextWidth(dc, fonts_.title, GetWindowString(title_)) + Px(4);
         ReleaseDC(title_, dc);
-        placer.Place(title_, margin, y, titleWidth, titleHeight);
+        placer.Place(title_, left, y, titleWidth, titleHeight);
         ShowWindow(subtitle_, SW_HIDE);
         EndDeferWindowPos(placer.moves);
-        full_->LayoutTitleRow({margin + titleWidth + Px(24), y, client.right - margin, y + titleHeight});
+        full_->LayoutTitleRow({left + titleWidth + Px(24), y, client.right - margin, y + titleHeight});
         y += titleHeight + Px(12);
-        full_->Layout({margin, y, client.right - margin, client.bottom - margin});
+        full_->Layout({left, y, client.right - margin, client.bottom - margin});
         contentHeight_ = 0;
         SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
         InvalidateRect(hwnd_, nullptr, FALSE);
