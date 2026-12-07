@@ -48,4 +48,22 @@ describe('the extension catalog', () => {
         assert.match(find('COMPRESS').url, /^https:\/\/imapkit\.com\/docs\/extensions\/authentication-and-transport#compressdeflate$/);
         assert.match(find('ACL').help, /RFC4314/);
     });
+
+    it('writes the note under an extension and its search text', () => {
+        const view = extensionsView(['QRESYNC', 'LITERALPLUS', 'LITERALMINUS'], help);
+        const find = name => view.groups.flatMap(group => group.extensions).find(extension => extension.name === name);
+        assert.equal(find('CONDSTORE').note, 'Loaded by QRESYNC.');
+        assert.equal(find('LITERALPLUS').note, 'Can not run together with LITERALMINUS, the server refuses to start.');
+        assert.equal(find('IDLE').note, null);
+        const utf8 = find('UTF8-ACCEPT');
+        assert.ok(utf8.search.includes('utf8=accept') && utf8.search.includes('utf8-accept') && utf8.search.includes('utf-8 in headers'));
+        assert.equal(utf8.search, utf8.search.toLowerCase());
+        assert.ok(find('ACL').search.includes('rfc4314'));
+    });
+
+    it('loads in Everything every extension that can run together', () => {
+        const everything = PRESETS.find(preset => preset.id === 'everything').extensions;
+        assert.deepEqual(names.filter(name => !everything.includes(name)).sort(), ['LITERALMINUS', 'LOGINDISABLED', 'SAVELIMIT']);
+        for (const name of everything) assert.ok(!everything.includes(CONFLICTS[name]), name);
+    });
 });

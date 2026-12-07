@@ -423,6 +423,17 @@ export const CONFLICTS = {
     SAVELIMIT: 'MESSAGELIMIT'
 };
 
+/**
+ * The extensions of the Everything preset: every one of the catalog but the second of each pair that can not run
+ * together, and LOGINDISABLED, which would refuse LOGIN on a plaintext connection
+ *
+ * @return {String[]} plugin names
+ */
+function everything() {
+    const names = GROUPS.flatMap(group => group.extensions.map(extension => extension.name));
+    return names.filter(name => name !== 'LOGINDISABLED' && !(CONFLICTS[name] && names.indexOf(CONFLICTS[name]) < names.indexOf(name)));
+}
+
 export const PRESETS = [
     {
         id: 'recommended',
@@ -487,59 +498,7 @@ export const PRESETS = [
         id: 'everything',
         label: 'Everything',
         description: 'Every extension that can run together',
-        extensions: [
-            'IDLE',
-            'ENABLE',
-            'CONDSTORE',
-            'QRESYNC',
-            'OBJECTID',
-            'NOTIFY',
-            'UIDONLY',
-            'NAMESPACE',
-            'LIST-EXTENDED',
-            'LIST-STATUS',
-            'SPECIAL-USE',
-            'CREATE-SPECIAL-USE',
-            'STATUS-SIZE',
-            'UNSELECT',
-            'MOVE',
-            'UIDPLUS',
-            'MULTIAPPEND',
-            'CATENATE',
-            'REPLACE',
-            'APPENDLIMIT',
-            'BINARY',
-            'PREVIEW',
-            'SAVEDATE',
-            'MESSAGELIMIT',
-            'UTF8-ACCEPT',
-            'LITERALPLUS',
-            'ESEARCH',
-            'SEARCHRES',
-            'SORT',
-            'SORT-DISPLAY',
-            'ESORT',
-            'THREAD-REFERENCES',
-            'THREAD-ORDEREDSUBJECT',
-            'CONTEXT-SEARCH',
-            'CONTEXT-SORT',
-            'PARTIAL',
-            'MULTISEARCH',
-            'AUTH-PLAIN',
-            'SASL-IR',
-            'XOAUTH2',
-            'OAUTHBEARER',
-            'STARTTLS',
-            'UNAUTHENTICATE',
-            'ID',
-            'METADATA',
-            'METADATA-SERVER',
-            'QUOTA',
-            'ACL',
-            'IMAP4REV2',
-            'X-GM-EXT-1',
-            'COMPRESS'
-        ]
+        extensions: everything()
     }
 ];
 
@@ -572,27 +531,47 @@ export function impliedBy(selected) {
  *
  * @param {String[]} selected Plugin names
  * @param {Object} help The help lines of the plugins, by name
- * @return {Object} `{ groups: [{ title, extensions: [{ name, label, rfc, summary, url, help, selected, loadedBy, conflictsWith }] }], presets }`
+ * @return {Object} `{ groups: [{ title, extensions: [{ name, label, rfc, summary, url, help, selected, loadedBy, conflictsWith, note,
+ *   search }] }], presets }`
  */
 export function extensionsView(selected, help = {}) {
     const chosen = new Set(selected);
     const implied = impliedBy(selected);
-    return {
-        groups: GROUPS.map(group => ({
-            title: group.title,
-            extensions: group.extensions.map(extension => ({
-                name: extension.name,
-                label: extension.label || extension.name,
-                rfc: extension.rfc || null,
-                summary: extension.summary,
-                url: DOCS + extension.doc,
-                help: (help[extension.name] || []).join(' '),
-                selected: chosen.has(extension.name),
-                loadedBy: implied[extension.name] || null,
-                conflictsWith:
-                    CONFLICTS[extension.name] && chosen.has(CONFLICTS[extension.name]) && chosen.has(extension.name) ? CONFLICTS[extension.name] : null
-            }))
-        })),
-        presets: PRESETS.map(preset => ({ ...preset }))
+    const describe = extension => {
+        const label = extension.label || extension.name;
+        const summary = extension.summary;
+        const extensionHelp = (help[extension.name] || []).join(' ');
+        const loadedBy = implied[extension.name] || null;
+        const other = CONFLICTS[extension.name];
+        const conflictsWith = other && chosen.has(other) && chosen.has(extension.name) ? other : null;
+        return {
+            name: extension.name,
+            label,
+            rfc: extension.rfc || null,
+            summary,
+            url: DOCS + extension.doc,
+            help: extensionHelp,
+            selected: chosen.has(extension.name),
+            loadedBy,
+            conflictsWith,
+            note: noteOf(loadedBy, conflictsWith),
+            search: [label, extension.name, summary, extensionHelp].join('\n').toLowerCase()
+        };
     };
+    return {
+        groups: GROUPS.map(group => ({ title: group.title, extensions: group.extensions.map(describe) })),
+        presets: PRESETS
+    };
+}
+
+/**
+ * The line the shells put under an extension's summary: what loads it and what it can not run with
+ *
+ * @param {String|null} loadedBy The selected extension that loads it
+ * @param {String|null} conflictsWith The selected extension it can not run with
+ * @return {String|null}
+ */
+function noteOf(loadedBy, conflictsWith) {
+    const lines = [loadedBy && `Loaded by ${loadedBy}.`, conflictsWith && `Can not run together with ${conflictsWith}, the server refuses to start.`];
+    return lines.filter(Boolean).join(' ') || null;
 }
