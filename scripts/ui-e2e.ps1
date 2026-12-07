@@ -97,7 +97,10 @@ function ClickWindow([IntPtr]$window) {
 }
 # the items of a menu: their words without the access key and the key, whether checked and whether grayed
 function MenuItems([IntPtr]$menu) {
-    @(0..([Native.Win]::GetMenuItemCount($menu) - 1) | ForEach-Object {
+    # an empty or missing menu has no items (0..-1 would count down over two that do not exist)
+    $count = [Native.Win]::GetMenuItemCount($menu)
+    if ($count -le 0) { return @() }
+    @(0..($count - 1) | ForEach-Object {
         $text = New-Object System.Text.StringBuilder 256
         [void][Native.Win]::GetMenuString($menu, [uint32]$_, $text, 256, 0x400)
         $state = [Native.Win]::GetMenuState($menu, [uint32]$_, 0x400)
@@ -714,10 +717,14 @@ foreach ($appearance in 'light', 'dark') {
         $plain = @($items | ForEach-Object { $_.Raw.Replace('&', '') })
         Check (($plain -contains "Focus on message`tCtrl+Shift+Enter") -and ($plain -contains "Show structure`tCtrl+Shift+U") -and ($plain -contains "Show source`tCtrl+Shift+S")) "View has Focus on message, Show structure and Show source with their keys"
         [Native.Win]::Press(0x41, 0)
-        # the submenu: a second popup menu window
+        # the submenu: a second popup menu window. Its items are read once they are there (the View menu and its
+        # submenu are looked up again on every try, as the menu is filled when it opens)
         [void](WaitFor { (MenuCount) -ge 2 } 5)
-        $appearanceMenu = [Native.Win]::GetSubMenu($view, [array]::IndexOf(@($items | ForEach-Object { $_.Text }), 'Appearance'))
-        $checked = @(MenuItems $appearanceMenu | Where-Object { $_.Checked } | ForEach-Object { $_.Text })
+        $checked = @(WaitFor {
+                $appearanceMenu = [Native.Win]::GetSubMenu($view, [array]::IndexOf(@(MenuItems $view | ForEach-Object { $_.Text }), 'Appearance'))
+                $found = @(if ($appearanceMenu -ne [IntPtr]::Zero) { MenuItems $appearanceMenu | Where-Object { $_.Checked } | ForEach-Object { $_.Text } })
+                if ($found.Count -gt 0) { , $found }
+            } 5)
         Check (($checked -join ',') -eq (Get-Culture).TextInfo.ToTitleCase($appearance)) "View > Appearance has $appearance checked ($($checked -join ','))"
         [void](Shot "win-$appearance-menu-view" -Keep)
         [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
