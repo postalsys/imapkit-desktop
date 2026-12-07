@@ -341,7 +341,7 @@ enum ControlId {
     IDC_STRUCT_COLLAPSE = 905,  // Collapse all
     IDC_STRUCT_COPY = 906,      // Copy BODYSTRUCTURE
     IDC_STRUCT_FILTER = 907,    // the filter by type, file name or Content-ID
-    IDC_STRUCT_PROBLEMS = 908,  // "2 warnings, 1 note"
+    IDC_STRUCT_PROBLEMS = 908,  // "2 warnings, 1 info": opens the Problems list
     IDC_STRUCT_OUTLINE = 909,   // Outline: a row per part (its words what screen readers read)
     IDC_STRUCT_WIRE = 910,      // Wire: a row per laid out line, its words without the hints
     IDC_STRUCT_INSPECTOR_TITLE = 911,  // the inspector: the part
@@ -357,6 +357,7 @@ enum ControlId {
     IDC_STRUCT_IMAGE = 927,      // the content as a picture, its words "Picture, 1 x 1 px"
     IDC_STRUCT_PROBLEM_LIST = 928,  // the part's problems
     IDC_STRUCT_NO_MATCH = 929,      // No parts match the filter.
+    IDC_STRUCT_PROBLEM_ROWS = 930,  // the Problems list: a row per problem, a click selects its part
     IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 

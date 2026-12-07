@@ -585,7 +585,7 @@ function StructureSteps {
     ClickWindow (& $item 458)
     $logo = '1.2.2, image/png, inline, logo.png, 96 bytes, base64'
     Check ([bool](WaitFor { (& $visible 909) -and (@(& $rowsOf 909) -contains $logo) } 10)) "Outline reads each part ($(@(& $rowsOf 909) -join '; '))"
-    Check ((TextOf (& $item 908)) -eq 'No problems found.') "the bar counts no problems ($(TextOf (& $item 908)))"
+    Check ((TextOf (& $item 908)) -eq 'No problems') "the bar counts no problems ($(TextOf (& $item 908)))"
     MouseAway
     [void](Shot 'win-light-structure-outline')
     # folding: Collapse all leaves the top parts, Expand all every one
@@ -647,12 +647,16 @@ function StructureSteps {
     Check ([bool](WaitFor { & $visible 910 } 5)) 'Ctrl+2 switches to Wire'
     [Native.Win]::Press(0x31, 0x11)
     Check ([bool](WaitFor { & $visible 909 } 5)) 'Ctrl+1 switches to Outline'
-    ClickWindow (& $item 912)
-    Check ([bool](WaitFor { -not (& $visible 911) } 5)) 'Close hides the inspector'
+    # the top part's content (BODY[TEXT]), then another message: the inspector shows the new message's top part
+    [void](& $clickRow 909 'message body, multipart/mixed')
+    Check ([bool](WaitFor { (TextOf (& $item 926)).Contains('--m') } 10)) "the inspector shows the top part of the invoice ($(TextOf (& $item 925)))"
 
     # a forwarded chain: the embedded messages, their envelopes unfolded by Expand all
     & $open 'Fwd: Fwd: Fwd: The original'
     Check ([bool](WaitFor { @(& $rowsOf 909) | Where-Object { $_.Contains('message/rfc822') } } 10)) 'Outline shows the forwarded messages'
+    Check ([bool](WaitFor { $text = TextOf (& $item 926); $text.Contains('--f0') -and -not $text.Contains('--m') } 10)) "after another message the inspector shows its content, not the one before ($(TextOf (& $item 925)))"
+    ClickWindow (& $item 912)
+    Check ([bool](WaitFor { -not (& $visible 911) } 5)) 'Close hides the inspector'
     ClickWindow (& $item 904)
     Check ([bool](WaitFor { @(& $rowsOf 909) | Where-Object { $_.StartsWith('From: ') } } 5)) "Expand all unfolds the envelopes ($((@(& $rowsOf 909) | Where-Object { $_.Contains(': ') -and -not $_.Contains(',') }) -join '; '))"
     MouseAway
@@ -663,8 +667,16 @@ function StructureSteps {
     & $open 'A cid reference nothing matches'
     Check ([bool](WaitFor { (TextOf (& $item 908)).Contains('warning') } 10)) "the bar counts the problems ($(TextOf (& $item 908)))"
     Check ([bool](@(& $rowsOf 909) | Where-Object { $_.Contains('cid: reference that no part matches') })) 'a row reads its problem'
+    # the count opens the Problems list; a row of it selects its part
+    ClickWindow (& $item 908)
+    Check ([bool](WaitFor { (& $visible 930) -and (@(& $rowsOf 930) | Where-Object { $_.Contains('cid: reference that no part matches') }) } 5)) "the count opens the Problems list ($(@(& $rowsOf 930) -join '; '))"
+    $problem = @(& $rowsOf 930) | Where-Object { $_.StartsWith('4, ') } | Select-Object -First 1
+    if ($problem) { [void](& $clickRow 930 $problem) }
+    Check ([bool](WaitFor { (& $selectedRow 909).StartsWith('4, image/png') } 5)) "a problem's row selects its part ($(& $selectedRow 909))"
     MouseAway
     [void](Shot 'win-light-structure-problems')
+    ClickWindow (& $item 912)
+    Check ([bool](WaitFor { -not (& $visible 930) } 5)) 'Close hides the Problems list'
 
     # a narrow window: the message in place of the list, its rows on two lines
     WindowSize 760 600

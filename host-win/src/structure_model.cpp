@@ -192,21 +192,13 @@ std::string Spoken(const Part& part, const std::vector<std::pair<std::string, st
     return text;
 }
 
-std::string ProblemCount(const Model& model) {
-    int warnings = 0, notes = 0;
+void CountProblems(const Model& model, int& warnings, int& infos) {
+    warnings = infos = 0;
     for (const Part& part : model.parts) {
         for (const Problem& problem : part.problems) {
-            (problem.level == "warning" ? warnings : notes)++;
+            (problem.level == "warning" ? warnings : infos)++;
         }
     }
-    std::string text;
-    if (warnings) {
-        text = std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
-    }
-    if (notes) {
-        text += (text.empty() ? "" : ", ") + std::to_string(notes) + (notes == 1 ? " note" : " notes");
-    }
-    return text;
 }
 
 // ---- Wire ----
@@ -279,7 +271,8 @@ struct Layout {
             tail.indent = indent + 1;
             tail.part = part;
             tail.closes = true;
-            const char* names[] = {nullptr, nullptr, "disposition", "language", "location"};
+            const char* params = i + 1 < node.size() && node[i + 1].is_null() ? "params" : nullptr;
+            const char* names[] = {nullptr, params, "disposition", "language", "location"};
             for (size_t k = i; k < node.size(); k++) {
                 size_t position = k - i;
                 if (position == 0) {
@@ -305,7 +298,9 @@ struct Layout {
         } else {
             after = {"md5", "disposition", "language", "location"};
         }
-        const char* first[] = {nullptr, nullptr, nullptr, "id", "description", "encoding", "size"};
+        // the parameters are named only when NIL, so every positional NIL has its name
+        const char* params = node.size() > 2 && node[2].is_null() ? "params" : nullptr;
+        const char* first[] = {nullptr, nullptr, params, "id", "description", "encoding", "size"};
         WireLine line;
         line.indent = indent;
         line.part = part;
