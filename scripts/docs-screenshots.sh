@@ -25,8 +25,9 @@ trap 'rm -rf "$TMP"' EXIT
 # the steps of scripts/ui-steps.ps1, one per argument
 steps() {
     printf '%s\r\n' "$@" >"$TMP/steps.txt"
-    scp -q "$TMP/steps.txt" "$WIN_HOST:$WIN_DIR_FWD/screenshot-steps.txt"
-    desktop "$TASK" "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $WIN_DIR\\scripts\\ui-steps.ps1 $WIN_DIR\\screenshot-steps.txt"
+    win_copy "$TMP/steps.txt" "$WIN_DIR_FWD/screenshot-steps.txt"
+    # a step that fails stops the run, a wrong screenshot would follow
+    ui_steps "$TASK" "$WIN_DIR\\screenshot-steps.txt"
 }
 
 # a screenshot of the window at the fixed size, without the desktop around its frame (the resize border on the
@@ -45,8 +46,8 @@ require_desktop
 
 scripts/win-build.sh >/dev/null
 close_app "$TASK"
-ssh "$WIN_HOST" "if exist $DATA rmdir /s /q $DATA & mkdir $DATA"
-scp -q scripts/screenshots/demo/*.json "$WIN_HOST:$WIN_DIR_FWD/screenshot-data/"
+reset_dir "$DATA"
+win_copy scripts/screenshots/demo/*.json "$WIN_DIR_FWD/screenshot-data/"
 run_task "$APP_TASK" "$WIN_DIR\\build\\ImapKitDesktop.exe --data-dir $DATA"
 sleep 6
 
@@ -59,8 +60,8 @@ shot server-smtp
 # the OAuth tab, the fifth, after a sign-in of alice@example.com that the automatic client approves (PKCE with the
 # verifier of RFC 7636 appendix B), so the token list has rows
 OAUTH=http://127.0.0.1:8085
-CODE=$(ssh "$WIN_HOST" "curl.exe -s -o NUL -w %{redirect_url} \"$OAUTH/authorize?response_type=code&client_id=imapkit-approve&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb&scope=openid%20email%20offline_access%20mail&state=s&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&login_hint=alice%40example.com\"" | sed -E 's/.*[?&]code=([^&]+).*/\1/')
-ssh "$WIN_HOST" "curl.exe -s -o NUL -X POST $OAUTH/token -d grant_type=authorization_code -d code=$CODE -d redirect_uri=http://127.0.0.1:5000/cb -d client_id=imapkit-approve -d code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+CODE=$(win "curl.exe -s -o NUL -w %{redirect_url} \"$OAUTH/authorize?response_type=code&client_id=imapkit-approve&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb&scope=openid%20email%20offline_access%20mail&state=s&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&login_hint=alice%40example.com\"" | sed -E 's/.*[?&]code=([^&]+).*/\1/')
+win "curl.exe -s -o NUL -X POST $OAUTH/token -d grant_type=authorization_code -d code=$CODE -d redirect_uri=http://127.0.0.1:5000/cb -d client_id=imapkit-approve -d code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 steps "page 0" "keys 214 39"
 shot server-oauth
 steps "page 0" "keys 214 37,37,37,37"
@@ -82,7 +83,9 @@ shot client PAGE=3
 shot connections PAGE=1
 
 close_app "$TASK"
-ssh "$WIN_HOST" "rmdir /s /q $DATA & del $WIN_DIR\\screenshot-steps.txt & schtasks /delete /tn $TASK /f >nul & schtasks /delete /tn $APP_TASK /f >nul"
+remove_dir "$DATA"
+win "del \"$WIN_DIR\\screenshot-steps.txt\" \"$WIN_DIR\\screenshot-steps.txt.result\" >nul 2>&1 & exit /b 0"
+delete_tasks "$TASK" "$APP_TASK"
 
 mkdir -p "$OUT"
 for name in server server-smtp server-oauth messages quoted client connections; do
