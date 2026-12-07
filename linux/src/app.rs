@@ -11,11 +11,13 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use crate::generated::{COMMANDS, Command, Menu, SECTIONS, words};
+use crate::connections::{ConnectionsStore, ConnectionsView};
+use crate::generated::{COMMANDS, Command, Menu, PAGES, SECTIONS, Section, words};
 use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
+use crate::sections::SectionContent;
 use crate::sidecar::Sidecar;
 use crate::state::{AppState, Appearance, Counts, Preferences, ServerState};
-use crate::window::MainWindow;
+use crate::window::{MainWindow, SectionView};
 
 pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
 
@@ -53,6 +55,12 @@ pub struct App {
     /// The server state and the appearance last applied to the actions and the style manager
     shown_server: Cell<Option<ServerState>>,
     shown_appearance: Cell<Option<Appearance>>,
+    /// The overview of the server (the sidecar's overview method): services and email client settings
+    pub overview: RefCell<Option<Value>>,
+    overview_pending: Cell<bool>,
+    overview_again: Cell<bool>,
+    /// The sessions and the protocol log, kept while other sections show
+    pub connections: Rc<ConnectionsStore>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -68,6 +76,10 @@ impl App {
             state: RefCell::default(),
             shown_server: Cell::new(None),
             shown_appearance: Cell::new(None),
+            overview: RefCell::default(),
+            overview_pending: Cell::new(false),
+            overview_again: Cell::new(false),
+            connections: Rc::default(),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -108,10 +120,104 @@ impl App {
             }
             _ => glib::Propagation::Proceed,
         });
+        let weak = Rc::downgrade(self);
+        main.restart.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.run(Command::RestartServer);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        main.discard.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.discard_changes();
+            }
+        });
         let _ = self.main.set(main);
         self.refresh_all();
         self.main().window.present();
         self.start_sidecar();
+        let weak = Rc::downgrade(self);
+        self.main().set_builder(Rc::new(move |info| {
+            let app = weak.upgrade()?;
+            if info.id == Section::Connections {
+                return Some(ConnectionsView::new(&app) as Rc<dyn SectionView>);
+            }
+            PAGES
+                .iter()
+                .any(|page| page.section == info.id)
+                .then(|| SectionContent::new(&app, info) as Rc<dyn SectionView>)
+        }));
+    }
+
+    pub fn sidecar(&self) -> Option<&Sidecar> {
+        self.sidecar.get()
+    }
+
+    /// A setting changed in a form: the draft keeps it until Restart
+    pub fn edit(self: &Rc<Self>, key: &str, value: Value) {
+        self.state.borrow_mut().set(key, value);
+        self.refresh_settings();
+    }
+
+    /// Discard: the draft goes back to the saved settings
+    pub fn discard_changes(self: &Rc<Self>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.draft = state.config.clone();
+        }
+        self.refresh_settings();
+    }
+
+    pub fn toast(&self, text: &str) {
+        if let Some(main) = self.main.get() {
+            main.toast(text);
+        }
+    }
+
+    /// The draft or the server changed: the restart bar, the section and the overview follow
+    fn refresh_settings(self: &Rc<Self>) {
+        if let Some(main) = self.main.get() {
+            main.set_changed(self.state.borrow().changed());
+            main.refresh_section();
+        }
+        self.refresh_overview();
+    }
+
+    /// Asks the sidecar for the overview of the draft (or of the running server), one request at a time; a change
+    /// while one is out asks again when it is back
+    fn refresh_overview(self: &Rc<Self>) {
+        let Some(sidecar) = self.sidecar.get() else { return };
+        if self.state.borrow().version.is_empty() {
+            return;
+        }
+        if self.overview_pending.replace(true) {
+            self.overview_again.set(true);
+            return;
+        }
+        let params = {
+            let state = self.state.borrow();
+            if state.changed() {
+                json!({ "config": state.draft })
+            } else {
+                json!({})
+            }
+        };
+        let weak = Rc::downgrade(self);
+        sidecar.send("overview", params, move |reply| {
+            let Some(app) = weak.upgrade() else { return };
+            app.overview_pending.set(false);
+            if let Ok(overview) = reply
+                && app.overview.borrow().as_ref() != Some(&overview)
+            {
+                app.overview.replace(Some(overview));
+                if let Some(main) = app.main.get() {
+                    main.refresh_section();
+                }
+            }
+            if app.overview_again.replace(false) {
+                app.refresh_overview();
+            }
+        });
     }
 
     fn sidecar_gone(&self) -> bool {
@@ -157,6 +263,7 @@ impl App {
                 Ok(hello) => {
                     app.state.borrow_mut().hello(&hello);
                     app.refresh_all();
+                    app.refresh_settings();
                     let ready = app.on_ready.take();
                     if let Some(ready) = ready {
                         ready();
@@ -173,7 +280,10 @@ impl App {
             "status" => {
                 self.state.borrow_mut().apply_status(data);
                 self.refresh_status();
+                self.refresh_settings();
             }
+            "trace" => self.connections.trace(data),
+            "session" => self.connections.session(data),
             "counts" => {
                 self.state.borrow_mut().counts = Counts::from_value(data);
                 self.refresh_counts();
@@ -384,15 +494,28 @@ impl App {
             self.state.borrow_mut().server = ServerState::Starting;
             self.refresh_status();
         }
+        // a start applies the draft, which becomes the saved settings
+        let draft = self.state.borrow().draft.clone();
+        let params = if method == "start" {
+            json!({ "config": draft })
+        } else {
+            json!({})
+        };
         let weak = Rc::downgrade(self);
-        sidecar.send(method, json!({}), move |reply| {
+        sidecar.send(method, params, move |reply| {
             let Some(app) = weak.upgrade() else { return };
             let status = match reply {
-                Ok(status) => status,
+                Ok(status) => {
+                    if method == "start" {
+                        app.state.borrow_mut().config = draft;
+                    }
+                    status
+                }
                 Err(error) => json!({ "state": "failed", "detail": error.message }),
             };
             app.state.borrow_mut().apply_status(&status);
             app.refresh_status();
+            app.refresh_settings();
         });
     }
 
@@ -479,7 +602,7 @@ impl App {
     }
 
     /// Calls a method of the sidecar and shows its error, if it fails, under `heading`
-    fn request(self: &Rc<Self>, method: &str, params: Value, heading: &'static str) {
+    pub fn request(self: &Rc<Self>, method: &str, params: Value, heading: &'static str) {
         let Some(sidecar) = self.sidecar.get() else { return };
         let weak = Rc::downgrade(self);
         sidecar.send(method, params, move |reply| {
@@ -489,7 +612,7 @@ impl App {
         });
     }
 
-    fn alert(&self, heading: &str, body: Option<&str>) {
+    pub fn alert(&self, heading: &str, body: Option<&str>) {
         let dialog = adw::AlertDialog::new(Some(heading), body);
         dialog.add_response("close", "Close");
         dialog.present(Some(&self.main().window));

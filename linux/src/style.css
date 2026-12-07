@@ -86,3 +86,24 @@
     background-color: var(--accent-bg-color);
     color: var(--accent-fg-color);
 }
+
+/* The bar over every section while the settings differ from the running ones, in the look of AdwBanner */
+.restart-bar {
+    padding: 6px 12px 6px 18px;
+    background-color: color-mix(in srgb, var(--accent-bg-color) 30%, var(--window-bg-color));
+}
+
+/* The line of an extension that can not run together with one switched on */
+row.conflict .subtitle {
+    color: var(--error-color);
+    opacity: 1;
+}
+
+/* The protocol log of Connections */
+.protocol-log {
+    font-size: 0.9em;
+}
+
+.dialog-error {
+    margin: 0 6px;
+}

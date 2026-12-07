@@ -2,7 +2,7 @@
 //! then the sections in their groups) and the selected section. On a narrow window the split view collapses and the
 //! sidebar and the section are shown one at a time, as libadwaita does.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -102,6 +102,15 @@ struct SectionRow {
     count: gtk::Label,
 }
 
+/// What a section shows: its widget, and how it shows the app's state again
+pub trait SectionView {
+    fn widget(&self) -> gtk::Widget;
+    fn refresh(&self);
+}
+
+/// Makes the view of a section, None for a section that is not built yet
+pub type SectionBuilder = Rc<dyn Fn(&'static SectionInfo) -> Option<Rc<dyn SectionView>>>;
+
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
     pub split: adw::NavigationSplitView,
@@ -109,8 +118,15 @@ pub struct MainWindow {
     pub status: StatusView,
     pub content: adw::NavigationPage,
     toolbar: adw::ToolbarView,
+    toasts: adw::ToastOverlay,
+    /// the bar over every section while the settings differ from the running ones
+    pub restart_bar: gtk::Revealer,
+    pub restart: gtk::Button,
+    pub discard: gtk::Button,
     rows: Vec<SectionRow>,
     selected: Cell<Section>,
+    builder: RefCell<Option<SectionBuilder>>,
+    current: RefCell<Option<Rc<dyn SectionView>>>,
 }
 
 impl MainWindow {
@@ -185,9 +201,11 @@ impl MainWindow {
             .child(&sidebar_view)
             .build();
 
-        // the section: a header bar with its title, then its page
+        // the section: a header bar with its title, the restart bar, then its page
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
+        let (restart_bar, restart, discard) = restart_bar();
+        toolbar.add_top_bar(&restart_bar);
         let content = adw::NavigationPage::builder()
             .title(SECTIONS[0].title)
             .tag("content")
@@ -200,7 +218,9 @@ impl MainWindow {
             .min_sidebar_width(220.0)
             .max_sidebar_width(280.0)
             .build();
-        window.set_content(Some(&split));
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&split));
+        window.set_content(Some(&toasts));
         // GNOME Settings collapses at about this width
         let breakpoint =
             adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 600sp").expect("a condition"));
@@ -214,8 +234,14 @@ impl MainWindow {
             status,
             content,
             toolbar,
+            toasts,
+            restart_bar,
+            restart,
+            discard,
             rows,
             selected: Cell::new(Section::Overview),
+            builder: RefCell::default(),
+            current: RefCell::default(),
         });
         let weak = Rc::downgrade(&main);
         main.list.connect_row_selected(move |_, row| {
@@ -264,10 +290,54 @@ impl MainWindow {
         let Some(info) = SECTIONS.iter().find(|info| info.id == section) else {
             return;
         };
-        if self.selected.replace(section) != section || self.toolbar.content().is_none() {
-            self.content.set_title(info.title);
-            self.toolbar.set_content(Some(&section_page(info)));
+        if self.selected.replace(section) == section && self.toolbar.content().is_some() {
+            return;
         }
+        self.content.set_title(info.title);
+        // the view shown goes first, so it lets go of what it watches before the next one starts
+        self.current.take();
+        self.toolbar.set_content(None::<&gtk::Widget>);
+        let builder = self.builder.borrow().clone();
+        match builder.and_then(|build| build(info)) {
+            Some(view) => {
+                self.toolbar.set_content(Some(&view.widget()));
+                view.refresh();
+                self.current.replace(Some(view));
+            }
+            None => self.toolbar.set_content(Some(&section_page(info))),
+        }
+    }
+
+    /// Makes the sections' views with `builder` from now on, starting with the one shown
+    pub fn set_builder(&self, builder: SectionBuilder) {
+        self.builder.replace(Some(builder));
+        self.toolbar.set_content(None::<&gtk::Widget>);
+        self.show(self.selected.get());
+    }
+
+    /// Shows the app's state again in the section shown
+    pub fn refresh_section(&self) {
+        let current = self.current.borrow().clone();
+        if let Some(view) = current {
+            view.refresh();
+        }
+    }
+
+    /// The view of the section shown
+    pub fn current(&self) -> Option<Rc<dyn SectionView>> {
+        self.current.borrow().clone()
+    }
+
+    /// Shows or hides the restart bar
+    pub fn set_changed(&self, changed: bool) {
+        self.restart_bar.set_reveal_child(changed);
+    }
+
+    /// A short note at the bottom of the window (Copied)
+    pub fn toast(&self, text: &str) {
+        let toast = adw::Toast::new(text);
+        toast.set_timeout(2);
+        self.toasts.add_toast(toast);
     }
 
     /// The count after a section, None when none shows
@@ -305,6 +375,41 @@ impl MainWindow {
             }
         }
     }
+}
+
+/// The restart bar: what changed needs a restart, Discard and Restart; hidden until the settings change
+fn restart_bar() -> (gtk::Revealer, gtk::Button, gtk::Button) {
+    let icon = gtk::Image::builder()
+        .icon_name("view-refresh-symbolic")
+        .valign(gtk::Align::Center)
+        .build();
+    let text = gtk::Label::builder()
+        .label(words::RESTART_BAR)
+        .wrap(true)
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let discard = gtk::Button::builder()
+        .label(words::DISCARD)
+        .valign(gtk::Align::Center)
+        .build();
+    let restart = gtk::Button::builder()
+        .label(words::RESTART)
+        .valign(gtk::Align::Center)
+        .css_classes(["suggested-action"])
+        .build();
+    let bar = gtk::Box::builder().spacing(12).css_classes(["restart-bar"]).build();
+    bar.append(&icon);
+    bar.append(&text);
+    bar.append(&discard);
+    bar.append(&restart);
+    bar.update_property(&[gtk::accessible::Property::Label(words::RESTART_BAR)]);
+    let revealer = gtk::Revealer::builder()
+        .child(&bar)
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .reveal_child(false)
+        .build();
+    (revealer, restart, discard)
 }
 
 /// A section's row: its icon, its title and the count after it
