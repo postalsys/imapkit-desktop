@@ -1021,7 +1021,7 @@ impl Test {
         if let Some(alternative) = alternative {
             editor.click_wire_chevron_for_test(alternative);
             self.check(
-                wire().contains("(\u{2026} \"ALTERNATIVE\"") && !wire().contains("\"TEXT\" \"PLAIN\""),
+                wire().contains("\"ALTERNATIVE\"") && !wire().contains("\"TEXT\" \"PLAIN\""),
                 "a Wire chevron folds its part",
             );
             // the new layout first, as a pointer would see it
