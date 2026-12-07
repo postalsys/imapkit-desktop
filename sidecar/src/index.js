@@ -22,6 +22,7 @@ import { RawClient, clientPresets } from './raw-client.js';
 import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
+import { overview } from './overview.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
 const require = createRequire(import.meta.url);
@@ -238,6 +239,10 @@ const methods = {
     }),
 
     getConfig: () => server.config,
+
+    // with `config`, the overview of settings the shell has not applied yet
+    overview: params =>
+        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), { pending: !!params.config }),
 
     start: async params => {
         const config = params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config;
