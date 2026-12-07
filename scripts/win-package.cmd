@@ -16,6 +16,6 @@ rem a pinned Node.js LTS (scripts/node-version, the same on every platform), che
 set /p NODE_VERSION=<"%~dp0node-version"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0fetch-node.ps1" -Version %NODE_VERSION% -Out %OUT%\node\node.exe || exit /b 1
 rem LICENSE.txt and THIRD-PARTY-NOTICES.txt, the license texts of Node.js and everything else that ships
-node "%~dp0notices.mjs" %OUT% %NODE_VERSION% build || exit /b 1
+node "%~dp0notices.mjs" windows %OUT% %OUT% build || exit /b 1
 powershell -NoProfile -Command "Compress-Archive -Path '%OUT%' -DestinationPath 'dist\ImapKitDesktop-win-x64.zip' -Force" || exit /b 1
 echo dist\ImapKitDesktop-win-x64.zip

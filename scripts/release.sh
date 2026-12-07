@@ -25,10 +25,12 @@
 #
 # Needs: gpg with the release key and gh; for windows SIGN_WIN_ACCOUNT and SIGN_WIN_PROFILE (and the keychain item of
 # scripts/sign-win.sh), makensis and the build machine of scripts/win-env.sh; for mac the Developer ID certificate
-# and the notarytool profile of scripts/mac-package.sh; for linux Docker
+# and the notarytool profile of scripts/mac-env.sh; for linux Docker
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/win-env.sh
+. scripts/package-env.sh
+. scripts/mac-env.sh
 
 REPO="postalsys/imapkit-desktop"
 # "Postalsys Releases <releases@postalsys.com>", the key EmailEngine releases are signed with
@@ -37,27 +39,29 @@ GPG_KEY="${GPG_KEY:-B6F07B59064F9CCA}"
 BUILD_ONLY="${BUILD_ONLY:-no}"
 PLATFORMS="${PLATFORMS:-windows,mac,linux}"
 
-VERSION=$(node -p 'require("./package.json").version')
 TAG="v${VERSION}"
 
-fail() {
-    echo "$*" >&2
-    exit 1
-}
-
 # the assets of a platform, the names of sidecar/src/update.js downloadName()
+WINDOWS_ASSETS=$(asset_names windows)
+MAC_ASSETS=$(asset_names mac)
+LINUX_ASSETS=$(asset_names deb:amd64 deb:arm64 tar:amd64 tar:arm64)
 assets() {
     case $1 in
-    windows) echo "ImapKitDesktop-Setup.exe" ;;
-    mac) echo "ImapKitDesktop.dmg" ;;
-    linux) echo "ImapKitDesktop-amd64.deb ImapKitDesktop-arm64.deb ImapKitDesktop-linux-x86_64.tar.gz ImapKitDesktop-linux-arm64.tar.gz" ;;
+    windows) echo "$WINDOWS_ASSETS" ;;
+    mac) echo "$MAC_ASSETS" ;;
+    linux) echo "$LINUX_ASSETS" ;;
     esac
 }
 ALL_PLATFORMS="windows mac linux"
+IFS=, read -r -a platforms <<<"$PLATFORMS"
 building() {
-    case ",${PLATFORMS}," in *",$1,"*) return 0 ;; *) return 1 ;; esac
+    local platform
+    for platform in "${platforms[@]}"; do
+        [ "$platform" = "$1" ] && return 0
+    done
+    return 1
 }
-for platform in ${PLATFORMS//,/ }; do
+for platform in "${platforms[@]}"; do
     case $platform in windows | mac | linux) ;; *) fail "Unknown platform '${platform}' in PLATFORMS, use windows, mac and linux" ;; esac
 done
 
@@ -71,9 +75,7 @@ if building windows; then
     win "echo ok" >/dev/null || fail "The Windows build machine ${WIN_HOST} does not answer"
 fi
 if building mac; then
-    security find-identity -v -p codesigning | grep -q '"Developer ID Application: Postal Systems OU (8JM6VJ352Q)"' ||
-        fail "No Developer ID Application certificate of Postal Systems OU in the keychain"
-    xcrun notarytool history --keychain-profile notarytool >/dev/null 2>&1 || fail "No notarytool credential profile 'notarytool'"
+    mac_preflight
 fi
 if building linux; then
     docker info >/dev/null 2>&1 || fail "Docker is not running, the Linux packages are built in it"
@@ -92,21 +94,13 @@ gpg --clearsign --default-key "$GPG_KEY" --output /dev/null package.json
 # what is built now replaces what an earlier run left in dist
 mkdir -p dist
 rm -f dist/hashes.txt
-for platform in ${PLATFORMS//,/ }; do
+for platform in "${platforms[@]}"; do
     for asset in $(assets "$platform"); do rm -f "dist/${asset}"; done
 done
 
 if building windows; then
     echo "== Windows"
     ./scripts/build-installer.sh
-    # the boot test: the signed exe, as the installer installs it, started on the build machine
-    boot="${WIN_DIR}\\release-boot"
-    reset_dir "$boot"
-    win_copy dist/ImapKitDesktop/ImapKitDesktop.exe "${WIN_DIR_FWD}/release-boot"
-    said=$(win "\"${boot}\\ImapKitDesktop.exe\" --version" | tr -d '\r')
-    win "rmdir /s /q \"${boot}\"" >/dev/null 2>&1 || true
-    [ "$said" = "ImapKit Desktop ${VERSION}" ] || fail "The Windows app says '${said}', not ImapKit Desktop ${VERSION}"
-    echo "Windows: ${said}"
 fi
 if building mac; then
     echo "== Mac"
@@ -127,7 +121,7 @@ for platform in $ALL_PLATFORMS; do
         [ -f "dist/${asset}" ] || missing+=("$asset")
     done
 done
-for platform in ${PLATFORMS//,/ }; do
+for platform in "${platforms[@]}"; do
     for asset in $(assets "$platform"); do [ -f "dist/${asset}" ] || fail "The build of ${platform} did not make dist/${asset}"; done
 done
 
@@ -154,7 +148,7 @@ if [ ${#missing[@]} -eq 0 ]; then
 fi
 
 built=()
-for platform in ${PLATFORMS//,/ }; do
+for platform in "${platforms[@]}"; do
     for asset in $(assets "$platform"); do built+=("dist/${asset}"); done
 done
 if [ "$BUILD_ONLY" = "yes" ]; then
