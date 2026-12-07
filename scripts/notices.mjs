@@ -94,7 +94,10 @@ function licenseText(folder, name, license, holder) {
         .sort();
     let text = files.map(file => read(path.join(folder, file))).join('\n\n');
     if (!text) {
-        const first = license.replace(/[()]/g, '').split(/\s+OR\s+|\//)[0].trim();
+        const first = license
+            .replace(/[()]/g, '')
+            .split(/\s+OR\s+|\//)[0]
+            .trim();
         const template = TEMPLATES[first];
         if (!template) {
             throw new Error(`${name} has no license file and no template for ${license}`);

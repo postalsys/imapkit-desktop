@@ -22,6 +22,8 @@ if [ "${1:-}" = arm64 ] || [ "${1:-}" = amd64 ]; then
     arches=$1
 fi
 VERSION=$(node -p "require('./package.json').version")
+# the date of the release entry in the AppStream metadata: the day of the commit the package is built from
+DATE=$(git log -1 --format=%cs)
 mkdir -p dist
 
 for arch in $arches; do
@@ -29,6 +31,7 @@ for arch in $arches; do
     LINUX_ARCH=$arch scripts/linux-build.sh "$arch" >/dev/null
     LINUX_ARCH=$arch bash -c '. scripts/linux-env.sh && linux_run "$1"' _ "
         version=$VERSION
+        date=$DATE
         arch=\$(dpkg --print-architecture)
         case \$arch in amd64) tar_arch=x86_64 ;; *) tar_arch=arm64 ;; esac
         tree=\$ROOT/build/linux/\$arch
@@ -45,7 +48,11 @@ for arch in $arches; do
         cp \"\$doc/THIRD-PARTY-NOTICES.txt\" \"\$tree/usr/lib/imapkit-desktop/\"
 
         mkdir -p \"\$tree/usr/share/metainfo\"
-        cp \$ROOT/linux/data/com.postalsys.ImapKitDesktop.metainfo.xml \"\$tree/usr/share/metainfo/\"
+        # the newest release entry says the version and the day of this build; release-please keeps the version in
+        # the file, a date it can not write
+        sed '0,/<release version=\"[^\"]*\" date=\"[^\"]*\"/s//<release version=\"'\$version'\" date=\"'\$date'\"/' \
+            \$ROOT/linux/data/com.postalsys.ImapKitDesktop.metainfo.xml >\"\$tree/usr/share/metainfo/com.postalsys.ImapKitDesktop.metainfo.xml\"
+        grep -q \"<release version=\\\"\$version\\\" date=\\\"\$date\\\"\" \"\$tree/usr/share/metainfo/com.postalsys.ImapKitDesktop.metainfo.xml\"
         desktop-file-validate \"\$tree/usr/share/applications/com.postalsys.ImapKitDesktop.desktop\"
         appstreamcli validate --no-net --explain \"\$tree/usr/share/metainfo/com.postalsys.ImapKitDesktop.metainfo.xml\"
 
