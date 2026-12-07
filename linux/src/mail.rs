@@ -54,6 +54,35 @@ impl Summary {
         self.has("\\Flagged")
     }
 
+    pub fn deleted(&self) -> bool {
+        self.has("\\Deleted")
+    }
+
+    /// The flags column of the list: one mark (deleted, else flagged, else unread), its style class, and every state
+    /// in words for the tooltip
+    pub fn mark(&self) -> (&'static str, &'static str, String) {
+        let mut states = Vec::new();
+        if !self.seen() {
+            states.push("Unread");
+        }
+        if self.flagged() {
+            states.push("Flagged");
+        }
+        if self.deleted() {
+            states.push("Deleted");
+        }
+        let (mark, class) = if self.deleted() {
+            ("\u{2715}", "deleted-mark")
+        } else if self.flagged() {
+            ("\u{2605}", "flag-star")
+        } else if !self.seen() {
+            ("\u{25cf}", "unread-dot")
+        } else {
+            ("", "")
+        };
+        (mark, class, states.join(", "))
+    }
+
     /// Whether the search finds it: in the sender, the subject or the recipients, any case
     pub fn matches(&self, query: &str) -> bool {
         let needle = query.trim().to_lowercase();

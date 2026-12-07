@@ -108,7 +108,7 @@ row.conflict .subtitle {
     margin: 0 6px;
 }
 
-/* Messages: unread messages in bold, the unread dot in the accent color, the flag in yellow */
+/* Messages: unread messages in bold, the unread dot in the accent color, the flag in yellow, deleted in red */
 .message-list label.unread {
     font-weight: bold;
 }
@@ -119,6 +119,16 @@ row.conflict .subtitle {
 
 .message-list .flag-star {
     color: var(--warning-color);
+}
+
+.message-list .deleted-mark {
+    color: var(--error-color);
+}
+
+/* the flags column is narrow: its cells keep no padding of their own */
+.message-list > listview > row > cell:first-child {
+    padding-left: 0;
+    padding-right: 0;
 }
 
 .folder-pane {

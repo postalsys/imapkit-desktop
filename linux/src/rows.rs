@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::glib;
 use serde_json::{Value, json};
 
 use crate::generated::{Row, RowKind, words};
@@ -17,13 +18,18 @@ pub type Edit = Rc<dyn Fn(&str, Value)>;
 
 const PORT_MAX: f64 = 65535.0;
 
+/// The width of every number field, so their left edges line up
+const NUMBER_WIDTH: i32 = 140;
+/// The column after a number field: its unit, or an optional port's switch
+const UNIT_WIDTH: i32 = 76;
+
 enum Control {
     Toggle(adw::SwitchRow),
-    Port(adw::SpinRow),
-    OptionalPort(adw::SpinRow, gtk::Switch),
+    Port(gtk::SpinButton),
+    OptionalPort(gtk::SpinButton, gtk::Switch),
     /// a number that may be empty, for no limit or the default
     NullableNumber(gtk::Entry),
-    Number(adw::SpinRow),
+    Number(gtk::SpinButton),
     /// text in the row itself
     TextRow(adw::EntryRow),
     /// text in a field on the right, for a row with a line of description
@@ -41,21 +47,39 @@ pub struct SettingRow {
     last_port: Cell<i64>,
 }
 
-fn spin(row: &Row, min: f64, max: f64) -> adw::SpinRow {
-    let spin = adw::SpinRow::with_range(min, max, 1.0);
-    spin.set_title(row.title);
-    if let Some(description) = row.description {
-        spin.set_subtitle(description);
-    }
+/// A number field of the one width, with up and down buttons
+fn spin(row: &Row, min: f64, max: f64) -> gtk::SpinButton {
+    let spin = gtk::SpinButton::with_range(min, max, 1.0);
     spin.set_digits(0);
     spin.set_numeric(true);
+    spin.set_width_request(NUMBER_WIDTH);
+    spin.set_valign(gtk::Align::Center);
+    spin.update_property(&[gtk::accessible::Property::Label(row.title)]);
     spin
+}
+
+/// A row with a number field on the right, then the column of its unit (empty without one) or `after`
+fn number_row(row: &Row, field: &impl IsA<gtk::Widget>, after: Option<&gtk::Widget>) -> adw::ActionRow {
+    let action = action_row(row);
+    action.add_suffix(field);
+    let column = gtk::Box::builder()
+        .width_request(UNIT_WIDTH)
+        .valign(gtk::Align::Center)
+        .build();
+    if let Some(after) = after {
+        column.append(after);
+    } else if let Some(unit) = row.unit {
+        column.append(&unit_label(unit));
+    }
+    action.add_suffix(&column);
+    action.set_activatable_widget(Some(field));
+    action
 }
 
 fn action_row(row: &Row) -> adw::ActionRow {
     let action = adw::ActionRow::builder().title(row.title).build();
     if let Some(description) = row.description {
-        action.set_subtitle(description);
+        action.set_subtitle(&glib::markup_escape_text(description));
     }
     action
 }
@@ -64,6 +88,7 @@ fn action_row(row: &Row) -> adw::ActionRow {
 fn unit_label(unit: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(unit)
+        .xalign(0.0)
         .css_classes(["dim-label"])
         .valign(gtk::Align::Center)
         .build()
@@ -76,46 +101,40 @@ impl SettingRow {
             RowKind::Toggle => {
                 let switch = adw::SwitchRow::builder().title(row.title).build();
                 if let Some(description) = row.description {
-                    switch.set_subtitle(description);
+                    switch.set_subtitle(&glib::markup_escape_text(description));
                 }
                 (switch.clone().upcast(), Control::Toggle(switch))
             }
             RowKind::Port => {
                 let spin = spin(row, 1.0, PORT_MAX);
-                (spin.clone().upcast(), Control::Port(spin))
+                (number_row(row, &spin, None).upcast(), Control::Port(spin))
             }
             RowKind::OptionalPort => {
                 let spin = spin(row, 1.0, PORT_MAX);
-                let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
+                let switch = gtk::Switch::builder()
+                    .valign(gtk::Align::Center)
+                    .halign(gtk::Align::Start)
+                    .build();
                 switch.update_property(&[gtk::accessible::Property::Label(row.title)]);
-                spin.add_suffix(&switch);
-                (spin.clone().upcast(), Control::OptionalPort(spin, switch))
+                let action = number_row(row, &spin, Some(switch.upcast_ref()));
+                (action.upcast(), Control::OptionalPort(spin, switch))
             }
             RowKind::Number if row.nullable => {
-                let action = action_row(row);
                 let entry = gtk::Entry::builder()
                     // what an empty field means: the default's value, else no limit
                     .placeholder_text(row.empty.unwrap_or(words::NO_LIMIT))
                     .input_purpose(gtk::InputPurpose::Digits)
-                    .width_chars(10)
-                    .max_width_chars(12)
+                    .width_chars(4)
+                    .width_request(NUMBER_WIDTH)
                     .xalign(1.0)
                     .valign(gtk::Align::Center)
                     .build();
                 entry.update_property(&[gtk::accessible::Property::Label(row.title)]);
-                action.add_suffix(&entry);
-                if let Some(unit) = row.unit {
-                    action.add_suffix(&unit_label(unit));
-                }
-                action.set_activatable_widget(Some(&entry));
-                (action.upcast(), Control::NullableNumber(entry))
+                (number_row(row, &entry, None).upcast(), Control::NullableNumber(entry))
             }
             RowKind::Number => {
                 let spin = spin(row, row.min as f64, row.max as f64);
-                if let Some(unit) = row.unit {
-                    spin.add_suffix(&unit_label(unit));
-                }
-                (spin.clone().upcast(), Control::Number(spin))
+                (number_row(row, &spin, None).upcast(), Control::Number(spin))
             }
             RowKind::Text if row.description.is_some() => {
                 let action = action_row(row);
@@ -254,9 +273,7 @@ impl SettingRow {
                 }
                 switch.set_active(port > 0);
                 set_spin(spin, if port > 0 { port } else { self.last_port.get() });
-                if let Some(button) = spin_button(spin) {
-                    button.set_sensitive(enabled && port > 0);
-                }
+                spin.set_sensitive(enabled && port > 0);
             }
             Control::NullableNumber(entry) => {
                 // the field's own text stays while it means the same number (typing "0" before "08")
@@ -289,26 +306,8 @@ impl SettingRow {
     }
 }
 
-fn set_spin(spin: &adw::SpinRow, value: i64) {
+fn set_spin(spin: &gtk::SpinButton, value: i64) {
     if spin.value() as i64 != value {
         spin.set_value(value as f64);
     }
-}
-
-/// The spin button inside a spin row
-fn spin_button(spin: &adw::SpinRow) -> Option<gtk::SpinButton> {
-    fn find(widget: &gtk::Widget) -> Option<gtk::SpinButton> {
-        if let Some(button) = widget.downcast_ref::<gtk::SpinButton>() {
-            return Some(button.clone());
-        }
-        let mut child = widget.first_child();
-        while let Some(at) = child {
-            if let Some(found) = find(&at) {
-                return Some(found);
-            }
-            child = at.next_sibling();
-        }
-        None
-    }
-    find(spin.upcast_ref())
 }

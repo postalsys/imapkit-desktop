@@ -17,6 +17,7 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     let mut general: Vec<(String, String)> = vec![
         (SHORTCUTS_LABEL.to_string(), SHORTCUTS_ACCEL.to_string()),
         ("Main menu".to_string(), "F10".to_string()),
+        (NEXT_PANE_TITLE.to_string(), "F6".to_string()),
     ];
     for info in COMMANDS {
         let Some(key) = &info.key else { continue };
@@ -34,6 +35,9 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     }
     vec![("Sections", sections), ("Server", server), ("General", general)]
 }
+
+/// F6 of the window (window.rs)
+const NEXT_PANE_TITLE: &str = "Move between the sidebar and the section";
 
 /// The row of the one key two commands share: Ctrl+R starts the server, or restarts it while it runs
 const SHARED_KEY_TITLE: &str = "Start or restart server";
@@ -83,6 +87,7 @@ mod tests {
             ]
         );
         assert_eq!(row(2, 0), ("Keyboard shortcuts", "<Control>question"));
-        assert_eq!(row(2, 2), ("Quit", "<Control>q"));
+        assert_eq!(row(2, 2), ("Move between the sidebar and the section", "F6"));
+        assert_eq!(row(2, 3), ("Quit", "<Control>q"));
     }
 }

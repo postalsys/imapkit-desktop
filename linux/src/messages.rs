@@ -74,20 +74,7 @@ fn full_date(iso: &str) -> String {
 /// The columns of the list: their titles, whether they take the extra width, and what each shows of a message
 type CellText = fn(&Summary) -> String;
 const COLUMNS: &[(&str, bool, CellText)] = &[
-    ("", false, |m| {
-        if m.seen() {
-            String::new()
-        } else {
-            "\u{25cf}".to_string()
-        }
-    }),
-    ("", false, |m| {
-        if m.flagged() {
-            "\u{2605}".to_string()
-        } else {
-            String::new()
-        }
-    }),
+    ("", false, |m| m.mark().0.to_string()),
     ("Sender", false, |m| {
         if m.from_name.is_empty() {
             m.from.clone()
@@ -238,13 +225,14 @@ impl MessagesView {
             let factory = gtk::SignalListItemFactory::new();
             factory.connect_setup(move |_, item| {
                 let label = gtk::Label::builder()
-                    .xalign(if index == 5 { 1.0 } else { 0.0 })
+                    .xalign(match index {
+                        0 => 0.5,
+                        4 => 1.0,
+                        _ => 0.0,
+                    })
                     .ellipsize(gtk::pango::EllipsizeMode::End)
                     .build();
-                if index < 2 {
-                    label.add_css_class(if index == 0 { "unread-dot" } else { "flag-star" });
-                }
-                if index == 5 {
+                if index == 4 {
                     label.add_css_class("numeric");
                 }
                 item.downcast_ref::<gtk::ListItem>()
@@ -268,15 +256,26 @@ impl MessagesView {
                 } else {
                     label.add_css_class("unread");
                 }
+                // the flags column: one mark in its color, every state in the tooltip
+                if index == 0 {
+                    let (_, class, states) = message.mark();
+                    for other in ["unread-dot", "flag-star", "deleted-mark"] {
+                        label.remove_css_class(other);
+                    }
+                    if !class.is_empty() {
+                        label.add_css_class(class);
+                    }
+                    label.set_tooltip_text((!states.is_empty()).then_some(states.as_str()));
+                }
             });
             let column = gtk::ColumnViewColumn::builder()
                 .title(*title)
                 .factory(&factory)
-                .resizable(index > 1)
+                .resizable(index > 0)
                 .expand(*expand)
                 .build();
-            if index < 2 {
-                column.set_fixed_width(26);
+            if index == 0 {
+                column.set_fixed_width(24);
             }
             table.append_column(&column);
         }
@@ -380,7 +379,11 @@ impl MessagesView {
         let structure_pane = StructurePane::new();
         let source_web = DocumentView::new();
         source_web.inset();
-        let modes = gtk::Stack::builder().vexpand(true).build();
+        // the web views draw only inside the pane, off the window's border and corner
+        let modes = gtk::Stack::builder()
+            .vexpand(true)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
         modes.add_named(&message_view, Some("message"));
         modes.add_named(&structure_pane.root, Some("structure"));
         modes.add_named(&source_web.view, Some("source"));
@@ -1456,6 +1459,7 @@ impl MessagesView {
                 Field::Text("Subject", "subject"),
             ],
             values,
+            None,
             |values| {
                 let empty = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or("").is_empty();
                 if empty("from") || empty("to") {
@@ -1488,6 +1492,13 @@ impl MessagesView {
             }
         }
         dialog.set_content_width(560);
+        // under the title: what New Mail does, and does not
+        if let Some(header) = descendant::<adw::HeaderBar>(dialog.upcast_ref()) {
+            header.set_title_widget(Some(&adw::WindowTitle::new(
+                &dialog.title(),
+                "The message is added to the folder as it is, nothing is sent.",
+            )));
+        }
         Some(dialog)
     }
 
