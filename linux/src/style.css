@@ -140,3 +140,49 @@ row.conflict .subtitle {
 .folder-pane {
     background-color: var(--sidebar-bg-color);
 }
+
+/* The Structure editor: the type chips, the size bars on their track, the indent guides, the fold chevrons (12 px
+   in a 16 px column) */
+.structure .structure-chip {
+    border-radius: 3px;
+}
+
+.structure .structure-track {
+    border-radius: 2px;
+    background-color: alpha(currentColor, 0.1);
+}
+
+.structure .structure-bar {
+    min-height: 4px;
+    border-radius: 2px;
+}
+
+.structure .structure-guide {
+    border-left: 1px solid alpha(currentColor, 0.15);
+    margin: 0;
+}
+
+.structure .structure-fold {
+    min-width: 16px;
+    min-height: 16px;
+    padding: 0;
+}
+
+.structure .structure-fold image {
+    -gtk-icon-size: 12px;
+}
+
+.structure-outline row {
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+/* NIL in the Envelope, in the NIL color of Wire (the editor's colors set it) */
+.structure .structure-nil {
+    font-size: 0.9em;
+}
+
+/* The attachment of the part selected in Structure */
+.linked-part {
+    box-shadow: inset 0 0 0 2px var(--accent-color);
+}

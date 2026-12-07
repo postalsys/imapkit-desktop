@@ -41,7 +41,8 @@ add_executable(ImapKitDesktop WIN32
     src/connections.cpp
     src/client.cpp
     src/messages.cpp
-    src/structure.cpp
+    src/structure_model.cpp
+    src/structure_editor.cpp
     src/look.cpp
     src/icons.cpp
     src/sidecar.cpp
@@ -74,3 +75,9 @@ add_executable(look_test tests/look_test.cpp)
 target_include_directories(look_test PRIVATE src)
 target_compile_definitions(look_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(look_test PRIVATE /W4 /utf-8 /permissive-)
+
+# the Structure editor's rows against the golden files of shell/fixtures/structure, run by scripts/win-build.cmd
+add_executable(structure_test tests/structure_test.cpp src/structure_model.cpp)
+target_include_directories(structure_test PRIVATE src)
+target_link_libraries(structure_test PRIVATE nlohmann_json::nlohmann_json)
+target_compile_options(structure_test PRIVATE /W4 /utf-8 /permissive- /EHsc)

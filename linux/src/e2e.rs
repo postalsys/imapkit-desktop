@@ -668,27 +668,17 @@ impl Test {
         })
         .await;
         self.check(
-            self.messages_view()
-                .is_some_and(|view| view.copy_bodystructure.is_mapped()),
-            "Structure puts Copy BODYSTRUCTURE in the pane's bar",
+            self.messages_view().is_some_and(|view| view.structure.copy.is_mapped()),
+            "Structure has Copy BODYSTRUCTURE in its bar",
         );
         self.shot("linux-light-messages-structure").await;
-        let stack = || self.messages_view().map(|view| view.structure_pane.stack.clone());
-        if let Some(stack) = stack() {
-            stack.set_visible_child_name("headers");
+        if let Some(view) = self.messages_view() {
+            view.structure.mode.set_active_name(Some("headers"));
         }
         self.wait("Headers lists the header fields", || self.shows("Subject"))
             .await;
-        if let Some(stack) = stack() {
-            stack.set_visible_child_name("bodystructure");
-        }
-        self.check(
-            self.messages_view()
-                .is_some_and(|view| view.structure_pane.bodystructure.borrow().contains("\"TEXT\" \"HTML\"")),
-            "Structure has the BODYSTRUCTURE a FETCH sends",
-        );
-        if let Some(stack) = stack() {
-            stack.set_visible_child_name("parts");
+        if let Some(view) = self.messages_view() {
+            view.structure.mode.set_active_name(Some("outline"));
         }
 
         // Source in the reading pane, in the preview's web view, then back to the message
@@ -704,11 +694,6 @@ impl Test {
             })
         })
         .await;
-        self.check(
-            self.messages_view()
-                .is_some_and(|view| !view.copy_bodystructure.is_visible()),
-            "Source has no Copy BODYSTRUCTURE",
-        );
         self.shot("linux-light-messages-source").await;
         if let Some(view) = self.messages_view() {
             view.mode.set_active_name(Some("message"));
@@ -857,6 +842,322 @@ impl Test {
         .await;
     }
 
+    /// Opens a message of the folder open by its subject, in Structure, and waits for its parts
+    async fn open_structure(&self, subject: &str) {
+        self.wait(&format!("the list has \u{201c}{subject}\u{201d}"), || {
+            self.messages_view().is_some_and(|view| view.has_message(subject))
+        })
+        .await;
+        if let Some(view) = self.messages_view() {
+            view.selection.unselect_all();
+        }
+        self.check(self.select_message(subject), &format!("{subject} can be selected"));
+        self.wait_message().await;
+        if let Some(view) = self.messages_view() {
+            view.structure();
+        }
+        self.wait(&format!("Structure shows the parts of {subject}"), || {
+            self.messages_view().is_some_and(|view| {
+                view.mode.active_name().as_deref() == Some("structure")
+                    && view.structure.parts.borrow().iter().any(|part| !part.kind.is_empty())
+                    && view
+                        .structure
+                        .outline
+                        .row_at_index(0)
+                        .is_some_and(|row| row.is_mapped())
+            })
+        })
+        .await;
+    }
+
+    /// The Structure editor: the sample messages imported, Outline and Wire, hints, folding, the inspector Raw and
+    /// Decoded, the filter, a problem, the links with the Message view, a narrow pane, light and dark
+    async fn structure_editor(&self) {
+        let main = self.app.main().clone();
+        let Some(view) = self.messages_view() else {
+            self.check(false, "Messages shows");
+            return;
+        };
+        view.open_folder("Test results");
+        self.wait("the sample folder opens", || {
+            self.app.messages.borrow().path.as_deref() == Some("Test results")
+        })
+        .await;
+        view.import_samples("Test results");
+        self.open_structure("Invoice with a logo").await;
+        let editor = view.structure.clone();
+        self.check(
+            self.shows("multipart/related") && self.shows("image/png") && self.shows("application/pdf"),
+            "Outline lists the parts with their types",
+        );
+        self.shot("linux-light-structure-outline").await;
+
+        // folding: the alternative part folds away its parts
+        let visible = || {
+            let mut count = 0;
+            let mut at = 0;
+            while let Some(row) = editor.outline.row_at_index(at) {
+                count += usize::from(row.is_visible() && row.widget_name().starts_with("part-"));
+                at += 1;
+            }
+            count
+        };
+        let all = visible();
+        editor.outline.grab_focus();
+        editor.select(Some(1), false);
+        editor.fold_selected_for_test(true);
+        self.check(visible() < all, "a multipart folds its parts away");
+        editor.fold_selected_for_test(false);
+        self.check(visible() == all, "and shows them again");
+
+        // the inspector: the inline image decoded as a picture, then Raw; a text part decoded as text
+        editor.select_file("logo.png");
+        editor.open_inspector();
+        self.wait("the inspector shows the inline image", || {
+            editor.inspector.content.visible_child_name().as_deref() == Some("image")
+        })
+        .await;
+        self.check(self.shows("BODY[1.2.2]"), "the inspector lists the part's FETCH names");
+        self.wait("the inspector leaves the selected row in view", || {
+            editor.selected_row_shows()
+        })
+        .await;
+        self.check(
+            !editor.inspector_problems_shown(),
+            "a part without problems has no Problems section",
+        );
+        self.check(self.shows("UID FETCH"), "the inspector has the ready command");
+        self.check(
+            editor.inspector.caption.label().contains("[1.2.2]") && editor.inspector.caption.label().contains(" px"),
+            "the caption names the part's FETCH, size, type and picture size",
+        );
+        self.shot("linux-light-structure-inspector").await;
+        editor.inspector.decoded.set_active_name(Some("raw"));
+        self.wait("Raw shows the part as BODY gives it", || {
+            editor.inspector.content.visible_child_name().as_deref() == Some("text")
+        })
+        .await;
+        editor.inspector.decoded.set_active_name(Some("decoded"));
+        let text_part = editor.parts.borrow().iter().position(|part| part.kind == "text/plain");
+        let text_section = text_part
+            .and_then(|index| editor.parts.borrow().get(index).map(|part| part.section.clone()))
+            .unwrap_or_default();
+        editor.select(text_part, false);
+        self.check(
+            editor.inspector.picture.paintable().is_none(),
+            "a new selection clears the content of the part before",
+        );
+        self.wait("a text part shows as text", || {
+            editor.inspector.content.visible_child_name().as_deref() == Some("text") && {
+                let buffer = editor.inspector.text.buffer();
+                !buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).is_empty()
+            }
+        })
+        .await;
+        self.check(
+            editor
+                .inspector
+                .caption
+                .label()
+                .starts_with(&format!("BINARY[{text_section}]")),
+            "the decoded content belongs to the part selected",
+        );
+
+        // the attachment links: the PDF's part marks its chip in Message, its chip selects its part
+        editor.select_file("invoice.pdf");
+        self.check(
+            descendants::<gtk::MenuButton>(main.window.upcast_ref())
+                .iter()
+                .any(|chip| chip.has_css_class("linked-part") && chip.widget_name() == "attachment-invoice.pdf"),
+            "the part selected marks its attachment in Message",
+        );
+        editor.select(Some(0), false);
+        view.show_in_structure("logo.png");
+        self.check(
+            editor
+                .selected
+                .get()
+                .and_then(|index| editor.parts.borrow().get(index).map(|part| part.number.clone()))
+                == Some("1.2.2".to_string()),
+            "an attachment of Message selects its part in Structure",
+        );
+
+        // the filter
+        editor.filter.set_text("png");
+        self.wait("the filter keeps the parts it finds", || visible() < all)
+            .await;
+        editor.filter.set_text("");
+
+        // Wire, with hints and without
+        editor.hints.set_active(true);
+        editor.mode.set_active_name(Some("wire"));
+        let wire = || {
+            let buffer = editor.wire.buffer();
+            crate::structure::without_joiners(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false))
+        };
+        self.wait("Wire shows the BODYSTRUCTURE with hints", || wire().contains("size: "))
+            .await;
+        self.check(wire().contains("\"IMAGE\" \"PNG\""), "Wire has the parts' types");
+        self.check(
+            editor.menu_shown(),
+            "Wire keeps the menu with Expand all and Collapse all",
+        );
+        // a chevron of the gutter folds a part to one line, and opens it again
+        let alternative = editor
+            .parts
+            .borrow()
+            .iter()
+            .position(|part| part.kind == "multipart/alternative");
+        if let Some(alternative) = alternative {
+            editor.click_wire_chevron_for_test(alternative);
+            self.check(
+                wire().contains("\"ALTERNATIVE\"") && !wire().contains("\"TEXT\" \"PLAIN\""),
+                "a Wire chevron folds its part",
+            );
+            // the new layout first, as a pointer would see it
+            pause(300).await;
+            editor.click_wire_chevron_for_test(alternative);
+            self.check(wire().contains("\"TEXT\" \"PLAIN\""), "and opens it again");
+        }
+        // 1.2 folded: its opening and closing lines, nothing between
+        let related = editor.parts.borrow().iter().position(|part| part.number == "1.2");
+        if let Some(related) = related {
+            // 1.2.2 selected, inside 1.2 (folding 1 above moved the selection to 1)
+            editor.select_file("logo.png");
+            pause(300).await;
+            editor.click_wire_chevron_for_test(related);
+            self.check(
+                wire().contains("\"RELATED\"") && !wire().contains("\"IMAGE\" \"PNG\""),
+                "a folded multipart shows its opening and closing lines",
+            );
+            self.check(
+                editor.selected.get() == Some(related),
+                "a fold that hides the selected part selects the folded part",
+            );
+            if let Some(adjustment) = editor.wire.vadjustment() {
+                adjustment.set_value(0.0);
+            }
+            self.shot("linux-light-structure-wire-folded").await;
+            pause(300).await;
+            editor.click_wire_chevron_for_test(related);
+            self.check(wire().contains("\"IMAGE\" \"PNG\""), "and all its lines again");
+            self.check(
+                editor.selected.get() == Some(related),
+                "unfolding leaves the selection on it",
+            );
+            self.wait("the inspector follows the selection to 1.2", || {
+                editor.inspector.caption.label().contains("[1.2]")
+            })
+            .await;
+            // back to the picture's part
+            editor.select_file("logo.png");
+        }
+        self.wait("Wire shows the selected part whole above the inspector", || {
+            editor.inspector_open() && editor.selected_span_shows()
+        })
+        .await;
+        self.shot("linux-light-structure-wire").await;
+        editor.hints.set_active(false);
+        self.check(!wire().contains("size: "), "Hints off leaves the hints out");
+        editor.hints.set_active(true);
+
+        // the dark look
+        self.app.set_preferences(json!({ "appearance": "dark" }));
+        self.wait("the window is dark", || adw::StyleManager::default().is_dark())
+            .await;
+        self.shot("linux-dark-structure-wire").await;
+        editor.mode.set_active_name(Some("outline"));
+        self.shot("linux-dark-structure-outline").await;
+        self.app.set_preferences(json!({ "appearance": "light" }));
+        self.wait("the window is light", || !adw::StyleManager::default().is_dark())
+            .await;
+        editor.close_inspector_for_test();
+
+        // a problem: a cid: reference nothing matches
+        self.open_structure("A cid reference nothing matches").await;
+        // a short bar: the glyph and the total, the words in the tooltip
+        self.check(
+            editor
+                .problems
+                .tooltip_text()
+                .is_some_and(|words| words.contains("2 warnings, 1 info"))
+                && self.shows("3"),
+            "the bar counts the problems",
+        );
+        self.check(
+            editor.parts.borrow().iter().any(|part| !part.problems.is_empty()),
+            "the parts carry their problems",
+        );
+        editor.problems.emit_clicked();
+        self.wait("the count opens the Problems list", || {
+            editor.problems_open() && editor.problem_rows.row_at_index(0).is_some_and(|row| row.is_mapped())
+        })
+        .await;
+        self.shot("linux-light-structure-problems").await;
+        if let Some(row) = editor.problem_rows.row_at_index(0) {
+            let index = row
+                .widget_name()
+                .strip_prefix("problem-")
+                .and_then(|index| index.parse::<usize>().ok());
+            row.activate();
+            self.check(
+                index.is_some() && editor.selected.get() == index,
+                "a problem selects its part",
+            );
+        }
+        // the inspector on the top part (TEXT in every message): another message shows its own content
+        let content = || {
+            let buffer = editor.inspector.text.buffer();
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+        };
+        editor.select(Some(0), false);
+        editor.open_inspector();
+        self.wait("the inspector shows the top part", || content().contains("cid:"))
+            .await;
+
+        // the forward chain, every envelope open
+        self.open_structure("Fwd: Fwd: Fwd: The original").await;
+        self.wait("another message shows its own top part in the inspector", || {
+            content().contains("forwarded.eml") && !content().contains("cid:")
+        })
+        .await;
+        editor.close_inspector_for_test();
+        self.check(
+            !self.shows("Message-ID") && self.shows("Fwd: Fwd: The original\u{201d}, from"),
+            "an envelope starts folded, its message's row gives the subject and sender",
+        );
+        editor.expand_all_for_test();
+        self.wait("the envelopes show their fields", || self.shows("Message-ID"))
+            .await;
+        self.shot("linux-light-structure-forward").await;
+
+        // a signed message in a narrow pane: details on a line of their own
+        self.open_structure("An S/MIME signed message").await;
+        main.window.set_default_size(720, 600);
+        self.wait("a narrow window narrows the editor", || editor.root.width() < 440)
+            .await;
+        self.shot("linux-light-narrow-structure").await;
+        main.window.set_default_size(1040, 700);
+        self.wait("the window is wide again", || main.window.width() >= 1000)
+            .await;
+
+        // back to the INBOX and its message
+        editor.mode.set_active_name(Some("outline"));
+        view.mode.set_active_name(Some("message"));
+        view.open_folder("INBOX");
+        self.wait("back in the INBOX", || {
+            self.app.messages.borrow().path.as_deref() == Some("INBOX")
+        })
+        .await;
+        self.wait("the INBOX lists its messages", || {
+            self.messages_view()
+                .is_some_and(|view| view.has_message("Notes from the test"))
+        })
+        .await;
+        self.select_message("Welcome");
+        self.wait_message().await;
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
@@ -895,6 +1196,7 @@ impl Test {
         self.connections().await;
         self.client().await;
         self.messages().await;
+        self.structure_editor().await;
 
         // a client logged in through the pictures, so Connections shows its count
         let mut client = TcpStream::connect(("127.0.0.1", self.port())).ok();

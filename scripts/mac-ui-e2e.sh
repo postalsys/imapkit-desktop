@@ -7,7 +7,17 @@ cd "$(dirname "$0")/.."
 OUT=${OUT:-build/ui-e2e-mac}
 [ -n "${NO_BUILD:-}" ] || TEST=1 scripts/mac-build.sh >/dev/null
 DATA=$(mktemp -d)
-trap 'rm -rf "$DATA"' EXIT
+# the sidecar can still be saving into the data directory while it shuts down: stop it, then remove the directory,
+# and never let the cleanup turn a passed test into a failure
+cleanup() {
+    pkill -f -- "--data-dir $DATA" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+        rm -rf "$DATA" 2>/dev/null && return 0
+        sleep 1
+    done
+    echo "could not remove $DATA" >&2
+}
+trap cleanup EXIT
 rm -rf "$OUT" && mkdir -p "$OUT"
 # free ports for the servers, so the test does not meet a running copy
 read -r IMAP IMAPS SMTP <<<"$(node -e "

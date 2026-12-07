@@ -1,0 +1,20 @@
+From: Sender <sender@example.com>
+To: Developer <dev@example.com>
+Subject: A part with an unknown transfer encoding
+Date: Mon, 07 Dec 2026 20:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="q"
+
+--q
+Content-Type: text/plain; charset=utf-8
+
+The attachment is uuencoded, which RFC 2045 does not define.
+--q
+Content-Type: application/octet-stream; name="data.bin"
+Content-Transfer-Encoding: x-uuencode
+
+begin 644 data.bin
+#86)C
+`
+end
+--q--

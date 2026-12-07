@@ -16,6 +16,7 @@
 #include <set>
 
 #include "preview.h"
+#include "structure_editor.h"
 
 namespace {
 
@@ -298,6 +299,9 @@ enum MenuId {
     kRenameFolder,
     kDeleteFolder,
     kEmptyOutbox,
+    kImportSamples,
+    kSaveAttachment,
+    kShowInStructure,
 };
 
 }  // namespace
@@ -334,25 +338,22 @@ struct MessagesView::Impl {
     int dragFrom = 0, dragValue = 0;
     HWND from = nullptr, address = nullptr, subject = nullptr, details = nullptr, empty = nullptr, remoteText = nullptr, pictures = nullptr, saveAll = nullptr;
     std::vector<HWND> attachments;
-    // the reading pane's switcher (Message, Structure, Source), Structure's own (Parts, Headers, BODYSTRUCTURE)
-    HWND views[3] = {}, inner[3] = {};
-    HWND copyList = nullptr, copyIcon = nullptr, parts = nullptr, headers = nullptr, bodystructure = nullptr;
-    // what the pane shows: 0 the message, 1 its structure, 2 its source; and which of the structure
+    // the reading pane's switcher (Message, Structure, Source)
+    HWND views[3] = {};
+    // Structure: the editor of the parts (structure_editor.cpp)
+    StructureEditor editor;
+    // the file name of the attachment the part selected in Structure is, highlighted in Message
+    std::wstring linkedFile;
+    // what the pane shows: 0 the message, 1 its structure, 2 its source
     ReaderView view = ReaderView::Message;
-    int innerView = 0;
-    // whether Copy BODYSTRUCTURE shows its words (else its icon), as the pane's width allows
-    bool copyWords = true;
     // the structure and the source of the open message, once loaded (their uid, -1 before)
     long long structureUid = -1, sourceUid = -1;
-    // the structure shown, kept to fill the Parts list again when its rows change height; the list's mode (PartsMode)
-    json structureData;
-    int partsMode = -1;
     // the sidecar's Source document (line numbers, wrap marks), wrapped or not as asked
     std::wstring sourceDocument;
     Preview preview;
     RECT card = {}, folderPane = {}, listPane = {}, readerPane = {}, header = {}, remoteBar = {}, avatar = {};
     // under the selected item of each switcher, a pill in the accent color
-    RECT viewPill = {}, innerPill = {}, structureCard = {};
+    RECT viewPill = {}, structureCard = {};
     // Bottom: the line with the columns' names over the list
     RECT columnHeader = {};
     int toolbarTop = 0;
@@ -1097,8 +1098,11 @@ struct MessagesView::Impl {
         }
         int row = index >= 0 && static_cast<size_t>(index) < folderRows.size() ? folderRows[static_cast<size_t>(index)] : -2;
         HMENU menu = CreatePopupMenu();
+        // the Structure view's sample messages into the folder (or the Outbox)
+        std::wstring samples = std::wstring(gen::words::ImportSamples);
         if (row == -1) {
             AppendMenuW(menu, MF_STRING | (outboxTotal > 0 ? 0 : MF_GRAYED), kEmptyOutbox, L"&Empty Outbox…");
+            AppendMenuW(menu, MF_STRING, kImportSamples, (L"&" + samples).c_str());
         } else {
             const Mailbox* mailbox = row >= 0 ? &mailboxes[static_cast<size_t>(row)] : nullptr;
             std::string upper = mailbox ? mailbox->path : "";
@@ -1110,9 +1114,15 @@ struct MessagesView::Impl {
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING | (mailbox->canRename ? 0 : MF_GRAYED), kRenameFolder, L"&Rename…");
                 AppendMenuW(menu, MF_STRING | (mailbox->canDelete ? 0 : MF_GRAYED), kDeleteFolder, L"&Delete…");
+                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(menu, MF_STRING | (mailbox->selectable ? 0 : MF_GRAYED), kImportSamples, (L"&" + samples).c_str());
             }
         }
         int chosen = PopUp(menu, at);
+        if (chosen == kImportSamples && row >= -1) {
+            Call("importSamples", {{"path", row == -1 ? std::string(kOutbox) : mailboxes[static_cast<size_t>(row)].path}});
+            return;
+        }
         if (chosen == kEmptyOutbox) {
             if (Confirm(gen::words::EmptyOutboxTitle, gen::words::EmptyOutboxText, gen::words::EmptyOutboxAction)) {
                 TheSidecar().Call("emptyOutbox", json::object(), [](const json&, const std::string& error) {
@@ -1352,6 +1362,8 @@ struct MessagesView::Impl {
             SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
             attachments.push_back(button);
         }
+        chosenFile.clear();
+        LinkAttachment(structureUid == shownUid ? linkedFile : std::wstring());
         Arrange();
         ShowDocument();
     }
@@ -1364,13 +1376,8 @@ struct MessagesView::Impl {
         Arrange();
         ShowDocument();
         if (index == ReaderView::Structure) {
-            SetFocus(innerView == 2 ? bodystructure : innerView == 1 ? headers : parts);
+            editor.Focus();
         }
-    }
-
-    void SetInner(int index) {
-        innerView = index;
-        Arrange();
     }
 
     // what the preview shows: the message, or its source; nothing while the structure shows
@@ -1395,9 +1402,11 @@ struct MessagesView::Impl {
         if (view == ReaderView::Structure && structureUid != shownUid) {
             LoadForMessage("messageStructure", [](Impl& v, long long uid, const json& result) {
                 v.structureUid = uid;
-                v.structureData = result;
-                FillStructure(v.parts, v.headers, result);
-                SetWindowTextW(v.bodystructure, JsonText(result, "bodystructure").c_str());
+                v.editor.SetData(result, v.shownPath, g_place.account, v.shownPath == kOutbox);
+                if (!v.chosenFile.empty()) {
+                    v.editor.SelectFile(v.chosenFile, v.chosenType);
+                    v.chosenFile.clear();
+                }
                 v.Arrange();
             });
         }
@@ -1431,18 +1440,12 @@ struct MessagesView::Impl {
         });
     }
 
-    void CopyBodystructure() {
-        CopyToClipboard(MainWindow(), GetWindowString(bodystructure));
-    }
-
     // the colors the reading pane's lists and web view were given last: given again only when the look changed
     COLORREF themedCard = CLR_INVALID;
     bool themedDark = false;
 
     void ThemeLists() {
-        look::ThemeList(parts);
-        look::ThemeList(headers);
-        SetWindowTheme(bodystructure, look::Dark() ? L"DarkMode_Explorer" : nullptr, nullptr);
+        editor.ThemeChanged();
     }
 
     // which parts of the reading pane show: the message, or the note when none is open
@@ -1469,17 +1472,11 @@ struct MessagesView::Impl {
         }
         for (int i = 0; i < 3; i++) {
             ShowWindow(views[i], open ? SW_SHOWNA : SW_HIDE);
-            ShowWindow(inner[i], open && view == ReaderView::Structure ? SW_SHOWNA : SW_HIDE);
             // the selected item's words semibold, the others plain
             SendMessageW(views[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == static_cast<int>(view) ? fonts.semibold : fonts.text), FALSE);
-            SendMessageW(inner[i], WM_SETFONT, reinterpret_cast<WPARAM>(i == innerView ? fonts.semibold : fonts.text), FALSE);
         }
         bool structure = open && view == ReaderView::Structure && structureUid == shownUid;
-        EnableWindow(copyList, structure);
-        EnableWindow(copyIcon, structure);
-        ShowWindow(parts, structure && innerView == 0 ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(headers, structure && innerView == 1 ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(bodystructure, structure && innerView == 2 ? SW_SHOWNA : SW_HIDE);
+        ShowWindow(editor.hwnd(), structure ? SW_SHOWNA : SW_HIDE);
         for (HWND button : attachments) {
             ShowWindow(button, reading ? SW_SHOWNA : SW_HIDE);
         }
@@ -1499,6 +1496,50 @@ struct MessagesView::Impl {
                 g_view->impl_->Show(result, true);
             }
         });
+    }
+
+    // ---- the links between Message and Structure ----
+
+    // the attachment whose file the part selected in Structure is: its button the accent one, the others standard
+    void LinkAttachment(const std::wstring& filename) {
+        linkedFile = filename;
+        const json files = message.is_object() ? message.value("attachments", json::array()) : json::array();
+        for (size_t i = 0; i < attachments.size() && i < files.size(); i++) {
+            bool linked = !filename.empty() && JsonText(files[i], "filename") == filename;
+            ui::SetButtonKind(attachments[i], linked ? look::ButtonKind::Accent : look::ButtonKind::Standard);
+        }
+    }
+
+    // an attachment chosen in Message: its part selected in Structure, now or once the structure is loaded
+    std::wstring chosenFile, chosenType;
+    void ChooseAttachment(int index) {
+        const json files = message.value("attachments", json::array());
+        if (index < 0 || static_cast<size_t>(index) >= files.size()) {
+            return;
+        }
+        chosenFile = JsonText(files[static_cast<size_t>(index)], "filename");
+        chosenType = JsonText(files[static_cast<size_t>(index)], "contentType");
+        if (structureUid == shownUid) {
+            editor.SelectFile(chosenFile, chosenType);
+            chosenFile.clear();
+        }
+    }
+
+    // an attachment's menu: Save, or Show in Structure (its part selected there)
+    void AttachmentMenu(int index) {
+        if (index < 0 || static_cast<size_t>(index) >= attachments.size()) {
+            return;
+        }
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, kSaveAttachment, L"&Save\u2026");
+        AppendMenuW(menu, MF_STRING, kShowInStructure, WithAccessKey(gen::words::ShowInStructure, "t").c_str());
+        int chosen = PopUp(menu, Below(attachments[static_cast<size_t>(index)]));
+        if (chosen == kSaveAttachment) {
+            SaveAttachment(index);
+        } else if (chosen == kShowInStructure) {
+            ChooseAttachment(index);
+            SetView(ReaderView::Structure);
+        }
     }
 
     void SaveAttachment(int index) {
@@ -1528,24 +1569,13 @@ struct MessagesView::Impl {
         }
         int left = pane.left + Px(68), right = pane.right - Px(16), width = std::max(0, right - left);
         int y = LayoutReaderBar(pane);
-        // the switcher: Message, Structure, Source; the pane's toolbar at its right (Copy BODYSTRUCTURE, Wrap lines)
+        // the switcher: Message, Structure, Source; the pane's toolbar at its right (Wrap lines)
         int top = y;
         y = LayoutSwitcher(views, static_cast<int>(view), pane.left + Px(16), y, viewPill) + Px(4);
-        // the words when they fit beside the switcher, else the icon with them as its tip
-        RECT last;
-        GetWindowRect(views[2], &last);
-        MapWindowPoints(nullptr, parent, reinterpret_cast<POINT*>(&last), 2);
         int ring = ui::RingSpace(fonts.dpi), buttonHeight = ui::ButtonHeight(fonts.dpi);
-        int copyWidth = ui::ButtonWidth(copyList), iconWidth = ui::ButtonWidth(copyIcon);
-        int copyRight = pane.right - Px(12) + ring;
-        copyWords = copyRight - copyWidth >= last.right + Px(8);
-        MoveWindow(copyList, copyRight - copyWidth, top, copyWidth, buttonHeight, FALSE);
-        MoveWindow(copyIcon, copyRight - iconWidth, top, iconWidth, buttonHeight, FALSE);
         int wrapWidth = ui::CheckBoxWidth(wrap);
         MoveWindow(wrap, pane.right - Px(16) - wrapWidth, top + (buttonHeight - Px(32)) / 2, wrapWidth, Px(32), FALSE);
         bool open = message.is_object();
-        ShowWindow(copyList, open && view == ReaderView::Structure && copyWords ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(copyIcon, open && view == ReaderView::Structure && !copyWords ? SW_SHOWNA : SW_HIDE);
         // inside the pane, clear of its divider and edge
         MoveWindow(empty, pane.left + Px(8), (pane.top + pane.bottom) / 2 - Px(12), std::max<int>(0, pane.right - pane.left - Px(16)), Px(24), FALSE);
         if (open && view == ReaderView::Structure) {
@@ -1761,34 +1791,17 @@ struct MessagesView::Impl {
         return y + buttonHeight + Px(3);
     }
 
-    // Structure: its switcher, then the parts, the headers or the BODYSTRUCTURE
+    // Structure: the editor on a card under the switcher, its own bar, its views and its inspector
     void LayoutStructure(const RECT& pane, int y) {
         header = {};
         avatar = {};
         remoteBar = {};
         preview.SetVisible(false);
-        y = LayoutSwitcher(inner, innerView, pane.left + Px(16), y, innerPill) + Px(8);
-        structureCard = {pane.left + Px(12), y, pane.right - Px(12), std::max<int>(y, pane.bottom - Px(12))};
-        RECT box = {structureCard.left + 1, structureCard.top + 1, structureCard.right - 1, structureCard.bottom - 1};
-        int width = std::max<int>(0, box.right - box.left), height = std::max<int>(0, box.bottom - box.top);
-        if (int mode = PartsMode(width, fonts.dpi); mode != partsMode) {
-            // the rows' height comes with the list (WM_MEASUREITEM): a new list for the new mode
-            partsMode = mode;
-            bool shown = IsWindowVisible(parts);
-            DestroyWindow(parts);
-            parts = MakePartsList(parent, IDC_MSG_PARTS, fonts.dpi);
-            SendMessageW(parts, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
-            look::ThemeList(parts);
-            FillStructure(parts, headers, structureData);
-            ShowWindow(parts, shown ? SW_SHOWNA : SW_HIDE);
-        }
-        MoveWindow(parts, box.left, box.top, width, height, FALSE);
-        MoveWindow(headers, box.left, box.top, width, height, FALSE);
-        MoveWindow(bodystructure, box.left + Px(10), box.top + Px(8), std::max<int>(0, width - Px(14)), std::max<int>(0, height - Px(16)), FALSE);
-        SizeStructureColumns(parts, headers, width, partsMode);
-        for (HWND window : {copyList, parts, headers, bodystructure}) {
-            InvalidateRect(window, nullptr, FALSE);
-        }
+        y += Px(4);
+        // on the reading pane's own card, framed once: from the pane's edges, under the switcher's line
+        structureCard = {pane.left + 1, y, pane.right - 1, std::max<int>(y, pane.bottom - 1)};
+        RECT box = structureCard;
+        editor.Place(box, IsWindowVisible(editor.hwnd()));
         InvalidateRect(parent, &pane, FALSE);
     }
 
@@ -2266,6 +2279,10 @@ void MessagesLookChanged() {
     }
 }
 
+bool MessagesTakeKey(const MSG& msg) {
+    return g_view && g_view->impl_->editor.TakeKey(msg);
+}
+
 bool MessagesFlyoutShown() {
     return g_flyoutShown;
 }
@@ -2282,12 +2299,8 @@ void MessagesFocus() {
     }
 }
 
-bool MessagesView::MeasureItem(MEASUREITEMSTRUCT& item) {
-    if (item.CtlID != IDC_MSG_PARTS) {
-        return false;
-    }
-    item.itemHeight = static_cast<UINT>(PartsRowHeight(impl_->partsMode, impl_->fonts.dpi));
-    return true;
+bool MessagesView::MeasureItem(MEASUREITEMSTRUCT&) {
+    return false;
 }
 
 // the dividers: the folders' and the list's (or the one over a reading pane at the bottom), with the sizing cursor
@@ -2405,18 +2418,12 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.pictures = ui::Button(parent, L"Show pictures", IDC_MSG_PICTURES);
     v.saveAll = ui::Button(parent, L"Save all…", IDC_MSG_SAVE_ALL);
     const wchar_t* views[3] = {gen::words::ViewMessage, gen::words::ViewStructure, gen::words::ViewSource};
-    const wchar_t* inner[3] = {L"Parts", L"Headers", L"BODYSTRUCTURE"};
     for (int i = 0; i < 3; i++) {
         v.views[i] = ui::Button(parent, views[i], IDC_MSG_VIEW + i, look::ButtonKind::Subtle);
-        v.inner[i] = ui::Button(parent, inner[i], IDC_MSG_INNER + i, look::ButtonKind::Subtle);
     }
-    v.copyList = ui::Button(parent, gen::words::CopyBodystructure, IDC_MSG_COPY_LIST);
-    v.copyIcon = ui::IconButton(parent, "copy", gen::words::CopyBodystructure, IDC_MSG_COPY_ICON);
-    v.parts = MakePartsList(parent, IDC_MSG_PARTS, fonts.dpi);
-    v.headers = MakeHeadersList(parent, IDC_MSG_HEADERS, fonts.dpi);
-    // the list a FETCH sends, selectable to copy a part of it
-    v.bodystructure = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 0, 0, parent,
-                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_BODYSTRUCTURE)), GetModuleHandleW(nullptr), nullptr);
+    v.editor.Create(parent, fonts);
+    // a part selected in Structure: its attachment highlighted in Message
+    v.editor.onSelect = [this](const structure::Part* part) { impl_->LinkAttachment(part ? Widen(part->filename) : std::wstring()); };
     SetFonts(fonts);
     v.ReadPreferences();
     v.UpdateSortTitle();
@@ -2436,9 +2443,8 @@ MessagesView::~MessagesView() {
         KillTimer(nullptr, v.storeTimer);
     }
     std::vector<HWND> windows = {v.account, v.folders, v.folderPanel, v.picker, v.back, v.position, v.stepBack, v.stepOn, v.focusButton, v.wrap, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll,
-                                 v.copyList, v.copyIcon, v.parts, v.headers, v.bodystructure};
+                                 v.editor.hwnd()};
     windows.insert(windows.end(), std::begin(v.views), std::end(v.views));
-    windows.insert(windows.end(), std::begin(v.inner), std::end(v.inner));
     windows.insert(windows.end(), v.tools.begin(), v.tools.end());
     windows.insert(windows.end(), v.actions.begin(), v.actions.end());
     windows.insert(windows.end(), v.attachments.begin(), v.attachments.end());
@@ -2450,7 +2456,7 @@ MessagesView::~MessagesView() {
 void MessagesView::SetFonts(const Fonts& fonts) {
     Impl& v = *impl_;
     v.fonts = fonts;
-    for (HWND window : {v.account, v.search, v.sort, v.address, v.details, v.empty, v.remoteText, v.pictures, v.saveAll, v.copyList, v.parts, v.headers}) {
+    for (HWND window : {v.account, v.search, v.sort, v.address, v.details, v.empty, v.remoteText, v.pictures, v.saveAll}) {
         SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
     }
     for (HWND window : v.tools) {
@@ -2469,7 +2475,7 @@ void MessagesView::SetFonts(const Fonts& fonts) {
     SendMessageW(v.title, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.heading), FALSE);
     SendMessageW(v.from, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.heading), FALSE);
     SendMessageW(v.subject, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.body), FALSE);
-    SendMessageW(v.bodystructure, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.mono), FALSE);
+    v.editor.SetFonts(fonts);
     SendMessageW(v.folders, LB_SETITEMHEIGHT, 0, v.Px(kFolderRow));
     SendMessageW(v.list, LB_SETITEMHEIGHT, 0, v.Px(kMessageRow));
 }
@@ -2602,12 +2608,7 @@ void MessagesView::Paint(look::Canvas& canvas) {
         // the selected items of the switchers
         COLORREF accent = look::Color(look::Role::Accent);
         canvas.Fill(v.viewPill, look::Argb(255, accent), v.Px(2));
-        if (v.view == ReaderView::Structure) {
-            canvas.Fill(v.innerPill, look::Argb(255, accent), v.Px(2));
-            if (v.structureCard.bottom > v.structureCard.top) {
-                canvas.Stroke(v.structureCard, look::Argb(255, line), v.Px(4));
-            }
-        }
+
     }
     if (v.message.is_object() && v.view == ReaderView::Message) {
         // the sender's initials in a circle of the accent's tint
@@ -2643,10 +2644,6 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
         impl_->DrawPicker(item);
         return true;
     }
-    if (item.CtlID == IDC_MSG_PARTS) {
-        DrawPart(item, impl_->partsMode, impl_->fonts.text);
-        return true;
-    }
     if (item.CtlID == IDC_MSG_DETAILS) {
         FillRect(item.hDC, &item.rcItem, look::Brush(look::Role::Card));
         impl_->DrawDetails(item.hDC, item.rcItem);
@@ -2655,11 +2652,7 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
     return false;
 }
 
-bool MessagesView::Notify(NMHDR* header, LRESULT& result) {
-    Impl& v = *impl_;
-    if (header->code == NM_CUSTOMDRAW && (header->hwndFrom == v.parts || header->hwndFrom == v.headers)) {
-        return look::ListCustomDraw(header->hwndFrom, reinterpret_cast<NMLVCUSTOMDRAW*>(header), result);
-    }
+bool MessagesView::Notify(NMHDR*, LRESULT&) {
     return false;
 }
 
@@ -2667,7 +2660,7 @@ bool MessagesView::Command(int id, int code) {
     Impl& v = *impl_;
     if (id >= IDC_MSG_ATTACHMENT && id < IDC_MSG_ATTACHMENT + 100) {
         if (code == BN_CLICKED) {
-            v.SaveAttachment(id - IDC_MSG_ATTACHMENT);
+            v.AttachmentMenu(id - IDC_MSG_ATTACHMENT);
         }
         return true;
     }
@@ -2705,7 +2698,7 @@ bool MessagesView::Command(int id, int code) {
         return true;
     }
     if (code != BN_CLICKED) {
-        return id >= IDC_MSG_COPY_ICON && id <= IDC_MSG_WRAP;
+        return id >= IDC_MSG_HEADERS && id <= IDC_MSG_WRAP;
     }
     switch (id) {
         case IDC_MSG_SORT:
@@ -2736,15 +2729,6 @@ bool MessagesView::Command(int id, int code) {
         case IDC_MSG_VIEW + 1:
         case IDC_MSG_VIEW + 2:
             v.SetView(static_cast<ReaderView>(id - IDC_MSG_VIEW));
-            return true;
-        case IDC_MSG_INNER:
-        case IDC_MSG_INNER + 1:
-        case IDC_MSG_INNER + 2:
-            v.SetInner(id - IDC_MSG_INNER);
-            return true;
-        case IDC_MSG_COPY_LIST:
-        case IDC_MSG_COPY_ICON:
-            v.CopyBodystructure();
             return true;
         case IDC_MSG_PICKER:
             if (!v.flyout && GetTickCount64() - v.flyoutClosedAt < 400) {

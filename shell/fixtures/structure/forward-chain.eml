@@ -1,0 +1,58 @@
+From: Andris <andris@example.com>
+To: Developer <dev@example.com>, Team: one@example.com, two@example.com;
+Subject: Fwd: Fwd: Fwd: The original
+Date: Mon, 07 Dec 2026 09:00:00 +0000
+Message-ID: <fourth@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="f0"
+
+--f0
+Content-Type: text/plain; charset=utf-8
+
+Three messages deep.
+--f0
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="forwarded.eml"
+
+From: Alice <alice@example.com>
+To: Andris <andris@example.com>
+Subject: Fwd: Fwd: The original
+Date: Sun, 06 Dec 2026 09:00:00 +0000
+Message-ID: <third@example.com>
+In-Reply-To: <second@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="f1"
+
+--f1
+Content-Type: text/plain; charset=utf-8
+
+And forwarding it again.
+--f1
+Content-Type: message/rfc822
+
+From: Bob <bob@example.com>
+To: Alice <alice@example.com>
+Subject: Fwd: The original
+Date: Sat, 05 Dec 2026 09:00:00 +0000
+Message-ID: <second@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="f2"
+
+--f2
+Content-Type: text/plain; charset=utf-8
+
+Forwarding this one.
+--f2
+Content-Type: message/rfc822
+
+From: Carol <carol@example.com>
+To: Bob <bob@example.com>
+Subject: The original
+Date: Fri, 04 Dec 2026 09:00:00 +0000
+Message-ID: <original@example.com>
+Content-Type: text/plain; charset=utf-8
+
+The first message of the chain.
+--f2--
+--f1--
+--f0--

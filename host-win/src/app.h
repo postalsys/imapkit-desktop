@@ -302,12 +302,7 @@ enum ControlId {
     IDC_CLIENT_HOST = 446,
     IDC_CLIENT_PORT = 447,
     IDC_CLIENT_TLS = 448,
-    IDC_MSG_COPY_ICON = 449,  // Copy BODYSTRUCTURE as an icon, when the pane is narrow
-    IDC_MSG_INNER = 450,     // Messages, Structure: Parts, Headers and BODYSTRUCTURE (450 to 452)
-    IDC_MSG_COPY_LIST = 453,  // Copy BODYSTRUCTURE
-    IDC_MSG_PARTS = 454,     // the parts
-    IDC_MSG_HEADERS = 455,   // the header fields
-    IDC_MSG_BODYSTRUCTURE = 456,  // the BODYSTRUCTURE
+    IDC_MSG_HEADERS = 455,   // Messages, Structure: the header fields
     IDC_MSG_VIEW = 457,      // the reading pane's switcher: Message, Structure, Source (457 to 459)
     IDC_MSG_ACCOUNT = 460,   // Messages: the account
     IDC_MSG_FOLDERS = 461,   // its folders and the Outbox
@@ -337,6 +332,32 @@ enum ControlId {
     IDC_MSG_PICTURES = 485,  // Show pictures
     IDC_MSG_SAVE_ALL = 486,  // Save all attachments
     IDC_MSG_ATTACHMENT = 490,  // the first attachment's button, the others after it
+    // Messages, Structure: the editor (structure_editor.cpp)
+    IDC_STRUCT_OUTLINE_TAB = 900,  // the modes: Outline, Wire, and the Headers tab
+    IDC_STRUCT_WIRE_TAB = 901,
+    IDC_STRUCT_HEADERS_TAB = 902,
+    IDC_STRUCT_HINTS = 903,     // Wire: the hints on or off
+    IDC_STRUCT_EXPAND = 904,    // Expand all
+    IDC_STRUCT_COLLAPSE = 905,  // Collapse all
+    IDC_STRUCT_COPY = 906,      // Copy BODYSTRUCTURE
+    IDC_STRUCT_FILTER = 907,    // the filter by type, file name or Content-ID
+    IDC_STRUCT_PROBLEMS = 908,  // "2 warnings, 1 info": opens the Problems list
+    IDC_STRUCT_OUTLINE = 909,   // Outline: a row per part (its words what screen readers read)
+    IDC_STRUCT_WIRE = 910,      // Wire: a row per laid out line, its words without the hints
+    IDC_STRUCT_INSPECTOR_TITLE = 911,  // the inspector: the part
+    IDC_STRUCT_INSPECTOR_CLOSE = 912,
+    IDC_STRUCT_FETCH = 913,       // its FETCH names (913 to 916)
+    IDC_STRUCT_FETCH_COPY = 917,  // and their Copy (917 to 920)
+    IDC_STRUCT_COMMAND = 921,     // the ready command
+    IDC_STRUCT_COMMAND_COPY = 922,
+    IDC_STRUCT_RAW = 923,      // Raw or Decoded
+    IDC_STRUCT_DECODED = 924,
+    IDC_STRUCT_PART_INFO = 925,  // what was read: BINARY[1.2], its size, its charset or the picture's size
+    IDC_STRUCT_CONTENT = 926,    // the content as text or hex rows
+    IDC_STRUCT_IMAGE = 927,      // the content as a picture, its words "Picture, 1 x 1 px"
+    IDC_STRUCT_PROBLEM_LIST = 928,  // the part's problems
+    IDC_STRUCT_NO_MATCH = 929,      // No parts match the filter.
+    IDC_STRUCT_PROBLEM_ROWS = 930,  // the Problems list: a row per problem, a click selects its part
     IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 
@@ -640,23 +661,14 @@ private:
     friend void MessagesLookChanged();
     friend void MessagesFocus();
     friend void MessagesShow(bool source);
+    friend bool MessagesTakeKey(const MSG& msg);
     std::unique_ptr<Impl> impl_;
 };
 
-// ---- Structure of a message (structure.cpp): list views of the reading pane ----
+// ---- Structure of a message (structure_editor.cpp) ----
 
-// the Parts list (Part, Type, Encoding, Size, Lines, Details) and the Headers list (Name, Value)
-HWND MakePartsList(HWND parent, int id, UINT dpi);
-HWND MakeHeadersList(HWND parent, int id, UINT dpi);
-// both lists from the sidecar's messageStructure
-void FillStructure(HWND parts, HWND headers, const json& structure);
-// the columns for the width: the Details (mode 1, under 560 pixels) and also the Encoding (mode 2, under 480) on the
-// second line of a row, the last column the rest; never wider than the pane
-void SizeStructureColumns(HWND parts, HWND headers, int width, int mode);
-int PartsMode(int width, UINT dpi);
-int PartsRowHeight(int mode, UINT dpi);
-// a row of the Parts list: its columns, and in modes 1 and 2 the dim second line
-void DrawPart(const DRAWITEMSTRUCT& item, int mode, HFONT font);
+// a key for the Structure editor that the main window's shortcuts would take (Ctrl+1, Ctrl+2); true when it took it
+bool MessagesTakeKey(const MSG& msg);
 
 // ---- Client (client.cpp) ----
 

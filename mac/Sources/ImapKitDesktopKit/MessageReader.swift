@@ -27,9 +27,6 @@ final class MessageReader: NSObject {
     private(set) var mode = ReaderMode.message
     let modeSwitcher = NSSegmentedControl(labels: [Words.viewMessage, Words.viewStructure, Words.viewSource], trackingMode: .selectOne, target: nil, action: nil)
     private let modeBar = NSView()
-    /// Copy BODYSTRUCTURE, an icon at the bar's trailing edge so the switcher stays centered in a narrow pane
-    private let copyBodystructure = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: Words.copyBodystructure) ?? NSImage(),
-                                             target: nil, action: nil)
     /// the message actions (read, flag, move, delete, save), given by the section, at the bar's leading edge
     private let actions = NSStackView()
     /// Source's Wrap lines, at the bar's trailing edge while the source shows
@@ -148,12 +145,17 @@ final class MessageReader: NSObject {
         modeSwitcher.setToolTip("The message as a reader sees it", forSegment: 0)
         modeSwitcher.setToolTip("The parts, header fields and BODYSTRUCTURE as IMAP describes them", forSegment: 1)
         modeSwitcher.setToolTip("The raw message as the server stores it", forSegment: 2)
-        copyBodystructure.bezelStyle = .texturedRounded
-        copyBodystructure.showsBorderOnlyWhileMouseInside = true
-        copyBodystructure.imagePosition = .imageOnly
-        copyBodystructure.toolTip = "\(Words.copyBodystructure), as a FETCH sends it"
-        copyBodystructure.setAccessibilityName(Words.copyBodystructure)
-        copyBodystructure.onClick { [weak self] in copyToClipboard(self?.structure.bodystructure ?? "") }
+        // the editor reads parts through the open message, and its selection marks the attachment in Message
+        structure.loadPart = { [weak self] section, decoded, done in
+            guard let self, let uid = self.uid else { return }
+            self.owner?.call("messagePart", ["path": self.path, "uid": uid, "part": section, "decoded": decoded]) { reply in
+                switch reply {
+                case .success(let value): done(.success(value as? [String: Any] ?? [:]))
+                case .failure(let error): done(.failure(error))
+                }
+            }
+        }
+        structure.onSelect = { [weak self] node in self?.markAttachment(node) }
         modeSwitcher.controlSize = .small
         actions.spacing = 0
         wrapLines.controlSize = .small
@@ -185,7 +187,7 @@ final class MessageReader: NSObject {
         navigation.setViews([backButton, position, upButton, downButton], in: .leading)
         navigation.spacing = 4
         navigation.isHidden = true
-        let trailing = NSStackView(views: [wrapLines, copyBodystructure, expandButton])
+        let trailing = NSStackView(views: [wrapLines, expandButton])
         trailing.setCustomSpacing(20, after: wrapLines)
         trailing.spacing = 4
         let bar = NSView()
@@ -326,8 +328,6 @@ final class MessageReader: NSObject {
         content.isHidden = !open || mode != .message
         structure.view.isHidden = !open || mode != .structure
         sourcePreview.view.isHidden = !open || mode != .source
-        copyBodystructure.isHidden = mode != .structure
-        copyBodystructure.isEnabled = !structure.bodystructure.isEmpty
         wrapLines.isHidden = mode != .source
     }
 
@@ -335,8 +335,13 @@ final class MessageReader: NSObject {
         guard let uid else { return }
         if mode == .structure {
             load("messageStructure", uid: uid, loaded: &structureOf) { [weak self] data in
-                self?.structure.show(data)
-                self?.updateMode()
+                guard let self else { return }
+                self.structure.show(data)
+                if let pending = self.pendingAttachment {
+                    self.pendingAttachment = nil
+                    self.structure.selectAttachment(filename: pending.filename, type: pending.type)
+                }
+                self.updateMode()
             }
         }
         if mode == .source {
@@ -417,7 +422,9 @@ final class MessageReader: NSObject {
         details.setViews(rows.map(detailLine), in: .top)
 
         let attachments = message["attachments"] as? [[String: Any]] ?? []
-        attachmentButtons.setViews(attachments.enumerated().map { attachmentButton($0.offset, $0.element) }, in: .leading)
+        attachmentChips = attachments.enumerated().map { (attachmentButton($0.offset, $0.element), $0.element["filename"] as? String ?? "",
+                                                          ($0.element["contentType"] as? String ?? "").lowercased()) }
+        attachmentButtons.setViews(attachmentChips.map(\.button), in: .leading)
         attachmentsBar.isHidden = attachments.isEmpty
 
         remoteBar.isHidden = remoteImages || message["remoteImages"] as? Bool != true
@@ -482,8 +489,41 @@ final class MessageReader: NSObject {
         button.setAccessibilityName("Save \(name), \(size)")
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.onClick { [weak self] in self?.saveAttachment(index, name: name) }
+        // the part of the attachment in Structure, from its menu
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Save \(name)\u{2026}", action: nil, keyEquivalent: "").onSelect { [weak self] in self?.saveAttachment(index, name: name) }
+        menu.addItem(withTitle: Words.showInStructure, action: nil, keyEquivalent: "").onSelect { [weak self] in
+            self?.showInStructure(filename: name, type: (attachment["contentType"] as? String ?? "").lowercased())
+        }
+        button.menu = menu
         return button
     }
+
+    /// the attachments' buttons with the file name and type that find their part in Structure
+    private var attachmentChips: [(button: NSButton, filename: String, type: String)] = []
+    /// an attachment chosen in Message whose part Structure selects once the structure is loaded
+    private var pendingAttachment: (filename: String, type: String)?
+
+    /// Shows Structure with the part of an attachment selected
+    func showInStructure(filename: String, type: String) {
+        if structureOf.map({ $0 == (path, uid ?? -1) }) == true {
+            structure.selectAttachment(filename: filename, type: type)
+        } else {
+            pendingAttachment = (filename, type)
+        }
+        setMode(.structure)
+    }
+
+    /// The attachment of the part selected in Structure stands out in Message (its button in the accent color)
+    private func markAttachment(_ node: StructureNode?) {
+        for chip in attachmentChips {
+            let marked = node.map { chip.filename == $0.filename && chip.type == $0.type } ?? false
+            chip.button.bezelColor = marked ? .controlAccentColor : nil
+        }
+    }
+
+    /// The attachment button marked for the part selected in Structure, for the UI test
+    var markedAttachment: String? { attachmentChips.first { $0.button.bezelColor != nil }?.filename }
 
     /// Loads the message again with its pictures from the internet, for this message only
     func showRemotePictures() {

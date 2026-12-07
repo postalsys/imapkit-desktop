@@ -1,7 +1,8 @@
 # The Linux build and test environment of ImapKit Desktop: Debian 13 (trixie), whose GTK 4 and libadwaita are the
 # oldest the app supports, with their development files, a pinned stable Rust from rustup, Node.js from nodejs.org for
 # the sidecar's npm install (the app bundles its own node, scripts/fetch-node.sh), and Xvfb with a D-Bus session for
-# the headless UI end-to-end test. scripts/linux-build.sh, linux-test.sh and linux-ui-e2e.sh run in it.
+# the headless UI end-to-end test (with a CJK font, so the samples with Chinese or Japanese text show it). scripts/
+# linux-build.sh, linux-test.sh and linux-ui-e2e.sh run in it.
 FROM debian:13
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -9,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config ca-certificates curl xz-utils git libarchive-tools \
         libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev librsvg2-common \
         xvfb xauth dbus dbus-x11 appstream desktop-file-utils \
-        fonts-cantarell fonts-dejavu-core adwaita-icon-theme \
+        fonts-cantarell fonts-dejavu-core fonts-noto-cjk adwaita-icon-theme \
     && rm -rf /var/lib/apt/lists/*
 
 # the pinned Rust of rust-toolchain.toml, for every user of the image (the scripts run it as the caller's uid)

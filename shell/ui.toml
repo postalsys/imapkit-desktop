@@ -322,6 +322,59 @@ reader_min = 420
 picker_max_height = 520
 bottom = { list_percent = 50, reader_min = 240 }
 
+# The colors of the Structure view of Messages (docs/structure-view-plan.md, Colors), each with a light and a dark
+# value. A color is "#RRGGBB"; every one but background is drawn as text, chips and bars, and reaches WCAG AA (4.5:1)
+# against background, which scripts/gen-shells.mjs checks. An alpha (above 0, at most 1) is not a color of its own:
+# nil and hint draw the text color of the platform (ink) at that alpha (hints in italics), bracket the accent color
+# behind the matching brackets
+[colors.structure]
+background = { light = "#FFFFFF", dark = "#1E1F22" }
+text = { light = "#0B62C4", dark = "#7AB8FF" }
+image = { light = "#7A3FD1", dark = "#C59BFF" }
+audio_video = { light = "#0A7A80", dark = "#4FD1D9" }
+application = { light = "#B34700", dark = "#FFA867" }
+message = { light = "#1C7C3A", dark = "#5FD483" }
+multipart = { light = "#5B6470", dark = "#9AA4B0" }
+number = { light = "#0B5394", dark = "#9CC8FF" }
+# the warning glyph of the Problems lane and the gutter
+problem = { light = "#9A6700", dark = "#E3B341" }
+# NIL and the inlay hints are quiet but still WCAG AA on the background (an alpha of the ink would not be)
+nil = { light = "#6A6E75", dark = "#9EA3AA" }
+hint = { light = "#6A6E75", dark = "#9EA3AA" }
+bracket = { light = 0.18, dark = 0.25 }
+
+# The inlay hints of Wire mode: the names of the positional fields of a BODYSTRUCTURE part (RFC 3501 section 7.4.2),
+# shown dimmed before their values ("size: 15"). Copy leaves them out
+[structure_hints]
+type = "type"
+subtype = "subtype"
+params = "params"
+id = "id"
+description = "description"
+encoding = "encoding"
+size = "size"
+lines = "lines"
+md5 = "md5"
+disposition = "disposition"
+language = "language"
+location = "location"
+envelope = "envelope"
+body = "body"
+
+# The words of the problems the Structure view points out, one per problem id of the sidecar
+# (sidecar/src/problems.js, which gives each its level). Some come with a detail from the sidecar, shown after them.
+# deep_nesting names MAX_DEPTH of problems.js, which gen-shells checks
+[structure_problems]
+no_charset = "Text part without a charset"
+inline_without_cid = "Inline part without a Content-ID in a multipart/related"
+unmatched_cid = "cid: reference that no part matches"
+unused_cid = "Content-ID that nothing refers to"
+name_only = "File name only in the name parameter, not in Content-Disposition"
+empty_part = "Empty part"
+deep_nesting = "Nested deeper than 10 levels"
+unknown_encoding = "Unknown Content-Transfer-Encoding"
+single_part_multipart = "Multipart with a single part"
+
 # Words every platform shows. Text composed from the server's data comes from the sidecar, not from here. {name}
 # marks a value the shell puts in.
 [words]
@@ -411,3 +464,37 @@ view_structure = "Structure"
 view_source = "Source"
 sort_by = "Sort by {key}"
 compose_note = "The message is added to the folder as it is, nothing is sent."
+
+# the Structure view
+structure_outline = "Outline"
+structure_wire = "Wire"
+structure_headers = "Headers"
+show_hints = "Hints"
+expand_all = "Expand all"
+collapse_all = "Collapse all"
+part_raw = "Raw"
+part_decoded = "Decoded"
+# MAX_CONTENT of sidecar/src/problems.js in MB, which gen-shells checks
+part_truncated = "Truncated at 1 MB"
+import_samples = "Import sample messages"
+structure_envelope = "Envelope"
+show_in_structure = "Show in Structure"
+close_inspector = "Close the inspector"
+structure_problems_title = "Problems"
+show_problems = "Show problems"
+# what a screen reader says for a multipart that is the body of a message, which has no section number
+message_body = "message body"
+problem_info = "Info"
+problem_warning = "Warning"
+problems_warning_one = "1 warning"
+problems_warnings = "{n} warnings"
+problems_info_one = "1 info"
+problems_infos = "{n} info"
+problems_none = "No problems"
+inspector_caption = "{fetch}, {size}, {type}"
+inspector_image_size = "{width} × {height} px"
+structure_filter = "Filter by type, file name or Content-ID"
+structure_no_part = "Select a part to see its content."
+structure_no_match = "No parts match the filter."
+structure_no_problems = "No problems found."
+part_empty = "This part is empty."

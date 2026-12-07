@@ -1,0 +1,23 @@
+From: Signer <signer@example.com>
+To: Developer <dev@example.com>
+Subject: An S/MIME signed message
+Date: Mon, 07 Dec 2026 11:00:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="s"
+
+This is a cryptographically signed message in MIME format.
+
+--s
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+The signature below is a dummy, it verifies nothing.
+--s
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+Content-Description: S/MIME Cryptographic Signature
+
+MIAGCSqGSIb3DQEHAqCAMIACAQExDzANBglghkgBZQMEAgEFADCABgkqhkiG9w0BBwEAAKCAMIIB
+ZHVtbXkgc2lnbmF0dXJlLCBub3QgYSByZWFsIG9uZQ==
+--s--

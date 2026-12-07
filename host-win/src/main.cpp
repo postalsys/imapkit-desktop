@@ -1053,6 +1053,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HACCEL keys = BuildKeys();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        // Ctrl+1 and Ctrl+2 switch the Structure editor's modes while it has the keyboard, not the sections
+        if (MessagesTakeKey(msg)) {
+            continue;
+        }
         if (TranslateAcceleratorW(hwnd, keys, &msg)) {
             continue;
         }
