@@ -198,24 +198,28 @@ final class SectionContent: NSObject {
             }
             return result
         }
-        if let ready {
-            // the button follows the typing; the observer goes with the sheet
-            let update = { alert.buttons[0].isEnabled = ready(read()) }
-            update()
-            let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
-                guard let field = note.object as? NSTextField else { return }
-                MainActor.assumeIsolated {
-                    if controls.contains(where: { $0.1 === field }) { update() }
-                }
-            }
-            objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        // the button follows the typing: off while `ready` says no, and off while the reason a click got shows, until
+        // the values change; the observer goes with the sheet
+        let update = {
+            alert.buttons[0].isEnabled = (ready?(read()) ?? true) && error.isHidden
         }
+        update()
+        let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
+            guard let field = note.object as? NSTextField else { return }
+            MainActor.assumeIsolated {
+                guard controls.contains(where: { $0.1 === field }) else { return }
+                error.isHidden = true
+                update()
+            }
+        }
+        objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // the primary button checks the values first and keeps the sheet open with the reason when they do not do
         alert.buttons[0].onClick {
             let result = read()
             if let problem = check(result) {
                 error.stringValue = problem
                 error.isHidden = false
+                update()
                 stack.frame.size = stack.fittingSize
                 alert.layout()
                 return
@@ -780,7 +784,7 @@ final class SectionContent: NSObject {
                 let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil, accessory: picker)
                 box.heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
                 box.heading.textColor = .secondaryLabelColor
-                if pending { box.descriptionLabel?.textColor = .tertiaryLabelColor }
+                if pending { box.descriptionLabel?.textColor = .secondaryLabelColor }
                 for row in group["rows"] as? [[String: Any]] ?? [] {
                     box.add(Self.clientSettingRow(row))
                 }
@@ -853,9 +857,12 @@ final class RestartBar: NSView {
         restart.keyEquivalent = "\r"
         discard.onClick { [weak app] in app?.discardChanges() }
         restart.onClick { [weak app] in app?.run(.restartServer) }
-        let stack = NSStackView(views: [icon, text, discard, restart])
+        // Discard and Restart keep to the trailing end, the text takes the room before them
+        let stack = NSStackView()
+        stack.setViews([icon, text], in: .leading)
+        stack.setViews([discard, restart], in: .trailing)
         stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(stack)

@@ -181,6 +181,7 @@ final class UITest {
         ok?.performClick(nil)
         let taken = Words.accountExists.replacingOccurrences(of: "{name}", with: "testuser")
         await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains(taken) }
+        check(ok?.isEnabled == false, "Add stays disabled while the sheet shows why")
         await shot(sheet, "mac-light-accounts-sheet")
         typed(fields.first, "alice@example.com")
         ok?.performClick(nil)
@@ -502,6 +503,7 @@ final class UITest {
         view.toggleFocus()
         await wait("focus mode at 760 points") { view.layout.focus }
         check(!app.mainWindow.sidebarShown, "the sidebar stays folded in focus mode at 760 points")
+        await shot(window, "mac-light-narrow-messages-focus")
         view.goBack()
         await wait("back from focus mode at 760 points") { !view.layout.focus }
         // with the sidebar shown by hand the section is narrower still: one pane at a time
