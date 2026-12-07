@@ -21,6 +21,8 @@ use crate::window::SectionView;
 pub struct ClientLine {
     pub kind: String,
     pub text: String,
+    /// where a note's value starts in its text (the sidecar's indent), so a wrapped line goes on under it
+    pub indent: usize,
 }
 
 impl ClientLine {
@@ -43,18 +45,6 @@ pub fn chunk_lines(text: &str) -> Vec<String> {
         lines.pop();
     }
     lines
-}
-
-/// How far a wrapped note line goes in, in characters: its leading spaces, and "Label: " when the note starts with
-/// one ("Verification error: ", "Names: "), so it goes on under the value
-pub fn note_lead(text: &str) -> usize {
-    let spaces = text.len() - text.trim_start_matches(' ').len();
-    let rest = &text[spaces..];
-    let label = rest
-        .find(": ")
-        .filter(|at| *at < 40)
-        .map_or(0, |at| rest[..at + 2].chars().count());
-    spaces + label
 }
 
 /// The state line of a `state` event
@@ -135,16 +125,22 @@ impl ClientStore {
             self.state.replace(data.clone());
         } else {
             let text = data.get("text").and_then(Value::as_str).unwrap_or("");
-            self.add(kind, &chunk_lines(text));
+            let indent = data.get("indent").and_then(Value::as_u64).unwrap_or(0) as usize;
+            self.add_indented(kind, &chunk_lines(text), indent);
             return;
         }
         self.changed();
     }
 
     pub fn add(&self, kind: &str, lines: &[String]) {
+        self.add_indented(kind, lines, 0);
+    }
+
+    fn add_indented(&self, kind: &str, lines: &[String], indent: usize) {
         self.lines.borrow_mut().extend(lines.iter().map(|text| ClientLine {
             kind: kind.to_string(),
             text: text.clone(),
+            indent,
         }));
         self.changed();
     }
@@ -508,7 +504,7 @@ impl ClientView {
                 _ => "info",
             };
             // a wrapped line goes on under its text; a note's under its value, past its spaces and "Label: "
-            let lead = line.marker().len() + if kind == "info" { note_lead(&line.text) } else { 0 };
+            let lead = line.marker().len() + line.indent;
             let hanging = self.hanging_tag(lead as i32 * char_width);
             buffer.insert_with_tags(&mut end, line.marker(), &[&hanging, &self.tag("marker")]);
             let mut end = buffer.end_iter();
@@ -585,12 +581,12 @@ mod tests {
     }
 
     #[test]
-    fn notes_wrap_under_their_values() {
-        assert_eq!(note_lead("    Names: DNS:localhost"), 11);
-        assert_eq!(note_lead("    v:NotBefore: Oct  6"), 17);
-        assert_eq!(note_lead("B6:B5:66:D1"), 0);
-        assert_eq!(note_lead("   SHA-256:"), 3);
-        assert_eq!(note_lead("Connecting to 127.0.0.1:1143..."), 0);
+    fn notes_keep_where_their_values_start() {
+        let store = ClientStore::default();
+        store.event(&json!({ "type": "info", "text": "  SHA-256: AB:CD", "indent": 11 }));
+        store.event(&json!({ "type": "data", "text": "* OK" }));
+        let lines = store.lines.borrow();
+        assert_eq!((lines[0].indent, lines[1].indent), (11, 0));
     }
 
     #[test]

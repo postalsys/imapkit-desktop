@@ -4,7 +4,7 @@
 use adw::prelude::*;
 
 use crate::app::{SHORTCUTS_ACCEL, SHORTCUTS_LABEL};
-use crate::generated::{COMMANDS, SECTIONS};
+use crate::generated::{COMMANDS, Menu, SECTIONS};
 use crate::keys::accel;
 
 /// The groups of the window: their titles and their rows, each a title and its accelerator
@@ -19,10 +19,14 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
         ("Main menu".to_string(), "F10".to_string()),
         (NEXT_PANE_TITLE.to_string(), "F6".to_string()),
     ];
+    // the View menu's commands with keys are those of Messages (Focus on message, Show structure, Show source)
+    let mut messages: Vec<(String, String)> = Vec::new();
     for info in COMMANDS {
         let Some(key) = &info.key else { continue };
         let rows = if info.needs.is_some() {
             &mut server
+        } else if info.menu == Menu::View {
+            &mut messages
         } else {
             &mut general
         };
@@ -33,11 +37,8 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
             None => rows.push((info.label.to_string(), accel)),
         }
     }
-    // the keys of Messages (messages.rs), apart from the table
-    let messages = MESSAGES_KEYS
-        .iter()
-        .map(|(title, accel)| (title.to_string(), accel.to_string()))
-        .collect();
+    // and Back, a key of Messages apart from the table (messages.rs)
+    messages.insert(messages.len().min(1), (BACK_TITLE.to_string(), BACK_ACCELS.to_string()));
     vec![
         ("Sections", sections),
         ("Server", server),
@@ -46,13 +47,9 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     ]
 }
 
-/// The keys of Messages: focus mode, back to the list, Structure and Source (messages.rs)
-pub const MESSAGES_KEYS: &[(&str, &str)] = &[
-    ("Focus on message", crate::app::FOCUS_ACCEL),
-    ("Back", "Escape <Control>bracketleft"),
-    ("Show structure", "<Control><Shift>u"),
-    ("Show source", "<Control>u"),
-];
+/// Back to the list in Messages: Escape and Ctrl+[ (messages.rs)
+const BACK_TITLE: &str = "Back";
+const BACK_ACCELS: &str = "Escape <Control>bracketleft";
 
 /// F6 of the window (window.rs)
 const NEXT_PANE_TITLE: &str = "Move between the sidebar and the section";
@@ -105,6 +102,8 @@ mod tests {
             ]
         );
         assert_eq!(row(2, 0), ("Focus on message", "<Control><Shift>Return"));
+        assert_eq!(row(2, 1), ("Back", "Escape <Control>bracketleft"));
+        assert_eq!(groups[2].1.len(), 4);
         assert_eq!(row(3, 0), ("Keyboard shortcuts", "<Control>question"));
         assert_eq!(row(3, 2), ("Move between the sidebar and the section", "F6"));
         assert_eq!(row(3, 3), ("Quit", "<Control>q"));

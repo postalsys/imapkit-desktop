@@ -514,8 +514,6 @@ impl App {
         });
         application.add_action(&action);
         application.set_accels_for_action(SHORTCUTS_ACTION, &[SHORTCUTS_ACCEL]);
-        // Focus on message has no key in the table; the menu shows the one Messages takes
-        application.set_accels_for_action(&detailed_action(info(Command::FocusMessage)), &[FOCUS_ACCEL]);
     }
 
     /// Opens the Keyboard shortcuts window
@@ -555,16 +553,23 @@ impl App {
                 let on = self.state.borrow().preferences.show_folders;
                 self.set_preferences(json!({ "showFolders": !on }));
             }
-            Command::FocusMessage => {
-                // Messages opens with the message it had, then takes the whole width for it
-                self.main().select(Section::Messages);
-                if let Some(view) = self.messages_view.borrow().upgrade() {
-                    view.focus(true);
-                }
-            }
+            // Messages opens with the message it had, then shows it as asked
+            Command::FocusMessage => self.with_messages(|view| {
+                view.focus(true);
+            }),
+            Command::ShowStructure => self.with_messages(|view| view.structure()),
+            Command::ShowSource => self.with_messages(|view| view.source()),
             Command::CheckUpdates => self.check_updates(),
             Command::ThirdPartyNotices => self.open_notices(),
             Command::About => self.about(),
+        }
+    }
+
+    /// Shows Messages and does `act` to it
+    fn with_messages(&self, act: impl FnOnce(&MessagesView)) {
+        self.main().select(Section::Messages);
+        if let Some(view) = self.messages_view.borrow().upgrade() {
+            act(&view);
         }
     }
 
@@ -887,9 +892,6 @@ pub const SHORTCUTS_LABEL: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ACTION: &str = "app.shortcuts";
 pub const SHORTCUTS_ACCEL: &str = "<Control>question";
 
-/// The key of Focus on message (docs/design.md, Messages)
-pub const FOCUS_ACCEL: &str = "<Control><Shift>Return";
-
 /// An entry of the primary menu: a command, or a submenu of the radio values of a preference (Reading pane)
 enum MenuEntry {
     Item(Command),
@@ -1013,7 +1015,16 @@ mod tests {
                     ])
                 ),
                 (None, names(&["Show messages as sent"])),
-                (None, names(&["Reading pane", "Show folders", "Focus on message"])),
+                (
+                    None,
+                    names(&[
+                        "Reading pane",
+                        "Show folders",
+                        "Focus on message",
+                        "Show structure",
+                        "Show source"
+                    ])
+                ),
                 (None, names(&["Check for updates\u{2026}", "Third-party notices"])),
                 (None, names(&["Keyboard shortcuts", "About ImapKit Desktop", "Quit"])),
             ]

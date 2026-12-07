@@ -115,35 +115,14 @@ impl Summary {
     }
 }
 
-/// The orders of the list: the date and the size from the largest, the sender and the subject from A
-pub const SORT_KEYS: &[&str] = &["date", "sender", "subject", "size"];
-
-/// The messages of a folder as the list shows them: those the search finds, in the order of `sort` (one of SORT_KEYS,
-/// newest first for anything else); the same key keeps the newer UID first
-pub fn listed(messages: &[Value], query: &str, sort: &str) -> Vec<Summary> {
-    let mut list: Vec<Summary> = messages
+/// The messages of a folder as the list shows them: those the search finds, in the sidecar's order (the sort asked
+/// for)
+pub fn listed(messages: &[Value], query: &str) -> Vec<Summary> {
+    messages
         .iter()
         .filter_map(Summary::from_value)
         .filter(|summary| summary.matches(query))
-        .collect();
-    let sender = |m: &Summary| {
-        if m.from_name.is_empty() {
-            m.from.to_lowercase()
-        } else {
-            m.from_name.to_lowercase()
-        }
-    };
-    list.sort_by(|a, b| {
-        let order = match sort {
-            "sender" => sender(a).cmp(&sender(b)),
-            "subject" => a.subject.to_lowercase().cmp(&b.subject.to_lowercase()),
-            "size" => b.size.cmp(&a.size),
-            // ISO dates in UTC sort as text
-            _ => b.received.cmp(&a.received),
-        };
-        order.then(b.uid.cmp(&a.uid))
-    });
-    list
+        .collect()
 }
 
 /// The line over the list: "2 messages, 1 unread"
@@ -218,49 +197,15 @@ pub fn addresses_text(list: Option<&Value>) -> String {
         .join(", ")
 }
 
-/// The sidecar's source document (sourceHtml, the escaped source in one `<pre>`) with a line of its own for every
-/// line of the source: its number in a gutter, the monospace `font` of the desktop at `size` points, and with `wrap`
-/// long lines wrapped under a marker, so the real line ends show
-pub fn source_lines(source_html: &str, font: &str, size: f64, wrap: bool) -> String {
-    let (Some(open), Some(close)) = (source_html.find("<pre"), source_html.rfind("</pre>")) else {
-        return source_html.to_string();
-    };
-    let Some(start) = source_html[open..close].find('>').map(|at| open + at + 1) else {
-        return source_html.to_string();
-    };
-    let text = &source_html[start..close];
-    let lines: Vec<&str> = text
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .collect();
-    let lines = match lines.split_last() {
-        // the source's last line break ends the last line, it starts none
-        Some((last, rest)) if last.is_empty() && !rest.is_empty() => rest,
-        _ => &lines[..],
-    };
-    let gutter = lines.len().to_string().len().max(2);
-    // a hooked arrow at the start of every line a long line wraps onto
-    let marker = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E\
-        %3Cpath d='M8 1v4H2m2-2L2 5l2 2' stroke='%23888' fill='none'/%3E%3C/svg%3E";
-    let font = font.replace(['"', '<', '>', ';', '\\'], "");
-    let style = format!(
-        "<style>.src{{font-family:\"{font}\",monospace;font-size:{size}pt;line-height:1.45;counter-reset:l;\
-         --g:{gutter}ch}}.src .l{{position:relative;min-height:1.45em;padding-left:calc(var(--g) + 2ch);\
-         white-space:{white};overflow-wrap:anywhere}}.src .l::before{{counter-increment:l;content:counter(l);\
-         position:absolute;left:0;width:var(--g);text-align:right;opacity:.45;user-select:none}}\
-         .src .l::after{{content:\"\";position:absolute;top:1.45em;bottom:0;left:calc(var(--g) + .5ch);\
-         width:1.2ch;background:url(\"{marker}\") repeat-y 0 .3em/1.2ch 1.45em;opacity:.8}}</style>",
-        white = if wrap { "pre-wrap" } else { "pre" },
-    );
-    let body: String = lines
-        .iter()
-        .map(|line| format!("<div class=\"l\">{line}</div>"))
-        .collect();
-    format!(
-        "{}{style}<div class=\"src\">{body}</div>{}",
-        &source_html[..open],
-        &source_html[close + "</pre>".len()..]
-    )
+/// The sidecar's Source document (sourceDocument) in the desktop's monospace `font` at `size` points: the CSS
+/// variables it takes its font from, before its head ends
+pub fn with_mono_font(document: &str, font: &str, size: f64) -> String {
+    let font = font.replace(['"', '<', '>', ';', '\\', '{', '}'], "");
+    let style = format!("<style>:root{{--mono:\"{font}\",monospace;--mono-size:{size}pt}}</style>");
+    match document.find("</head>") {
+        Some(at) => format!("{}{style}{}", &document[..at], &document[at..]),
+        None => format!("{style}{document}"),
+    }
 }
 
 /// A preview shown as sent in a dark window: its dark look taken out, so it shows in the light colors it was
@@ -301,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_newest_first_and_searched() {
+    fn the_list_keeps_the_sidecars_order_and_is_searched() {
         let messages = vec![
             message(
                 1,
@@ -326,22 +271,14 @@ mod tests {
             ),
         ];
         let uids = |list: Vec<Summary>| list.into_iter().map(|s| s.uid).collect::<Vec<_>>();
-        assert_eq!(uids(listed(&messages, "", "date")), [3, 2, 1]);
-        assert_eq!(uids(listed(&messages, "remote", "date")), [2]);
-        assert_eq!(uids(listed(&messages, "SENDER@example", "date")), [2]);
-        assert_eq!(uids(listed(&messages, "testuser", "date")), [3, 2, 1]);
-        assert!(listed(&messages, "nothing", "date").is_empty());
-        let list = listed(&messages, "", "date");
-        assert!(list[0].flagged() && !list[0].seen());
-        assert!(list[2].seen());
-        let subjects = |sort| {
-            listed(&messages, "", sort)
-                .into_iter()
-                .map(|s| s.subject)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(subjects("subject"), ["Remote pictures", "Same time", "Welcome"]);
-        assert_eq!(subjects("sender")[0], "Welcome");
+        assert_eq!(uids(listed(&messages, "")), [1, 2, 3]);
+        assert_eq!(uids(listed(&messages, "remote")), [2]);
+        assert_eq!(uids(listed(&messages, "SENDER@example")), [2]);
+        assert_eq!(uids(listed(&messages, "testuser")), [1, 2, 3]);
+        assert!(listed(&messages, "nothing").is_empty());
+        let list = listed(&messages, "");
+        assert!(list[2].flagged() && !list[2].seen());
+        assert!(list[0].seen());
         assert_eq!(count_line(&messages), "3 messages, 2 unread");
         assert_eq!(count_line(&messages[..1]), "1 message");
         assert!(Summary::from_value(&json!({ "subject": "no uid" })).is_none());
@@ -376,17 +313,11 @@ mod tests {
     }
 
     #[test]
-    fn the_source_gets_a_line_each() {
-        let html = "<html><head></head><body><pre style=\"font:9pt x\">From: a\r\nSubject: &lt;b&gt;\r\n\r\nbody\r\n</pre></body></html>";
-        let out = source_lines(html, "Adwaita Mono", 11.0, true);
-        assert_eq!(out.matches("<div class=\"l\">").count(), 4);
-        assert!(out.contains("<div class=\"l\">Subject: &lt;b&gt;</div><div class=\"l\"></div>"));
-        assert!(out.contains("font-family:\"Adwaita Mono\",monospace;font-size:11pt"));
-        assert!(out.contains("white-space:pre-wrap") && !out.contains("<pre"));
-        assert!(out.starts_with("<html><head></head><body>") && out.ends_with("</body></html>"));
-        assert!(source_lines(html, "x", 11.0, false).contains("white-space:pre;"));
-        // a document without a pre stays as it is
-        assert_eq!(source_lines("<p>x</p>", "x", 11.0, true), "<p>x</p>");
+    fn the_source_takes_the_desktops_monospace_font() {
+        let document = "<html><head><meta charset=\"utf-8\"></head><body><div class=\"src\"></div></body></html>";
+        let out = with_mono_font(document, "Adwaita Mono", 11.0);
+        assert!(out.contains("<style>:root{--mono:\"Adwaita Mono\",monospace;--mono-size:11pt}</style></head>"));
+        assert!(with_mono_font("<p>x</p>", "a\"};b", 10.0).starts_with("<style>:root{--mono:\"ab\",monospace"));
     }
 
     #[test]

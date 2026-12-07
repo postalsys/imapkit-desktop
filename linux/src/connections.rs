@@ -536,21 +536,18 @@ impl ConnectionsView {
             reloading: Cell::new(false),
         });
         view.connect(app, &clear_closed, &copy, &copy_data, &save, &clear);
-        for (breakpoint, short) in [(tight.clone(), true), (tight, false)] {
-            let weak = Rc::downgrade(&view);
-            let changed = move |_: &adw::Breakpoint| {
-                if let Some(view) = weak.upgrade()
-                    && view.short_times.replace(short) != short
-                {
-                    view.show_log(true);
-                }
-            };
-            if short {
-                breakpoint.connect_apply(changed);
-            } else {
-                breakpoint.connect_unapply(changed);
+        let weak = Rc::downgrade(&view);
+        tight.connect_apply(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.set_short_times(true);
             }
-        }
+        });
+        let weak = Rc::downgrade(&view);
+        tight.connect_unapply(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.set_short_times(false);
+            }
+        });
         view.refresh();
         view.refresh_stats();
         let weak = Rc::downgrade(&view);
@@ -651,6 +648,13 @@ impl ConnectionsView {
             .selected_item()
             .and_downcast::<glib::BoxedAnyObject>()
             .map(|object| object.borrow::<SessionInfo>().clone())
+    }
+
+    /// The log's times with or without their milliseconds, shown again when that changed
+    fn set_short_times(&self, short: bool) {
+        if self.short_times.replace(short) != short {
+            self.show_log(true);
+        }
     }
 
     /// The session whose log shows, None for all

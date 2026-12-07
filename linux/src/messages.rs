@@ -15,7 +15,7 @@ use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
 use crate::app::{App, OneAtATime, local_date};
-use crate::generated::words;
+use crate::generated::{SORT_KEYS, SortInfo, messages_layout as layout, words};
 use crate::mail::{self, Folder, OUTBOX, Summary};
 use crate::sections::{Field, edit_dialog, icon_button};
 use crate::sidecar::Reply;
@@ -38,7 +38,7 @@ pub struct MessagesState {
     pub list_width: Option<i32>,
     pub list_width_picker: Option<i32>,
     pub list_height: Option<i32>,
-    /// the list's order, one of mail::SORT_KEYS (date when None)
+    /// the list's order, the name of one of the table's SORT_KEYS (date when None)
     pub sort: Option<String>,
 }
 
@@ -236,9 +236,8 @@ pub struct MessagesView {
     pub mode: adw::ToggleGroup,
     modes: gtk::Stack,
     pub copy_bodystructure: gtk::Button,
-    /// Source's Wrap lines, and the sidecar's source document it shows
+    /// Source's Wrap lines
     pub wrap_lines: gtk::ToggleButton,
-    source_html: RefCell<String>,
     pub structure_pane: StructurePane,
     /// the header, the pictures bar and the attachments over the web view, hidden while it shows the source
     message_header: gtk::Box,
@@ -437,9 +436,9 @@ impl MessagesView {
             .css_classes(["dim-label", "caption"])
             .build();
         let sort_menu = gio::Menu::new();
-        for key in mail::SORT_KEYS {
-            let item = gio::MenuItem::new(Some(&words::SORT_BY.replace("{key}", key)), None);
-            item.set_action_and_target_value(Some("msg.sort"), Some(&key.to_variant()));
+        for key in SORT_KEYS {
+            let item = gio::MenuItem::new(Some(&sort_label(key.label)), None);
+            item.set_action_and_target_value(Some("msg.sort"), Some(&key.name.to_variant()));
             sort_menu.append_item(&item);
         }
         let sort = gtk::MenuButton::builder()
@@ -680,11 +679,13 @@ impl MessagesView {
             .height_request(300)
             .build();
         // the tiers: the picker from 999 down, one pane at a time under 700 (the later breakpoint wins)
-        let picker_breakpoint =
-            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 999px").expect("a condition"));
+        let picker_breakpoint = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse(&format!("max-width: {}px", layout::WIDE_FROM - 1)).expect("a condition"),
+        );
         root.add_breakpoint(picker_breakpoint);
-        let narrow_breakpoint =
-            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 699px").expect("a condition"));
+        let narrow_breakpoint = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse(&format!("max-width: {}px", layout::MIDDLE_FROM - 1)).expect("a condition"),
+        );
         root.add_breakpoint(narrow_breakpoint.clone());
         picker
             .bind_property("active", &split, "show-sidebar")
@@ -739,7 +740,6 @@ impl MessagesView {
             modes,
             copy_bodystructure,
             wrap_lines,
-            source_html: RefCell::default(),
             structure_pane,
             message_header,
             structure_of: RefCell::default(),
@@ -910,11 +910,12 @@ impl MessagesView {
         });
         let weak = Rc::downgrade(self);
         self.wrap_lines.connect_toggled(move |_| {
+            // the sidecar lays the source out again
             if let Some(view) = weak.upgrade()
                 && view.mode_name() == "source"
-                && view.source_of.borrow().is_some()
+                && view.source_of.replace(None).is_some()
             {
-                view.show_source();
+                view.show_mode();
             }
         });
         let weak = Rc::downgrade(self);
@@ -1009,12 +1010,7 @@ impl MessagesView {
         self.table.add_controller(list_keys);
         let keys = gtk::ShortcutController::new();
         keys.set_scope(gtk::ShortcutScope::Managed);
-        for (trigger, action) in [
-            ("<Control>s", "msg.save"),
-            ("<Control>u", "msg.source"),
-            ("<Control><Shift>u", "msg.structure"),
-            ("<Control>f", "msg.search"),
-        ] {
+        for (trigger, action) in [("<Control>s", "msg.save"), ("<Control>f", "msg.search")] {
             keys.add_shortcut(gtk::Shortcut::new(
                 gtk::ShortcutTrigger::parse_string(trigger),
                 Some(gtk::NamedAction::new(action)),
@@ -1066,7 +1062,8 @@ impl MessagesView {
                 app.messages.borrow_mut().sort = Some(key);
             }
             view.update_sort();
-            view.fill_list();
+            // the sidecar sorts
+            view.reload_list();
         });
         group.add_action(&sort);
         self.root.insert_action_group("msg", Some(&group));
@@ -1195,6 +1192,20 @@ impl MessagesView {
             });
             paned.add_controller(drag);
         }
+        // the even split of Reading pane Bottom follows the area's height until the user drags it
+        let weak = Rc::downgrade(self);
+        self.reading_paned.connect_max_position_notify(move |paned| {
+            if let Some(view) = weak.upgrade()
+                && paned.orientation() == gtk::Orientation::Vertical
+                && view
+                    .app()
+                    .is_some_and(|app| app.messages.borrow().list_height.is_none())
+            {
+                view.arranging.set(true);
+                paned.set_position(view.bottom_default());
+                view.arranging.set(false);
+            }
+        });
         let weak = Rc::downgrade(self);
         self.folders_paned.connect_position_notify(move |paned| {
             if let Some(view) = weak.upgrade()
@@ -1282,7 +1293,12 @@ impl MessagesView {
                 self.split.set_sidebar(None::<&gtk::Widget>);
                 self.folders_paned.set_start_child(Some(&self.folder_pane));
             }
-            let width = in_range(app.messages.borrow().folders_width, 200, 160, 280);
+            let width = in_range(
+                app.messages.borrow().folders_width,
+                layout::FOLDERS_WIDTH,
+                layout::FOLDERS_MIN,
+                layout::FOLDERS_MAX,
+            );
             self.folders_paned.set_position(width);
         } else if self.split.sidebar().is_none() {
             self.folders_paned.set_start_child(None::<&gtk::Widget>);
@@ -1290,12 +1306,17 @@ impl MessagesView {
         }
         self.picker.set_visible(!folders_beside && !focused);
         // the picker's flyout covers the list whole, no strip of it beside the folders
-        let flyout = if tier == Tier::Picker {
-            in_range(app.messages.borrow().list_width_picker, 300, 260, 480)
+        let middle_list = in_range(
+            app.messages.borrow().list_width_picker,
+            layout::MIDDLE_LIST_WIDTH,
+            layout::LIST_MIN,
+            layout::LIST_MAX,
+        );
+        self.cover_list(if tier == Tier::Picker {
+            middle_list
         } else {
-            280
-        };
-        self.cover_list(flyout);
+            layout::FOLDERS_MAX
+        });
         // the list and the reading pane: side by side, one over the other, or one of them alone
         let reader_alone = focused || (tier == Tier::Narrow && self.narrow_reader.get());
         let single = reader_alone || tier == Tier::Narrow || preferences.reading_pane == ReadingPane::Off;
@@ -1311,17 +1332,20 @@ impl MessagesView {
         } else {
             let state = app.messages.borrow();
             let (orientation, position) = match (preferences.reading_pane, tier) {
-                (ReadingPane::Bottom, _) => (gtk::Orientation::Vertical, in_range(state.list_height, 230, 120, 600)),
-                (_, Tier::Wide) => (gtk::Orientation::Horizontal, in_range(state.list_width, 320, 260, 480)),
-                _ => (
-                    gtk::Orientation::Horizontal,
-                    in_range(state.list_width_picker, 300, 260, 480),
+                (ReadingPane::Bottom, _) => (
+                    gtk::Orientation::Vertical,
+                    state.list_height.unwrap_or_else(|| self.bottom_default()),
                 ),
+                (_, Tier::Wide) => (
+                    gtk::Orientation::Horizontal,
+                    in_range(state.list_width, layout::LIST_WIDTH, layout::LIST_MIN, layout::LIST_MAX),
+                ),
+                _ => (gtk::Orientation::Horizontal, middle_list),
             };
             // beside the reading pane the list keeps its least width
             self.list_pane
                 .set_width_request(if orientation == gtk::Orientation::Horizontal {
-                    260
+                    layout::LIST_MIN
                 } else {
                     -1
                 });
@@ -1360,6 +1384,18 @@ impl MessagesView {
             .set_tooltip_text(Some(if focused { "Leave focus" } else { "Focus on message" }));
         self.arranging.set(false);
         self.update_position();
+    }
+
+    /// The list's height over the reading pane until the user drags it: half the area, the reading pane at least
+    /// BOTTOM_READER_MIN
+    fn bottom_default(&self) -> i32 {
+        let height = self.area.height();
+        if height <= 0 {
+            return 230;
+        }
+        (height * layout::BOTTOM_LIST_PERCENT / 100)
+            .min(height - layout::BOTTOM_READER_MIN)
+            .max(0)
     }
 
     /// The folders' flyout `width` px wide
@@ -1426,16 +1462,22 @@ impl MessagesView {
         self.step_down.set_sensitive(known && at + 1 < count);
     }
 
-    /// The list's order
+    /// The list's order: one of the table's sort keys, the date when none was picked
+    fn sort_info(&self) -> &'static SortInfo {
+        let name = self.app().and_then(|app| app.messages.borrow().sort.clone());
+        SORT_KEYS
+            .iter()
+            .find(|key| Some(key.name) == name.as_deref())
+            .unwrap_or(&SORT_KEYS[0])
+    }
+
     fn sort_key(&self) -> String {
-        self.app()
-            .and_then(|app| app.messages.borrow().sort.clone())
-            .unwrap_or_else(|| "date".to_string())
+        self.sort_info().name.to_string()
     }
 
     /// "Sort by date" on the sort button
     fn update_sort(&self) {
-        self.sort.set_label(&words::SORT_BY.replace("{key}", &self.sort_key()));
+        self.sort.set_label(&sort_label(self.sort_info().label));
     }
 
     /// The picker's words: the account and the folder, "testuser · Inbox"
@@ -1596,7 +1638,9 @@ impl MessagesView {
             return;
         }
         let weak = Rc::downgrade(self);
-        self.call("messages", json!({ "path": path }), move |reply| {
+        let sort = self.sort_info();
+        let params = json!({ "path": path, "sort": sort.name, "ascending": sort.ascending });
+        self.call("messages", params, move |reply| {
             let Some(view) = weak.upgrade() else { return };
             let again = view.list_requests.done();
             if view.path().as_deref() == Some(&path) {
@@ -1614,7 +1658,7 @@ impl MessagesView {
 
     /// Shows the folder's messages the search finds, newest first, and selects the one open
     fn fill_list(&self) {
-        let list = mail::listed(&self.messages.borrow(), &self.search.text(), &self.sort_key());
+        let list = mail::listed(&self.messages.borrow(), &self.search.text());
         self.count_label.set_label(&mail::count_line(&self.messages.borrow()));
         let uid = self.app().and_then(|app| app.messages.borrow().uid);
         self.reloading.set(true);
@@ -2119,9 +2163,8 @@ impl MessagesView {
                     "messageSource",
                     |view| &view.source_of,
                     |view, source| {
-                        let html = source.get("sourceHtml").and_then(Value::as_str).unwrap_or("");
-                        view.source_html.replace(html.to_string());
-                        view.show_source();
+                        let html = source.get("sourceDocument").and_then(Value::as_str).unwrap_or("");
+                        view.show_source(html);
                     },
                 );
             }
@@ -2131,7 +2174,7 @@ impl MessagesView {
     }
 
     /// The source in the desktop's monospace font, a line each, wrapped as Wrap lines says
-    fn show_source(&self) {
+    fn show_source(&self, document: &str) {
         let font = gtk::pango::FontDescription::from_string(&adw::StyleManager::default().monospace_font_name());
         let size = match font.size() {
             0 => 10.0,
@@ -2140,8 +2183,7 @@ impl MessagesView {
         let family = font
             .family()
             .map_or_else(|| "monospace".to_string(), |family| family.to_string());
-        let html = mail::source_lines(&self.source_html.borrow(), &family, size, self.wrap_lines.is_active());
-        self.web.show(&html, false);
+        self.web.show(&mail::with_mono_font(document, &family, size), false);
     }
 
     /// Asks the sidecar for Structure or Source of a message (`method`), remembered in `slot` as shown; `show` puts
@@ -2155,7 +2197,11 @@ impl MessagesView {
     ) {
         slot(self).replace(Some(key.clone()));
         let me = self.me.clone();
-        let params = json!({ "path": key.1, "uid": key.2 });
+        let mut params = json!({ "path": key.1, "uid": key.2 });
+        // the sidecar lays the source out wrapped or not
+        if method == "messageSource" {
+            params["wrap"] = json!(self.wrap_lines.is_active());
+        }
         self.call(method, params, move |reply| {
             let Some(view) = me.upgrade() else { return };
             if slot(&view).borrow().as_ref() != Some(&key) {
@@ -2447,6 +2493,11 @@ impl MessagesView {
             app.prompt(heading, None, current, verb, done);
         }
     }
+}
+
+/// "Sort by date": the words of the sort button and its menu for a sort key's label
+fn sort_label(label: &str) -> String {
+    words::SORT_BY.replace("{key}", &label.to_lowercase())
 }
 
 /// A remembered divider, or `default` when there is none or it is out of `min..=max`
