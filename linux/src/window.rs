@@ -106,6 +106,10 @@ struct SectionRow {
 pub trait SectionView {
     fn widget(&self) -> gtk::Widget;
     fn refresh(&self);
+    /// The buttons the section puts at the end of the header bar, in their order
+    fn header_buttons(&self) -> Vec<gtk::Widget> {
+        Vec::new()
+    }
 }
 
 /// Makes the view of a section, None for a section that is not built yet
@@ -118,6 +122,9 @@ pub struct MainWindow {
     pub status: StatusView,
     pub content: adw::NavigationPage,
     toolbar: adw::ToolbarView,
+    /// the section's header bar, and the buttons the section shown put in it
+    header: adw::HeaderBar,
+    header_buttons: RefCell<Vec<gtk::Widget>>,
     toasts: adw::ToastOverlay,
     /// the bar over every section while the settings differ from the running ones
     pub restart_bar: gtk::Revealer,
@@ -203,7 +210,8 @@ impl MainWindow {
 
         // the section: a header bar with its title, the restart bar, then its page
         let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
+        let header = adw::HeaderBar::new();
+        toolbar.add_top_bar(&header);
         let (restart_bar, restart, discard) = restart_bar();
         toolbar.add_top_bar(&restart_bar);
         let content = adw::NavigationPage::builder()
@@ -234,6 +242,8 @@ impl MainWindow {
             status,
             content,
             toolbar,
+            header,
+            header_buttons: RefCell::default(),
             toasts,
             restart_bar,
             restart,
@@ -297,10 +307,19 @@ impl MainWindow {
         // the view shown goes first, so it lets go of what it watches before the next one starts
         self.current.take();
         self.toolbar.set_content(None::<&gtk::Widget>);
+        for button in self.header_buttons.take() {
+            self.header.remove(&button);
+        }
         let builder = self.builder.borrow().clone();
         match builder.and_then(|build| build(info)) {
             Some(view) => {
                 self.toolbar.set_content(Some(&view.widget()));
+                let buttons = view.header_buttons();
+                // pack_end puts each one before the ones packed earlier
+                for button in buttons.iter().rev() {
+                    self.header.pack_end(button);
+                }
+                self.header_buttons.replace(buttons);
                 view.refresh();
                 self.current.replace(Some(view));
             }
