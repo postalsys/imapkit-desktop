@@ -122,6 +122,32 @@ final class UITest {
         await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Loaded by SEARCHRES.") } }
     }
 
+    /// Accounts: the list, Add through its sheet with a refused name first, Discard
+    func accounts(_ window: NSWindow) async {
+        app.mainWindow.select(.accounts)
+        await wait("Accounts lists testuser with its messages") { text(in: window.contentView!).contains { $0.contains("message") } }
+        guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
+            check(false, "Accounts has Add")
+            return
+        }
+        add.performClick(nil)
+        await wait("Add opens a sheet") { window.attachedSheet != nil }
+        guard let sheet = window.attachedSheet else { return }
+        let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == "OK" }
+        fields.first?.stringValue = "testuser"
+        fields.last?.stringValue = "secret"
+        ok?.performClick(nil)
+        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains("There is already an account testuser.") }
+        await shot(sheet, "mac-light-accounts-sheet")
+        fields.first?.stringValue = "alice@example.com"
+        ok?.performClick(nil)
+        await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
+        await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
+        await shot(window, "mac-light-accounts-changed")
+        app.discardChanges()
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -135,6 +161,7 @@ final class UITest {
 
         await overview(window)
         await extensions(window)
+        await accounts(window)
 
         for appearance in [Appearance.light, .dark] {
             app.setPreferences(["appearance": appearance.rawValue])

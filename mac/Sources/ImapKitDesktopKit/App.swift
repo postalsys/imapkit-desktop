@@ -388,7 +388,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         sidecar.send("reset") { [weak self] reply in self?.report(reply) }
     }
 
-    private func report(_ reply: Sidecar.Reply) {
+    func report(_ reply: Sidecar.Reply) {
         guard case .failure(let error) = reply else { return }
         let alert = NSAlert()
         alert.messageText = Words.appName

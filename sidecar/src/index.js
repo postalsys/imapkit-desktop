@@ -23,6 +23,7 @@ import { releaseUpdate } from './update.js';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { summarize, parseMessage, sourceDocument, readAttachment, readAttachments, composeMessage } from './messages.js';
 import { extensionsView } from './extensions.js';
+import { oauthView, decisionOf } from './oauth-view.js';
 import { overview } from './overview.js';
 import { APPEARANCES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
 
@@ -454,8 +455,12 @@ const methods = {
     // the OAuth provider while it runs
     oauthState: () => server.oauthState(),
 
+    // the OAuth section of the shells (src/oauth-view.js)
+    oauthView: () => oauthView(server.oauthState()),
+
     // the outcome of the next sign-in, e.g. "deny", { error: "temporarily_unavailable" } or "wrong-state"
-    oauthQueue: params => server.oauthControl.queueOAuthDecision({ decision: params.decision }),
+    oauthQueue: params =>
+        server.oauthControl.queueOAuthDecision({ decision: typeof params.decision === 'string' ? decisionOf(params.decision) : params.decision }),
 
     oauthClearQueue: () => server.oauthControl.clearOAuthDecisions(),
 

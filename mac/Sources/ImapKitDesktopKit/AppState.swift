@@ -28,6 +28,8 @@ public final class AppState {
     public private(set) var draft: [String: Any] = [:]
     /// The default settings of the sidecar, for Restore defaults
     public private(set) var defaults: [String: Any] = [:]
+    /// The quirk presets of ImapKit, `[{ name, description }]`
+    public private(set) var quirks: [[String: Any]] = []
     public private(set) var preferences: [String: Any] = [:]
     public private(set) var version = ""
     public private(set) var openSessions = 0
@@ -60,6 +62,7 @@ public final class AppState {
         config = hello["config"] as? [String: Any] ?? [:]
         draft = config
         defaults = hello["defaults"] as? [String: Any] ?? [:]
+        quirks = hello["quirks"] as? [[String: Any]] ?? []
         preferences = hello["preferences"] as? [String: Any] ?? [:]
         if let status = hello["status"] as? [String: Any] {
             apply(status: status)
