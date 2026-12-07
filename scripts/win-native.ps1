@@ -7,6 +7,7 @@ Add-Type -ReferencedAssemblies Accessibility -Namespace Native -Name Win -Member
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
@@ -131,7 +132,7 @@ public static void Press(ushort vk, ushort modifier) {
 $WM_SETTEXT = 0x000C; $WM_GETTEXT = 0x000D; $WM_CLOSE = 0x0010; $WM_KEYDOWN = 0x0100; $WM_KEYUP = 0x0101; $WM_COMMAND = 0x0111
 $BM_GETCHECK = 0x00F0
 $BM_CLICK = 0x00F5; $CB_SETCURSEL = 0x014E; $CBN_SELCHANGE = 1
-$LB_GETTEXT = 0x0189; $LB_GETCOUNT = 0x018B; $LB_GETITEMRECT = 0x0198
+$LB_GETTEXT = 0x0189; $LB_GETCOUNT = 0x018B; $LB_GETITEMRECT = 0x0198; $LB_GETCURSEL = 0x0188
 $IDC_SECTIONS = 301; $IDC_STATE = 302; $IDC_DETAIL = 303; $IDC_SERVER = 304; $IDC_SECTION = 400; $IDC_TITLE = 401
 $IDC_RESTART = 410; $IDC_DISCARD = 411; $IDC_BAR_TEXT = 412; $IDC_SESSIONS = 420; $IDC_LOG = 421
 # the menu ids of the sections, 2000 and their index in the table (host-win/src/main.cpp)
