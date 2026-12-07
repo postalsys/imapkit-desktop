@@ -17,10 +17,6 @@ using Group = SectionView::Group;
 
 const wchar_t* const kDot = L"  ·  ";
 
-std::wstring Plural(long long count, const wchar_t* word) {
-    return std::to_wstring(count) + L" " + word + (count == 1 ? L"" : L"s");
-}
-
 // "2026-12-07T11:05:00.000Z" in the user's own way of writing a date and a time
 std::wstring LocalTime(const std::string& iso) {
     int year, month, day, hour, minute, second;
@@ -182,7 +178,8 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
                                        })),
                                        ES_RIGHT);
             if (row.nullable) {
-                SendMessageW(setting->field, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::NoLimit));
+                // the default the server uses when it is empty, else No limit
+                SendMessageW(setting->field, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(row.empty ? row.empty : gen::words::NoLimit));
             }
             view.SetWidth(setting->field, 140);
             controls = {setting->field};
@@ -277,9 +274,7 @@ public:
     using Builder::Builder;
 
     void Build(const std::string& custom, Group& group) {
-        if (custom == "status") {
-            Status(group);
-        } else if (custom == "client_settings") {
+        if (custom == "client_settings") {
             ClientSettings(group);
         } else if (custom == "extensions") {
             Extensions(group);
@@ -299,6 +294,8 @@ public:
             OAuthTokens(group);
         } else if (custom == "rest_address") {
             RestAddress(group);
+        } else if (custom == "rest_reference") {
+            RestReference(group);
         } else {
             Note(group, gen::words::ComingSoon);
         }
@@ -306,35 +303,6 @@ public:
 
 private:
     // ---- Overview ----
-
-    // the server's state and where it listens, a row a service, with Start or Stop
-    void Status(Group& group) {
-        group.signature = [] {
-            const AppState& state = TheState();
-            return std::to_string(static_cast<int>(state.server)) + Narrow(state.detail) + (state.overview.is_object() ? state.overview.value("services", json()).dump() : "");
-        };
-        group.build = [this](Group& g) {
-            const AppState& state = TheState();
-            bool running = state.server == ServerState::Running;
-            std::wstring head = StateLabel(state.server);
-            if (state.server == ServerState::Failed) {
-                head += L": " + state.detail;
-            }
-            HWND button = Button(running ? gen::words::Stop : gen::words::Start,
-                                 [] { RunCommand(TheState().server == ServerState::Running ? gen::Command::StopServer : gen::Command::StartServer); },
-                                 running ? look::ButtonKind::Standard : look::ButtonKind::Accent);
-            EnableWindow(button, state.server != ServerState::Starting);
-            SectionView::Row& row = view_.AddRow(g, RowKind::Normal, head, running ? L"" : state.detail, {button});
-            row.strong = true;
-            const json services = state.overview.is_object() ? state.overview.value("services", json::array()) : json::array();
-            for (const json& service : services) {
-                HWND address = Value(JsonText(service, "address"));
-                view_.SetInk(address, running ? look::Role::Text : look::Role::GrayText);
-                view_.SetWidth(address, 300);
-                Item(g, JsonText(service, "name"), JsonText(service, "detail"), {address});
-            }
-        };
-    }
 
     // what to enter in an email client, a row a value with its own Copy
     void ClientSettings(Group& group) {
@@ -509,7 +477,10 @@ private:
                     HWND edit = Button(gen::words::Edit, [this, index] { EditAccount(index); });
                     HWND remove = Button(gen::words::Remove, [this, index] { RemoveItem("users", index); });
                     EnableWindow(remove, users.size() > 1);
-                    Item(g, name + (i == 0 ? L"  (receives mail that names no account)" : L""), detail, {edit, remove});
+                    if (i == 0) {
+                        detail += kDot + std::wstring(gen::words::DefaultAccount);
+                    }
+                    Item(g, name, detail, {edit, remove});
                 }
             });
     }
@@ -582,18 +553,20 @@ private:
                     }));
                     bool on = std::find(selected.begin(), selected.end(), json(name)) != selected.end();
                     SendMessageW(toggle, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
-                    view_.AddRow(g, RowKind::Normal, Widen(name), JsonText(quirk, "description"), {toggle});
+                    // the title for people, the preset's name before what it does
+                    std::wstring title = JsonText(quirk, "title");
+                    view_.AddRow(g, RowKind::Normal, title.empty() ? Widen(name) : title, Widen(name) + kDot + JsonText(quirk, "description"), {toggle});
                 }
             });
     }
 
     void Script(Group& group) {
-        group.accessory.push_back(Button(L"Rule reference", [] { Open(L"https://imapkit.com/docs/faults/scripted-faults"); }));
+        group.accessory.push_back(Button(gen::words::RuleReference, [] { Open(gen::words::RuleReferenceUrl); }));
         group.accessory.push_back(Button(L"Clear", [] { EditSetting("script", json::array()); }));
         group.accessory.push_back(Button(L"Load…", [this] { LoadScript(); }));
         List(
             group, [this] { return Items("script").dump(); },
-            L"No script rules. Load a JSON file of rules that refuse or delay commands, cut responses short or drop connections.",
+            gen::words::ScriptEmpty,
             [this](Group& g) {
                 json rules = Items("script");
                 for (size_t i = 0; i < rules.size(); i++) {
@@ -703,9 +676,11 @@ private:
             });
             EnableWindow(choice, running);
             EnableWindow(queue, running);
-            view_.AddRow(g, RowKind::Normal, L"Outcome", L"", {choice, queue});
+            SectionView::Row& row = view_.AddRow(g, RowKind::Normal, L"Outcome", L"", {choice, queue});
             if (!running) {
-                Note(g, L"Start the server with the OAuth provider on to queue outcomes.");
+                // the title as dim as its controls
+                view_.SetInk(row.title, look::Role::GrayText);
+                Note(g, gen::words::OauthQueueOff);
                 return;
             }
             const json queued = oauth.value("queued", json::array());
@@ -824,11 +799,39 @@ private:
                         continue;
                     }
                     std::wstring address = JsonText(service, "address");
-                    Item(g, address, L"Requests from other computers need the token.",
-                         {Button(L"API reference", [] { Open(L"https://imapkit.com/docs/rest-api/overview"); }),
-                          Button(gen::words::Copy, [address] { CopyToClipboard(MainWindow(), address); })});
+                    Item(g, address, L"Requests from other computers need the token.", {Button(gen::words::Copy, [address] { CopyToClipboard(MainWindow(), address); })});
                 }
             });
+    }
+
+    // the address of the REST API while it listens, else empty
+    static std::wstring RestListening() {
+        const json& overview = TheState().overview;
+        if (TheState().server != ServerState::Running || !overview.is_object()) {
+            return L"";
+        }
+        for (const json& service : overview.value("services", json::array())) {
+            if (JsonString(service, "id") == "rest") {
+                return JsonText(service, "address");
+            }
+        }
+        return L"";
+    }
+
+    // the documentation of the endpoints, and the OpenAPI document the server itself serves
+    void RestReference(Group& group) {
+        group.signature = [] { return Narrow(RestListening()); };
+        group.build = [this](Group& g) {
+            std::wstring address = RestListening();
+            if (!address.empty() && address.rfind(L"http", 0) != 0) {
+                address = L"http://" + address;
+            }
+            std::wstring document = address.empty() ? L"" : address + L"/v1/openapi.json";
+            Item(g, gen::words::ApiReference, gen::words::ApiReferenceUrl, {Button(L"Open", [] { Open(gen::words::ApiReferenceUrl); })});
+            HWND open = Button(L"Open", [document] { Open(document.c_str()); });
+            EnableWindow(open, !document.empty());
+            Item(g, gen::words::OpenapiDocument, document.empty() ? L"Served while the REST API listens." : document, {open});
+        };
     }
 };
 

@@ -108,7 +108,8 @@ function OverviewSteps {
     Say '-- Overview'
     [void](ClickRow 'Overview')
     Check ([bool](WaitFor { HasText 'testuser' } 10)) 'Overview lists the client settings'
-    Check (HasText "127.0.0.1:$script:imap") "Overview shows where IMAP listens (127.0.0.1:$script:imap)"
+    Check (HasText "$script:imap") "the client settings show the IMAP port ($script:imap)"
+    Check (-not (HasText 'Status')) 'Overview has no Status group, the sidebar shows the state'
     $field = FieldNamed 'IMAP port'
     if (-not $field) { Check $false 'Overview has the IMAP port field'; return }
     $changed = (FreePorts 1)[0]
@@ -311,16 +312,26 @@ function MessagesSteps {
     MouseAway
     Start-Sleep -Milliseconds 800
     [void](Shot 'win-light-messages-outbox')
+    # Structure in the reading pane: the parts, the header fields, the BODYSTRUCTURE as a FETCH sends it
+    $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
+    ClickWindow (& $item 478)
+    Check ([bool](WaitFor { (& $visible 454) -and (@([Native.Win]::AccessibleItems((& $item 454))) | Where-Object { $_.Contains('text/html') }) } 10)) "Show structure lists the parts with text/html ($(@([Native.Win]::AccessibleItems((& $item 454))) -join '; '))"
+    Check (-not (& $visible 480)) 'the header of the message hides while the structure shows'
+    MouseAway
+    Start-Sleep -Milliseconds 500
+    [void](Shot 'win-light-messages-structure')
+    ClickWindow (& $item 451)
+    Check ([bool](WaitFor { (& $visible 455) -and (@([Native.Win]::AccessibleItems((& $item 455))) | Where-Object { $_.StartsWith('Subject ') }) } 5)) 'Headers lists the Subject field'
+    ClickWindow (& $item 452)
+    Check ([bool](WaitFor { (& $visible 456) -and (TextOf (& $item 456)).Contains('"TEXT" "HTML"') } 5)) "BODYSTRUCTURE shows the list a FETCH sends ($(TextOf (& $item 456)))"
+    # Source in the pane too, from the bar
     ClickWindow (& $item 477)
-    $source = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopSource', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
-    Check ([bool]$source) 'Source opens a window'
-    if (-not $source) { [void](Shot 'debug-source' -Keep) }
-    if ($source) {
-        Start-Sleep -Milliseconds 1500
-        [void](Shot 'win-light-messages-source' -Keep)
-        [void][Native.Win]::PostMessage($source, $WM_COMMAND, [IntPtr]2, [IntPtr]::Zero)
-        Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($source) } 5)) 'Close closes the source'
-    }
+    Check ([bool](WaitFor { -not (& $visible 456) -and -not (& $visible 480) -and (& $visible 459) } 5)) 'Show source switches the pane to the source'
+    MouseAway
+    Start-Sleep -Milliseconds 1500
+    [void](Shot 'win-light-messages-source')
+    ClickWindow (& $item 457)
+    Check ([bool](WaitFor { & $visible 480 } 5)) 'Message shows the message again'
     [void](& $clickRow 461 'Inbox')
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 5)) 'back in the Inbox'
 

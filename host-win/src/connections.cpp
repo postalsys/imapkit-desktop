@@ -30,6 +30,17 @@ struct Session {
     }
 };
 
+// a session's name from its id: "imap-3" is "IMAP 3", like Session::Title()
+std::wstring SessionTitle(const std::string& id) {
+    size_t dash = id.rfind('-');
+    if (dash == std::string::npos) {
+        return Widen(id);
+    }
+    std::wstring kind = Widen(id.substr(0, dash));
+    std::transform(kind.begin(), kind.end(), kind.begin(), towupper);
+    return kind + L" " + Widen(id.substr(dash + 1));
+}
+
 // a line of the protocol log
 struct Line {
     std::string session;
@@ -170,8 +181,8 @@ std::wstring StatsLine(const json& stats) {
         return std::wstring(buffer);
     };
     const wchar_t* dot = L"  \u00B7  ";
-    std::wstring line = std::to_wstring(stats.value("sessions", 0LL)) + L" sessions" + dot + std::to_wstring(stats.value("logins", 0LL)) + L" logins" + dot +
-                        std::to_wstring(commands.value("total", 0LL)) + L" commands (" + std::to_wstring(commands.value("NO", 0LL)) + L" NO, " +
+    std::wstring line = Plural(stats.value("sessions", 0LL), L"session") + dot + Plural(stats.value("logins", 0LL), L"login") + dot +
+                        Plural(commands.value("total", 0LL), L"command") + L" (" + std::to_wstring(commands.value("NO", 0LL)) + L" NO, " +
                         std::to_wstring(commands.value("BAD", 0LL)) + L" BAD)";
     if (latency.contains("p95") && latency["p95"].is_number()) {
         wchar_t buffer[32];
@@ -335,7 +346,8 @@ struct ConnectionsView::Impl {
         for (const Line* line : lines) {
             std::wstring prefix = ClockTime(line->time, true);
             if (all) {
-                std::wstring session = Widen(line->session);
+                // the session's name as the list says it: "IMAP 3" for imap-3
+                std::wstring session = SessionTitle(line->session);
                 session.resize(std::max<size_t>(session.size(), 8), L' ');
                 prefix += L" " + session;
             }

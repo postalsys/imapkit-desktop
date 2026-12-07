@@ -102,6 +102,10 @@ std::wstring JsonWords(const json& value) {
     return value.is_string() ? Widen(value.get<std::string>()) : value.is_null() ? std::wstring() : Widen(value.dump());
 }
 
+std::wstring Plural(long long count, const wchar_t* word) {
+    return std::to_wstring(count) + L" " + word + (count == 1 ? L"" : L"s");
+}
+
 void CopyToClipboard(HWND owner, const std::wstring& text) {
     if (!OpenClipboard(owner)) {
         return;
