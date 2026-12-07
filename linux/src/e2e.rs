@@ -773,13 +773,28 @@ impl Test {
                 .is_some_and(|view| view.has_message("Notes from the test"))
         })
         .await;
+        // opening the new message marks it read, and the count over the list follows; then it is unread again
+        let count = || {
+            descendants::<gtk::Label>(self.app.main().window.upcast_ref())
+                .into_iter()
+                .any(|label| label.is_mapped() && label.label() == "2 messages")
+        };
+        self.check(
+            self.select_message("Notes from the test"),
+            "the new message can be selected",
+        );
+        self.wait("opening a message updates the count over the list", count)
+            .await;
+        if let Some(view) = self.messages_view() {
+            view.toggle_read();
+        }
+        self.wait("the list says how many messages and how many unread", || {
+            self.shows("2 messages, 1 unread")
+        })
+        .await;
         // the welcome message open for the pictures of the sections
         self.select_message("Welcome");
         self.wait_message().await;
-        self.check(
-            self.shows("2 messages, 1 unread"),
-            "the list says how many messages and how many unread",
-        );
     }
 
     async fn run(self: Rc<Self>) {

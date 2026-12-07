@@ -56,6 +56,27 @@ fn note_row(text: &str) -> adw::ActionRow {
         .build()
 }
 
+/// Puts a group's description on a line of its own under its heading row (the title and the buttons), rather than
+/// beside the buttons; the group's first box holds the heading row, then the rows
+fn description_under_heading(form: &adw::PreferencesGroup) {
+    let Some(text) = form.description() else { return };
+    let outer = form.first_child();
+    let Some(heading) = outer.as_ref().and_then(|outer| outer.first_child()) else {
+        return;
+    };
+    let Some(outer) = outer.and_downcast::<gtk::Box>() else {
+        return;
+    };
+    form.set_description(None);
+    let line = gtk::Label::builder()
+        .label(text.as_str())
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["dim-label", "group-description"])
+        .build();
+    outer.insert_child_after(&line, Some(&heading));
+}
+
 /// Opens a link in the browser
 fn open_link(widget: &impl IsA<gtk::Widget>, link: &str) {
     let window = widget.root().and_downcast::<gtk::Window>();
@@ -719,6 +740,7 @@ impl SectionContent {
         let clear = button("Clear");
         let load = button("Load\u{2026}");
         Self::header(form, &[reference.upcast_ref(), clear.upcast_ref(), load.upcast_ref()]);
+        description_under_heading(form);
         reference.connect_clicked(|button| open_link(button, words::RULE_REFERENCE_URL));
         self.connect(&clear, |_, app| app.edit("script", json!([])));
         self.connect(&load, |_, app| load_script(app));

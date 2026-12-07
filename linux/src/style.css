@@ -134,3 +134,8 @@ row.conflict .subtitle {
 .folder-pane {
     background-color: var(--sidebar-bg-color);
 }
+
+/* a group's description on a line of its own under its heading row (Script rules) */
+.group-description {
+    margin-bottom: 6px;
+}
