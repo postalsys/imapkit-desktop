@@ -13,6 +13,8 @@ namespace {
 constexpr int kWidth = 240;
 constexpr int kCompactWidth = 48;
 constexpr int kStatusHeight = 64;
+// the rail's status band: the menu button over the server's
+constexpr int kRailStatusHeight = 84;
 constexpr int kHeaderHeight = 32;
 constexpr int kRowHeight = 34;
 constexpr int kIconSize = 16;
@@ -61,6 +63,10 @@ void Sidebar::Create(HWND parent) {
     state_ = child(L"STATIC", StateLabel(shown_.server), SS_OWNERDRAW | SS_NOPREFIX, IDC_STATE);
     detail_ = child(L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, IDC_DETAIL);
     button_ = child(L"BUTTON", gen::words::Start, WS_TABSTOP | BS_OWNERDRAW, IDC_SERVER);
+    menu_ = child(L"BUTTON", L"Open navigation", WS_TABSTOP | BS_OWNERDRAW, IDC_RAIL_MENU);
+    ShowWindow(menu_, SW_HIDE);
+    ui::Tip(menu_, L"Open navigation");
+    ui::Tip(button_, L"Start the server");
     list_ = child(L"LISTBOX", L"Sections", WS_TABSTOP | LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, IDC_SECTIONS);
     SetWindowSubclass(list_, ListProc, 0, reinterpret_cast<DWORD_PTR>(this));
     SetWindowSubclass(button_, ButtonProc, 0, reinterpret_cast<DWORD_PTR>(this));
@@ -91,22 +97,36 @@ void Sidebar::SetFonts(const Fonts& fonts) {
     }
 }
 
+void Sidebar::SetNarrow(bool narrow) {
+    narrow_ = narrow;
+    ShowWindow(menu_, narrow ? SW_SHOWNA : SW_HIDE);
+    std::wstring tip = g_compact ? L"Open navigation" : L"Close navigation";
+    if (GetWindowString(menu_) != tip) {
+        SetWindowTextW(menu_, tip.c_str());
+        ui::Tip(menu_, tip);
+    }
+}
+
 void Sidebar::Layout(int height) {
     LayoutStatus();
-    int top = Px(kStatusHeight);
+    int top = Px(g_compact ? kRailStatusHeight : kStatusHeight);
     MoveWindow(list_, 0, top, Width(fonts_.dpi), std::max(0, height - top), TRUE);
 }
 
 void Sidebar::LayoutStatus() {
     int width = Width(fonts_.dpi);
     int ring = Px(kRingSpace);
+    int buttonSize = Px(36);
     if (g_compact) {
-        // the dot over the button, which is an icon
-        int buttonSize = Px(36);
-        MoveWindow(state_, 0, Px(6), width, Px(14), TRUE);
-        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(24) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
+        // the menu button, then the server's state as a dot over its button, an icon
+        MoveWindow(menu_, (width - buttonSize) / 2 - ring, Px(4) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
+        MoveWindow(state_, 0, Px(38), width, Px(10), TRUE);
+        MoveWindow(button_, (width - buttonSize) / 2 - ring, Px(48) - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
         return;
     }
+    // the pane opened from the rail: the menu button before the state
+    int menuWidth = narrow_ ? buttonSize + Px(8) : 0;
+    MoveWindow(menu_, Px(6) - ring, (Px(kStatusHeight) - Px(kButtonHeight)) / 2 - ring, buttonSize + 2 * ring, Px(kButtonHeight) + 2 * ring, TRUE);
     // the button as wide as its longer word needs, so it keeps its size when it changes
     HDC dc = GetDC(button_);
     int words = std::max(look::TextWidth(dc, fonts_.text, gen::words::Start), look::TextWidth(dc, fonts_.text, gen::words::Stop));
@@ -120,7 +140,7 @@ void Sidebar::LayoutStatus() {
 
     // the dot and the state on one line, where IMAP listens (or that nothing does) under it, in every state the same
     int lineHeight = Px(20);
-    int left = Px(16);
+    int left = Px(16) + menuWidth;
     int stateTop = (band - lineHeight - Px(18)) / 2;
     MoveWindow(state_, left, stateTop, buttonLeft - Px(8) - left, lineHeight, TRUE);
     int textLeft = left + Px(18);
@@ -140,6 +160,7 @@ void Sidebar::Update(const AppState& state) {
         InvalidateRect(detail_, nullptr, FALSE);
         if (button) {
             SetWindowTextW(button_, running ? gen::words::Stop : gen::words::Start);
+            ui::Tip(button_, running ? L"Stop the server" : L"Start the server");
             EnableWindow(button_, state.server != ServerState::Starting);
             InvalidateRect(button_, nullptr, FALSE);
         }
@@ -195,6 +216,7 @@ bool Sidebar::DrawItem(const DRAWITEMSTRUCT& item) {
             DrawStatus(item);
             return true;
         case IDC_SERVER:
+        case IDC_RAIL_MENU:
             DrawButton(item);
             return true;
     }
@@ -202,6 +224,12 @@ bool Sidebar::DrawItem(const DRAWITEMSTRUCT& item) {
 }
 
 bool Sidebar::Command(int id, int code) {
+    if (id == IDC_RAIL_MENU && code == BN_CLICKED) {
+        if (onMenu) {
+            onMenu();
+        }
+        return true;
+    }
     if (id == IDC_SERVER && code == BN_CLICKED) {
         if (onServer) {
             onServer();
@@ -342,14 +370,20 @@ void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
     look::ControlState state;
     state.disabled = (item.itemState & ODS_DISABLED) != 0;
     state.pressed = (item.itemState & ODS_SELECTED) != 0;
-    state.hot = buttonHot_ && !state.disabled;
+    state.hot = buttonHot_ && !state.disabled && item.CtlID == IDC_SERVER;
     state.focus = (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && look::ShowsFocus(item.hwndItem) && !buttonPointer_;
     // Start is what to do while the server does not listen: the accent button
     auto kind = shown_.server != ServerState::Running ? look::ButtonKind::Accent : look::ButtonKind::Standard;
+    if (item.CtlID == IDC_RAIL_MENU) {
+        look::DrawButton(canvas, face, look::ButtonKind::Subtle, state, L"", fonts_.text, fonts_.dpi, Px(kRingSpace));
+        look::AlphaMask icon = IconMask("navigation", Px(16));
+        canvas.Mask(icon, (face.left + face.right - icon.size) / 2, (face.top + face.bottom - icon.size) / 2, look::Color(look::Role::Text));
+        return;
+    }
     if (g_compact) {
-        // the icon of what a click does; the words stay the button's name
+        // the filled glyph of what a click does; the words stay the button's name
         look::DrawButton(canvas, face, kind, state, L"", fonts_.text, fonts_.dpi, Px(kRingSpace));
-        look::AlphaMask icon = IconMask(shown_.server == ServerState::Running ? "stop" : "play", Px(16));
+        look::AlphaMask icon = IconMask(shown_.server == ServerState::Running ? "stop_filled" : "play_filled", Px(16));
         COLORREF ink = kind == look::ButtonKind::Accent && !state.disabled ? RGB(255, 255, 255) : look::Color(state.disabled ? look::Role::GrayText : look::Role::Text);
         if (kind == look::ButtonKind::Accent && !state.disabled && look::Dark()) {
             ink = RGB(0, 0, 0);

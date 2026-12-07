@@ -9,6 +9,7 @@
 // show
 #include "app.h"
 
+#include <dwmapi.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -27,6 +28,8 @@ constexpr UINT kStoreDelay = 120;
 constexpr int kToolbar = 44;
 constexpr int kFolderRow = 32;
 constexpr int kMessageRow = 60;
+// a row of the list's columns (Reading pane Bottom)
+constexpr int kColumnRow = 32;
 // the panes by the content width (docs/design.md, Messages): three panes from 1000 pixels, the folders folded into a
 // picker from 700, one pane at a time under that, 16 pixels of hysteresis between them
 constexpr int kWideFrom = 1000;
@@ -128,6 +131,10 @@ std::wstring SourceDocument(const std::wstring& html, bool wrap) {
 const wchar_t* kFolderPanelClass = L"ImapKitDesktopFolders";
 // the folder panel is a flyout over the list (a card with an edge), not a pane
 const wchar_t* kFlyoutProp = L"ImapKitDesktopFlyout";
+// the section the panel's controls tell what they do
+const wchar_t* kSectionProp = L"ImapKitDesktopSection";
+// a notification of the picker's id: the flyout lost the keyboard and closes
+constexpr WORD kFlyoutClose = 0x7F01;
 
 // the window the account and the folders lie in: a pane, or a flyout over the list in the folded layouts. What its
 // controls tell goes to the section, as if they were its own
@@ -141,7 +148,14 @@ LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORBTN:
-            return SendMessageW(GetParent(hwnd), message, wParam, lParam);
+            // to the section, also while the panel is a flyout of its own
+            return SendMessageW(reinterpret_cast<HWND>(GetPropW(hwnd, kSectionProp)), message, wParam, lParam);
+        case WM_ACTIVATE:
+            // the flyout closes once something else is used
+            if (LOWORD(wParam) == WA_INACTIVE && GetPropW(hwnd, kFlyoutProp)) {
+                PostMessageW(reinterpret_cast<HWND>(GetPropW(hwnd, kSectionProp)), WM_COMMAND, MAKEWPARAM(IDC_MSG_PICKER, kFlyoutClose), 0);
+            }
+            break;
         case WM_ERASEBKGND:
             return 1;
         case WM_PAINT: {
@@ -152,10 +166,8 @@ LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
             {
                 look::Canvas canvas(dc, client, false, look::Color(look::Role::Card));
                 if (GetPropW(hwnd, kFlyoutProp)) {
-                    UINT dpi = GetDpiForWindow(hwnd);
-                    canvas.Fill(client, look::Argb(255, look::Color(look::Role::Layer)));
-                    canvas.Fill(client, look::Argb(255, look::Color(look::Role::Card)), look::Scale(8, dpi));
-                    canvas.Stroke(client, look::Argb(255, look::Color(look::Role::CardStroke)), look::Scale(8, dpi));
+                    // the flyout's surface: the window has the system's rounded corners and shadow
+                    canvas.Fill(client, look::Argb(255, look::Color(look::Role::Card)));
                 }
             }
             EndPaint(hwnd, &paint);
@@ -165,6 +177,8 @@ LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
     return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+bool g_flyoutShown = false;
+
 HWND MakeFolderPanel(HWND parent) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW wc = {};
@@ -173,10 +187,49 @@ HWND MakeFolderPanel(HWND parent) {
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kFolderPanelClass;
+        // as a flyout: the shadow of a popup
+        wc.style = CS_DROPSHADOW;
         RegisterClassW(&wc);
     }
-    return CreateWindowExW(WS_EX_CONTROLPARENT, kFolderPanelClass, L"Folders", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr, instance,
-                           nullptr);
+    HWND panel = CreateWindowExW(WS_EX_CONTROLPARENT, kFolderPanelClass, L"Folders", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr,
+                                 instance, nullptr);
+    SetPropW(panel, kSectionProp, parent);
+    return panel;
+}
+
+// the folder panel as a pane of the section, or as a flyout: a popup window of the main window with the system's
+// rounded corners and shadow (Windows 11's Flyout presenter), placed at `box` in the section's coordinates
+void PlaceFolderPanel(HWND panel, bool flyout, RECT box, bool shown) {
+    HWND section = reinterpret_cast<HWND>(GetPropW(panel, kSectionProp));
+    bool popup = (GetWindowLongPtrW(panel, GWL_STYLE) & WS_POPUP) != 0;
+    if (flyout != popup) {
+        ShowWindow(panel, SW_HIDE);
+        LONG_PTR style = GetWindowLongPtrW(panel, GWL_STYLE) & ~(WS_CHILD | WS_POPUP);
+        if (flyout) {
+            SetParent(panel, nullptr);
+            SetWindowLongPtrW(panel, GWL_STYLE, style | WS_POPUP);
+            SetWindowLongPtrW(panel, GWL_EXSTYLE, GetWindowLongPtrW(panel, GWL_EXSTYLE) | WS_EX_TOOLWINDOW);
+            SetWindowLongPtrW(panel, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(GetAncestor(section, GA_ROOT)));
+            DWORD round = 2;  // DWMWCP_ROUND: 8 pixel corners
+            DwmSetWindowAttribute(panel, 33, &round, sizeof(round));
+            SetPropW(panel, kFlyoutProp, reinterpret_cast<HANDLE>(1));
+        } else {
+            RemovePropW(panel, kFlyoutProp);
+            SetWindowLongPtrW(panel, GWL_EXSTYLE, GetWindowLongPtrW(panel, GWL_EXSTYLE) & ~WS_EX_TOOLWINDOW);
+            SetWindowLongPtrW(panel, GWL_STYLE, style | WS_CHILD);
+            SetParent(panel, section);
+        }
+    }
+    if (flyout) {
+        MapWindowPoints(section, nullptr, reinterpret_cast<POINT*>(&box), 2);
+    }
+    // over its window, also when that one is topmost
+    HWND above = HWND_BOTTOM;
+    if (flyout) {
+        above = (GetWindowLongPtrW(GetAncestor(section, GA_ROOT), GWL_EXSTYLE) & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_TOP;
+    }
+    SetWindowPos(panel, above, box.left, box.top, std::max<int>(0, box.right - box.left), std::max<int>(0, box.bottom - box.top),
+                 SWP_NOACTIVATE | SWP_FRAMECHANGED | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 }
 
 std::wstring Lower(std::wstring text) {
@@ -289,6 +342,9 @@ struct MessagesView::Impl {
     enum class Tier { Wide, Middle, Narrow };
     Tier tier = Tier::Wide;
     bool flyout = false;
+    // when the flyout closed because something else was clicked: a click on the picker right after it closes it, it
+    // does not open it again
+    ULONGLONG flyoutClosedAt = 0;
     bool focus = false;
     bool narrowReader = false;
     RECT area = {};
@@ -316,6 +372,8 @@ struct MessagesView::Impl {
     RECT card = {}, folderPane = {}, listPane = {}, readerPane = {}, header = {}, remoteBar = {}, avatar = {};
     // under the selected item of each switcher, a pill in the accent color
     RECT viewPill = {}, innerPill = {}, structureCard = {};
+    // Bottom: the line with the columns' names over the list
+    RECT columnHeader = {};
     int toolbarTop = 0;
 
     std::vector<std::string> accounts;
@@ -397,7 +455,7 @@ struct MessagesView::Impl {
     void UpdatePicker() {
         const Mailbox* mailbox = Current();
         std::wstring name = IsOutbox() ? L"Outbox" : mailbox ? mailbox->name : Widen(g_place.path);
-        std::wstring text = Widen(g_place.account) + L"  \u00B7  " + name + L"  \u25BE";
+        std::wstring text = Widen(g_place.account) + L"  \u00B7  " + name;
         if (GetWindowString(picker) != text) {
             SetWindowTextW(picker, text.c_str());
             InvalidateRect(picker, nullptr, FALSE);
@@ -682,7 +740,8 @@ struct MessagesView::Impl {
         if (listLoaded && unseen > 0) {
             counts += L", " + std::to_wstring(unseen) + L" unread";
         }
-        std::wstring text = name + (counts.empty() ? L"" : L"  ·  " + counts);
+        // folded, the picker names the folder: the counts alone
+        std::wstring text = !FolderPane() && !focus ? counts : name + (counts.empty() ? L"" : L"  ·  " + counts);
         if (GetWindowString(title) != text) {
             SetWindowTextW(title, text.c_str());
         }
@@ -987,7 +1046,7 @@ struct MessagesView::Impl {
         }
         json values = {{"from", JsonString(Account(), "address")}};
         bool ok = EditDialog(MainWindow(), L"New message in " + name,
-                             {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message", "text", {}, true}}, values,
+                             {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message text", "text", {}, true}}, values,
                              [](const json&) { return std::wstring(); }, L"Add message", 560, gen::words::ComposeNote);
         if (!ok) {
             return;
@@ -1572,6 +1631,51 @@ struct MessagesView::Impl {
         }
     }
 
+    // the picker's width for its words and chevron, at most `room`
+    int PickerWidth(int room) {
+        HDC dc = GetDC(picker);
+        int words = look::TextWidth(dc, fonts.semibold, GetWindowString(picker));
+        ReleaseDC(picker, dc);
+        return std::min(room, words + Px(12) + Px(8) + Px(12) + Px(12));
+    }
+
+    // the picker: its words in the semibold, cut short with an ellipsis, and the chevron after them, always
+    void DrawPicker(const DRAWITEMSTRUCT& item) {
+        RECT box = item.rcItem;
+        look::Canvas canvas(item.hDC, box, false, look::Color(look::Role::Card));
+        bool dark = look::Dark();
+        if ((item.itemState & ODS_SELECTED) || flyout) {
+            canvas.Fill(box, look::fill::Selected(dark), Px(4));
+        }
+        int chevron = Px(12);
+        RECT words = {box.left + Px(12), box.top, box.right - Px(12) - chevron - Px(8), box.bottom};
+        canvas.Text(GetWindowString(picker), words, look::Color(look::Role::Text), fonts.semibold, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        HDC dc = canvas.dc();
+        int used = std::min<int>(look::TextWidth(dc, fonts.semibold, GetWindowString(picker)), words.right - words.left);
+        const look::AlphaMask& mark = CachedIcon("chevron_down", chevron);
+        canvas.Mask(mark, words.left + used + Px(8), (box.top + box.bottom - mark.size) / 2, look::Color(look::Role::Text));
+        if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+            canvas.FocusRing(box, Px(4));
+        }
+    }
+
+    // Bottom: the list's columns, one line a row (flags, Sender, Subject, Date, Size)
+    bool Columns() const { return readerPane.top > listPane.top && listPane.bottom == readerPane.top && listPane.right > listPane.left; }
+    struct ColumnEdges {
+        int flags, sender, subject, date, size;
+    };
+    ColumnEdges ColumnsOf(int left, int right) const {
+        int width = right - left;
+        int senderWidth = std::clamp(width / 4, Px(140), Px(260));
+        ColumnEdges edges;
+        edges.flags = left + Px(8);
+        edges.sender = left + Px(64);
+        edges.subject = edges.sender + senderWidth;
+        edges.size = right - Px(10) - Px(72);
+        edges.date = edges.size - Px(120);
+        return edges;
+    }
+
     // the list: the folder's name and counts (or the picker of the folded folders), the search and the order, the rows
     void LayoutList(bool shown, bool folded) {
         for (HWND window : {title, search, sort, list}) {
@@ -1581,20 +1685,36 @@ struct MessagesView::Impl {
         if (!shown) {
             return;
         }
-        ShowWindow(title, folded ? SW_HIDE : SW_SHOWNA);
         RECT pane = listPane;
         int width = pane.right - pane.left, y = pane.top;
         int buttonHeight = ui::ButtonHeight(fonts.dpi), ring = ui::RingSpace(fonts.dpi);
+        int sortWidth = std::max(ui::ButtonWidth(sort), Px(112));
+        int top;
         if (folded) {
-            int w = std::min<int>(ui::ButtonWidth(picker), width - Px(16));
-            MoveWindow(picker, pane.left + Px(8) - ring, y + Px(4), w, buttonHeight, TRUE);
+            // folded: the picker, then the counts with the order, then the search
+            MoveWindow(picker, pane.left + Px(8), y + Px(6), PickerWidth(width - Px(16)), Px(32), TRUE);
+            MoveWindow(title, pane.left + Px(16), y + Px(44) + (buttonHeight - Px(20)) / 2, width - sortWidth - Px(36), Px(20), TRUE);
+            MoveWindow(sort, pane.right - Px(8) - sortWidth + ring, y + Px(44), sortWidth, buttonHeight, TRUE);
+            MoveWindow(search, pane.left + Px(20), y + Px(88) + (buttonHeight - Px(20)) / 2, width - Px(40), Px(20), TRUE);
+            top = y + Px(132);
         } else {
             MoveWindow(title, pane.left + Px(16), y + Px(12), width - Px(28), Px(22), TRUE);
+            MoveWindow(sort, pane.right - Px(8) - sortWidth + ring, y + Px(40), sortWidth, buttonHeight, TRUE);
+            MoveWindow(search, pane.left + Px(20), y + Px(40) + (buttonHeight - Px(20)) / 2, width - sortWidth - Px(36), Px(20), TRUE);
+            top = y + Px(86);
         }
-        int sortWidth = std::max(ui::ButtonWidth(sort), Px(112));
-        MoveWindow(sort, pane.right - Px(8) - sortWidth + ring, y + Px(40), sortWidth, buttonHeight, TRUE);
-        MoveWindow(search, pane.left + Px(20), y + Px(40) + (buttonHeight - Px(20)) / 2, width - sortWidth - Px(36), Px(20), TRUE);
-        MoveWindow(list, pane.left + 1, y + Px(86), width - 2, std::max<int>(0, pane.bottom - y - Px(87)), TRUE);
+        // Bottom: the columns' names over the rows
+        columnHeader = Columns() ? RECT{pane.left + 1, top, pane.right - 1, top + Px(26)} : RECT{};
+        if (Columns()) {
+            top += Px(26);
+        }
+        int rowHeight = Px(Columns() ? kColumnRow : kMessageRow);
+        if (SendMessageW(list, LB_GETITEMHEIGHT, 0, 0) != rowHeight) {
+            SendMessageW(list, LB_SETITEMHEIGHT, 0, rowHeight);
+        }
+        MoveWindow(list, pane.left + 1, top, width - 2, std::max<int>(0, pane.bottom - top - 1), TRUE);
+        SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(folded ? fonts.text : fonts.heading), FALSE);
+        UpdateTitle();
     }
 
     // the reading pane's bar: back and focus mode's steps, the message actions, focus on the message at its end; returns
@@ -1835,6 +1955,13 @@ struct MessagesView::Impl {
         int left = pill.left + Px(22), right = pill.right - Px(10);
         int top = pill.top + Px(8), line = Px(20);
         COLORREF text = look::Color(look::Role::Text), gray = look::Color(look::Role::GrayText);
+        if (Columns()) {
+            DrawColumns(canvas, s, pill);
+            if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+                canvas.FocusRing(pill, Px(4));
+            }
+            return;
+        }
         // the unread dot, and the flag; both are clicked to change them (ListProc)
         if (!s.seen) {
             int size = Px(8);
@@ -1942,6 +2069,32 @@ struct MessagesView::Impl {
             return true;
         }
         return false;
+    }
+
+    // a row in columns: the unread dot, the flag and the paperclip, then Sender, Subject, Date and Size
+    void DrawColumns(look::Canvas& canvas, const Summary& s, const RECT& pill) {
+        ColumnEdges edges = ColumnsOf(pill.left, pill.right);
+        COLORREF text = look::Color(look::Role::Text), gray = look::Color(look::Role::GrayText);
+        int middle = (pill.top + pill.bottom) / 2;
+        if (!s.seen) {
+            int size = Px(8);
+            canvas.Ellipse({edges.flags + Px(2), middle - size / 2, edges.flags + Px(2) + size, middle - size / 2 + size}, look::Argb(255, look::Color(look::Role::Accent)));
+        }
+        if (s.flagged) {
+            const look::AlphaMask& flag = CachedIcon("flag", Px(14));
+            canvas.Mask(flag, edges.flags + Px(16), middle - flag.size / 2, look::Color(look::Role::ErrorText));
+        }
+        if (s.hasAttachments) {
+            const look::AlphaMask& clip = CachedIcon("attach", Px(14));
+            canvas.Mask(clip, edges.flags + Px(34), middle - clip.size / 2, gray);
+        }
+        HFONT font = s.seen ? fonts.text : fonts.semibold;
+        UINT single = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+        canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {edges.sender, pill.top, edges.subject - Px(12), pill.bottom}, text, font, DT_LEFT | single);
+        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {edges.subject, pill.top, edges.date - Px(12), pill.bottom}, s.subject.empty() ? gray : text, font,
+                    DT_LEFT | single);
+        canvas.Text(ListDate(s.received), {edges.date, pill.top, edges.size - Px(12), pill.bottom}, s.seen ? gray : look::Color(look::Role::Accent), font, DT_LEFT | single);
+        canvas.Text(SizeText(s.size), {edges.size, pill.top, pill.right - Px(10), pill.bottom}, gray, fonts.text, DT_RIGHT | single);
     }
 
     // ---- the lists' keys, mouse and drops ----
@@ -2110,6 +2263,10 @@ void MessagesLookChanged() {
     }
 }
 
+bool MessagesFlyoutShown() {
+    return g_flyoutShown;
+}
+
 void MessagesFocus() {
     if (g_view) {
         g_view->impl_->EnterFocus();
@@ -2204,7 +2361,9 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.account = ui::Choice(v.folderPanel, IDC_MSG_ACCOUNT);
     v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
                                 0, 0, 0, 0, v.folderPanel, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
-    v.picker = ui::Button(parent, L"", IDC_MSG_PICKER, look::ButtonKind::Subtle);
+    // the picker draws its words (cut short) and its chevron, which always shows (DrawPicker)
+    v.picker = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, 0, 0, 0, 0, parent,
+                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_PICKER)), GetModuleHandleW(nullptr), nullptr);
     v.back = ui::Button(parent, L"\u2039", IDC_MSG_BACK, look::ButtonKind::Subtle);
     v.position = ui::Label(parent, L"", IDC_MSG_POSITION, SS_LEFTNOWORDWRAP);
     v.stepBack = ui::IconButton(parent, "chevron_up", L"The message before (Up)", IDC_MSG_PREV);
@@ -2374,19 +2533,15 @@ void MessagesView::Layout(const RECT& area) {
     // the folder panel: the pane, or the flyout under the picker, or nothing
     RECT panel = v.folderPane;
     if (folded) {
+        // under the picker, clear of the list's edge
         int flyoutWidth = std::min<int>(v.Px(kFlyoutWidth), width);
-        v.flyoutRect = {v.listPane.left + v.Px(8), v.listPane.top + v.Px(44), v.listPane.left + v.Px(8) + flyoutWidth,
-                        v.listPane.top + v.Px(44) + std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52))};
+        v.flyoutRect = {v.listPane.left + v.Px(12), v.listPane.top + v.Px(42), v.listPane.left + v.Px(12) + flyoutWidth,
+                        v.listPane.top + v.Px(42) + std::min<int>(v.Px(520), area.bottom - area.top - v.Px(52))};
         panel = v.flyoutRect;
     }
     bool panelShown = (!folded && listShown) || (folded && v.flyout && listShown);
-    if (folded) {
-        SetPropW(v.folderPanel, kFlyoutProp, reinterpret_cast<HANDLE>(1));
-    } else {
-        RemovePropW(v.folderPanel, kFlyoutProp);
-    }
-    SetWindowPos(v.folderPanel, panelShown && folded ? HWND_TOP : HWND_BOTTOM, panel.left, panel.top, std::max<int>(0, panel.right - panel.left),
-                 std::max<int>(0, panel.bottom - panel.top), SWP_NOACTIVATE | (panelShown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    g_flyoutShown = folded && panelShown;
+    PlaceFolderPanel(v.folderPanel, folded && panelShown, panel, panelShown);
     int panelWidth = panel.right - panel.left, panelHeight = panel.bottom - panel.top;
     MoveWindow(v.account, v.Px(10), v.Px(10), panelWidth - v.Px(20), v.Px(300), TRUE);
     MoveWindow(v.folders, 1, v.Px(50), panelWidth - 2, std::max<int>(0, panelHeight - v.Px(51)), TRUE);
@@ -2408,6 +2563,18 @@ void MessagesView::Paint(look::Canvas& canvas) {
         canvas.Fill({v.readerPane.left + 1, v.readerPane.top, v.readerPane.right - 1, v.readerPane.top + 1}, look::Argb(255, line));
     } else if (v.listPane.right > v.listPane.left && v.readerPane.right > v.readerPane.left) {
         canvas.Fill({v.listPane.right, v.card.top + 1, v.listPane.right + 1, v.card.bottom - 1}, look::Argb(255, line));
+    }
+    if (v.columnHeader.bottom > v.columnHeader.top) {
+        // Bottom: the names of the list's columns, over a line
+        Impl::ColumnEdges edges = v.ColumnsOf(v.columnHeader.left + v.Px(4), v.columnHeader.right - v.Px(4));
+        COLORREF gray = look::Color(look::Role::GrayText);
+        RECT h = v.columnHeader;
+        UINT single = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+        canvas.Text(L"Sender", {edges.sender, h.top, edges.subject, h.bottom}, gray, v.fonts.text, DT_LEFT | single);
+        canvas.Text(L"Subject", {edges.subject, h.top, edges.date, h.bottom}, gray, v.fonts.text, DT_LEFT | single);
+        canvas.Text(L"Date", {edges.date, h.top, edges.size, h.bottom}, gray, v.fonts.text, DT_LEFT | single);
+        canvas.Text(L"Size", {edges.size, h.top, h.right - v.Px(14), h.bottom}, gray, v.fonts.text, DT_RIGHT | single);
+        canvas.Fill({h.left + v.Px(8), h.bottom - 1, h.right - v.Px(8), h.bottom}, look::Argb(255, look::Color(look::Role::Divider)));
     }
     if (v.message.is_object()) {
         // the selected items of the switchers
@@ -2448,6 +2615,10 @@ bool MessagesView::DrawItem(const DRAWITEMSTRUCT& item) {
     }
     if (item.CtlID == IDC_MSG_LIST) {
         impl_->DrawMessage(item);
+        return true;
+    }
+    if (item.CtlID == IDC_MSG_PICKER) {
+        impl_->DrawPicker(item);
         return true;
     }
     if (item.CtlID == IDC_MSG_PARTS) {
@@ -2504,6 +2675,13 @@ bool MessagesView::Command(int id, int code) {
             }
             return true;
     }
+    if (id == IDC_MSG_PICKER && code == kFlyoutClose) {
+        if (v.flyout && GetForegroundWindow() != v.folderPanel) {
+            v.flyoutClosedAt = GetTickCount64();
+            v.OpenFlyout(false);
+        }
+        return true;
+    }
     if (code != BN_CLICKED) {
         return id >= IDC_MSG_COPY_ICON && id <= IDC_MSG_WRAP;
     }
@@ -2553,6 +2731,9 @@ bool MessagesView::Command(int id, int code) {
             v.CopyBodystructure();
             return true;
         case IDC_MSG_PICKER:
+            if (!v.flyout && GetTickCount64() - v.flyoutClosedAt < 400) {
+                return true;
+            }
             v.OpenFlyout(!v.flyout);
             return true;
         case IDC_MSG_BACK:

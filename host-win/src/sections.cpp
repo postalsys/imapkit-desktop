@@ -4,6 +4,8 @@
 // accounts, the faults, the rejected recipients, the OAuth provider and the REST API's address
 #include "app.h"
 
+#include <initguid.h>
+#include <oleacc.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -27,6 +29,15 @@ std::wstring LocalTime(const std::string& iso) {
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &local, nullptr, date, 64, nullptr);
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, time, 64);
     return std::wstring(date) + L" " + time;
+}
+
+// a control's name as screen readers read it (Dynamic Annotation), for a control without a label before it
+void NameForScreenReaders(HWND control, const wchar_t* name) {
+    IAccPropServices* services = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_AccPropServices, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&services)))) {
+        services->SetHwndPropStr(control, static_cast<DWORD>(OBJID_CLIENT), CHILDID_SELF, PROPID_ACC_NAME, name);
+        services->Release();
+    }
 }
 
 void Open(const wchar_t* url) {
@@ -333,7 +344,8 @@ private:
                 if (JsonString(part, "id") == "account" && accounts.size() > 1) {
                     pick.push_back(AccountPicker(accounts, JsonString(overview, "account")));
                 }
-                view_.AddRow(g, RowKind::Heading, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", pick);
+                // each part on a card of its own under its heading; the Account heading has the picker
+                view_.AddRow(g, RowKind::Category, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", pick);
                 for (const json& row : part.value("rows", json::array())) {
                     std::wstring value = JsonText(row, "value");
                     HWND text = Value(value);
@@ -405,6 +417,8 @@ private:
         SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(gen::words::Search));
         // the search takes the width Presets and Restore defaults leave, the heading's words go (the title says it)
         view_.SetWidth(search, SectionView::kFill);
+        // its name for screen readers: the heading that named it is gone
+        NameForScreenReaders(search, L"Search extensions");
         view_.DropHeading(group);
         group.accessory.push_back(search);
         // Presets: a drop-down whose choice sets the extensions, then shows its placeholder again

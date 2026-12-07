@@ -438,15 +438,8 @@ int SectionView::LayoutRow(Placer& placer, Row& row, int left, int width, int y)
     int textLeft = left + Px(kRowPadding);
     int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
     int titleH = TextHeightOf(row.title, textWidth);
-    // the code after the title when both fit on the line, else under it
-    int codeWidth = 0, codeH = 0, titleWidth = 0;
-    if (row.code) {
-        codeWidth = WidthOf(row.code);
-        titleWidth = WidthOf(row.title);
-        if (titleWidth + Px(10) + codeWidth > textWidth) {
-            codeH = TextHeightOf(row.code, textWidth);
-        }
-    }
+    // the code starts the description, on its first line (as on the Mac and Linux)
+    int codeH = row.code ? TextHeightOf(row.code, textWidth) : 0;
     int descriptionH = row.description ? TextHeightOf(row.description, textWidth) : 0;
     int minimum = Px(row.kind == RowKind::Heading ? kHeadingRowHeight : kRowHeight);
     int height = std::max({minimum, titleH + codeH + descriptionH + 2 * Px(11), controlsHeight + Px(12)});
@@ -456,12 +449,7 @@ int SectionView::LayoutRow(Placer& placer, Row& row, int left, int width, int y)
         textTop = y + height - titleH - descriptionH - Px(6);
     }
     placer.Place(row.title, textLeft, textTop, textWidth, titleH);
-    if (row.code && codeH) {
-        placer.Place(row.code, textLeft, textTop + titleH, textWidth, codeH);
-    } else if (row.code) {
-        int h = TextHeightOf(row.code, codeWidth);
-        placer.Place(row.code, textLeft + titleWidth + Px(10), textTop + (titleH - h) / 2, codeWidth, h);
-    }
+    placer.Place(row.code, textLeft, textTop + titleH, textWidth, codeH);
     placer.Place(row.description, textLeft, textTop + titleH + codeH, textWidth, descriptionH);
     int right = left + width - Px(kRowPadding) + ui::RingSpace(fonts_.dpi);
     for (size_t index = row.controls.size(); index-- > 0;) {
@@ -526,10 +514,26 @@ void SectionView::LayoutChildren() {
                 } else {
                     group->cards.pop_back();
                 }
-                int h = TextHeightOf(row.title, width);
+                // the heading, its line under it (dim) and its controls at the right (the Overview's account picker)
+                int controlsWidth = 0;
+                for (HWND control : row.controls) {
+                    controlsWidth += WidthOf(control) + Px(kGap);
+                }
+                int textWidth = width - controlsWidth;
+                int h = TextHeightOf(row.title, textWidth);
+                int descriptionH = row.description ? TextHeightOf(row.description, textWidth) : 0;
+                int lineHeight = std::max(h + descriptionH, row.controls.empty() ? 0 : Px(32));
                 row.top = y;
-                placer.Place(row.title, left, y, width, h);
-                y += h + Px(8);
+                placer.Place(row.title, left, y + (lineHeight - h - descriptionH) / 2, textWidth, h);
+                placer.Place(row.description, left, y + (lineHeight - h - descriptionH) / 2 + h, textWidth, descriptionH);
+                int right = left + width + ui::RingSpace(fonts_.dpi);
+                for (size_t index = row.controls.size(); index-- > 0;) {
+                    int w = WidthOf(row.controls[index]);
+                    right -= w;
+                    PlaceControl(placer, row.controls[index], right, y + lineHeight / 2, w);
+                    right -= Px(kGap);
+                }
+                y += lineHeight + Px(8);
                 group->cards.push_back({left - Px(1), y, left + width + Px(1), y});
                 continue;
             }
@@ -657,7 +661,8 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
     look::Role back = look::Role::Layer;
     // (a read-only field, the BODYSTRUCTURE of Messages, shows its words on what it lies on)
     bool readOnly = (GetWindowLongPtrW(control, GWL_STYLE) & ES_READONLY) != 0;
-    if ((message == WM_CTLCOLOREDIT || IsClass(control, L"Edit")) && !readOnly) {
+    bool disabledField = IsClass(control, L"Edit") && !IsWindowEnabled(control);
+    if ((message == WM_CTLCOLOREDIT || IsClass(control, L"Edit")) && !readOnly && !disabledField) {
         back = look::Role::Field;
     } else if (control == barText_) {
         back = look::Role::Note;
@@ -692,8 +697,8 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
     if (full_ && full_->Quiet(control)) {
         role = look::Role::GrayText;
     }
-    if (back == look::Role::Field && !IsWindowEnabled(control)) {
-        role = look::Role::GrayText;
+    if (disabledField) {
+        role = look::Role::Disabled;
     }
     SetTextColor(dc, look::Color(role));
     SetBkColor(dc, look::Color(back));
@@ -730,7 +735,7 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             SetBkColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Card));
             return reinterpret_cast<LRESULT>(look::Brush(look::Role::Card));
         case WM_DRAWITEM:
-            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
+            if (ui::DrawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam)) || ui::DrawChoiceItem(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
                 return TRUE;
             }
             if (auto* messages = dynamic_cast<MessagesView*>(view->full_.get()); messages && messages->DrawItem(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam))) {
@@ -870,6 +875,9 @@ LRESULT CALLBACK SectionView::Proc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             }
             break;
         case WM_MEASUREITEM:
+            if (ui::MeasureChoice(*reinterpret_cast<MEASUREITEMSTRUCT*>(lParam), hwnd)) {
+                return TRUE;
+            }
             if (view->full_ && view->full_->MeasureItem(*reinterpret_cast<MEASUREITEMSTRUCT*>(lParam))) {
                 return TRUE;
             }

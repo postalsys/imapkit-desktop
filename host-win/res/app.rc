@@ -28,6 +28,10 @@ chevron_down RCDATA "chevron_down.svg"
 chevron_up RCDATA "chevron_up.svg"
 // Windows only: focus on the message, and back from it
 expand RCDATA "expand.svg"
+// Windows only: the rail's menu button, and its server control
+navigation RCDATA "navigation.svg"
+play_filled RCDATA "play_filled.svg"
+stop_filled RCDATA "stop_filled.svg"
 collapse RCDATA "collapse.svg"
 text_bullet_list_tree RCDATA "../../shell/icons/text_bullet_list_tree.svg"
 plug_connected RCDATA "../../shell/icons/plug_connected.svg"

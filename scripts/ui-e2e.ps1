@@ -17,7 +17,9 @@ param(
     [int]$Dpi = 96,
     # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
     # client or messages
-    [string]$Only = ''
+    [string]$Only = '',
+    # a smaller screen than the machine's, as a CI runner's (width x height, 96 DPI pixels), to try the steps there
+    [string]$Screen = ''
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -284,6 +286,16 @@ function ViewCommand([string]$words, [string]$submenu = '') {
     [void][Native.Win]::PostMessage($script:main, $WM_COMMAND, [IntPtr][int]$id, [IntPtr]::Zero)
 }
 # the window at the size of a picture (96 DPI pixels)
+# the screen's work area (96 DPI pixels): a CI runner's screen is often 1024 by 768
+function ScreenRoom {
+    if ($Screen) {
+        $size = $Screen -split 'x'
+        return [pscustomobject]@{ Width = [int]$size[0]; Height = [int]$size[1] }
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    [pscustomobject]@{ Width = [int]($area.Width * 96 / $Dpi); Height = [int]($area.Height * 96 / $Dpi) }
+}
 function WindowSize([int]$width, [int]$height) {
     [void][Native.Win]::SetWindowPos($script:main, [IntPtr](-1), 20, 20, ($width * $Dpi / 96), ($height * $Dpi / 96), 0x0040)
 }
@@ -291,9 +303,17 @@ function WindowSize([int]$width, [int]$height) {
 function MessagesSteps {
     Say '-- Messages'
     # wide: the folders, the list and the reading pane side by side
-    WindowSize 1440 900
+    # as wide as the screen allows, at most 1440 by 900: the steps pick folders through the picker where they fold
+    $room = ScreenRoom
+    $wide = $room.Width -ge 1460 -and $room.Height -ge 920
+    WindowSize ([Math]::Min(1440, $room.Width - 20)) ([Math]::Min(900, $room.Height - 20))
     [void](ClickRow 'Messages')
-    $item = { param($id) [Native.Win]::ItemOf((Section), $id) }
+    # a control of the section, or of the folders' flyout (a window of its own while it shows)
+    $item = { param($id)
+        $found = [Native.Win]::ItemOf((Section), $id)
+        if ($found -eq [IntPtr]::Zero) { $found = [Native.Win]::ItemOf([Native.Win]::FindWindow('ImapKitDesktopFolders', [NullString]::Value), $id) }
+        $found
+    }
     $rowsOf = { param($id) $box = & $item $id; $count = [int][Native.Win]::SendMessage($box, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero); if ($count -le 0) { return @() }; @(0..($count - 1) | ForEach-Object { ListText $box $_ }) }
     $rowOf = { param($id, $words) $all = @(& $rowsOf $id); for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i].StartsWith($words)) { return $i } }; return -1 }
     $clickRow = { param($id, $words)
@@ -307,6 +327,14 @@ function MessagesSteps {
         [void][Native.Win]::ClientToScreen($box, [ref]$point)
         [Native.Win]::Click($point.X, $point.Y)
         return $true
+    }
+    # a folder: from the folder pane, or through the picker's flyout when the folders are folded
+    $folder = { param($name)
+        if ([Native.Win]::IsWindowVisible((& $item 466))) {
+            ClickWindow (& $item 466)
+            [void](WaitFor { [Native.Win]::IsWindowVisible((& $item 461)) } 5)
+        }
+        & $clickRow 461 $name
     }
     $open = { param($subject)
         if (-not (& $clickRow 462 $subject)) { Check $false "the list has $subject"; return }
@@ -342,15 +370,16 @@ function MessagesSteps {
     & $open $remote
     ClickWindow (& $item 472)
     Check ([bool](WaitFor { (& $rowOf 462 $remote) -lt 0 } 5)) 'Delete takes the message out of the Inbox'
-    [void](& $clickRow 461 'Trash')
+    [void](& $folder 'Trash')
     Check ([bool](WaitFor { (& $rowOf 462 $remote) -ge 0 } 5)) 'the deleted message is in the Trash'
 
     # a client logs in and sends: the Outbox keeps it with its SMTP envelope, the Bcc recipient only there
     $sent = 'Sent by a client'
     Deliver $sent '<p>Hello from the client under test.</p>' -Login -Bcc 'hidden@example.com'
     Check ([bool](WaitFor { @(& $rowsOf 461) | Where-Object { $_.StartsWith('Outbox, 1 unread') } } 10)) 'the Outbox counts the sent message'
-    [void](& $clickRow 461 'Outbox')
-    Check ([bool](WaitFor { (TextOf (& $item 465)).StartsWith('Outbox') } 5)) "a click opens the Outbox ($(TextOf (& $item 465)))"
+    [void](& $folder 'Outbox')
+    # the folder's name: the list's title, or the picker's words when the folders are folded
+    Check ([bool](WaitFor { (TextOf (& $item 465)).StartsWith('Outbox') -or (TextOf (& $item 466)).EndsWith('Outbox') } 5)) "a click opens the Outbox ($(TextOf (& $item 466)))"
     Check ([bool](WaitFor { (& $rowOf 462 $sent) -ge 0 } 10)) 'the Outbox shows the sent message'
     $loads = PreviewLoads
     & $open $sent
@@ -380,10 +409,14 @@ function MessagesSteps {
     [void](Shot 'win-light-messages-source')
     ClickWindow (& $item 457)
     Check ([bool](WaitFor { & $visible 480 } 5)) 'Message shows the message again'
-    [void](& $clickRow 461 'Inbox')
+    [void](& $folder 'Inbox')
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 5)) 'back in the Inbox'
 
-    # New folder from the folder list's menu (the menu key, then N)
+    # New folder from the folder list's menu (the menu key, then N); folded, in the picker's flyout
+    if ([Native.Win]::IsWindowVisible((& $item 466))) {
+        ClickWindow (& $item 466)
+        [void](WaitFor { [Native.Win]::IsWindowVisible((& $item 461)) } 5)
+    }
     [Native.Win]::Press(0x79, 0x10)
     [void](WaitFor { MenuShown } 5)
     [Native.Win]::Press(0x4E, 0)
@@ -414,8 +447,12 @@ function MessagesSteps {
     & $open $welcome
     MouseAway
     WaitPreview $loads
-    Check ((& $visible 461) -and -not (& $visible 466)) 'a wide window shows the folders as a pane, no picker'
-    [void](Shot 'win-light-messages-wide')
+    if ($wide) {
+        Check ((& $visible 461) -and -not (& $visible 466)) 'a wide window shows the folders as a pane, no picker'
+        [void](Shot 'win-light-messages-wide')
+    } else {
+        Say "skipped: the wide window, the screen has room for $($room.Width) by $($room.Height) only"
+    }
 
     # focus mode: the reading pane takes the whole width, back and the steps in its bar
     ClickWindow (& $item 479)
@@ -434,14 +471,15 @@ function MessagesSteps {
     [void](WaitFor { $list = New-Object Native.Win+RECT; $reader = New-Object Native.Win+RECT; [void][Native.Win]::GetWindowRect((& $item 462), [ref]$list); [void][Native.Win]::GetWindowRect((& $item 481), [ref]$reader); $reader.Left -ge $list.Right } 5)
 
     # the default window: the folders folded into the picker over the list, its flyout
-    WindowSize 1040 700
+    WindowSize ([Math]::Min(1040, $room.Width - 20)) ([Math]::Min(700, $room.Height - 20))
     Check ([bool](WaitFor { (& $visible 466) -and -not (& $visible 461) } 5)) "a default window folds the folders into the picker ($(TextOf (& $item 466)))"
     MouseAway
     [void](Shot 'win-light-messages')
     ClickWindow (& $item 466)
     Check ([bool](WaitFor { & $visible 461 } 5)) 'the picker opens the folders'
+    # the flyout keeps the keyboard: the picture without bringing the window forward
     MouseAway
-    [void](Shot 'win-light-messages-picker')
+    [void](Shot 'win-light-messages-picker' -Keep)
     [void](& $clickRow 461 'Inbox')
     Check ([bool](WaitFor { -not (& $visible 461) } 5)) 'choosing a folder closes the flyout'
 
