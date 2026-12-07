@@ -19,32 +19,6 @@ constexpr int kButtonHeight = 32;
 // the button's window is this much larger on every side than the button, for the focus ring around it
 constexpr int kRingSpace = 3;
 
-bool Keyboard(HWND window) {
-    return !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
-}
-
-// Windows 11's focus ring: two pixels in the text's color along the inside of `rect`
-void FocusRing(look::Canvas& canvas, RECT rect, int radius) {
-    uint32_t ink = look::Argb(255, look::Color(look::Role::Text));
-    canvas.Stroke(rect, ink, radius);
-    InflateRect(&rect, -1, -1);
-    canvas.Stroke(rect, ink, std::max(0, radius - 1));
-}
-
-look::Status DotStatus(ServerState state) {
-    switch (state) {
-        case ServerState::Running:
-            return look::Status::Running;
-        case ServerState::Starting:
-            return look::Status::Starting;
-        case ServerState::Failed:
-            return look::Status::Failed;
-        case ServerState::Stopped:
-            break;
-    }
-    return look::Status::Stopped;
-}
-
 }  // namespace
 
 int Sidebar::Width(UINT dpi) {
@@ -65,7 +39,7 @@ void Sidebar::Create(HWND parent) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
         return control;
     };
-    state_ = child(L"STATIC", StateLabel(server_), SS_OWNERDRAW | SS_NOPREFIX, IDC_STATE);
+    state_ = child(L"STATIC", StateLabel(shown_.server), SS_OWNERDRAW | SS_NOPREFIX, IDC_STATE);
     detail_ = child(L"STATIC", L"", SS_OWNERDRAW | SS_NOPREFIX, IDC_DETAIL);
     button_ = child(L"BUTTON", gen::words::Start, WS_TABSTOP | BS_OWNERDRAW, IDC_SERVER);
     list_ = child(L"LISTBOX", L"Sections", WS_TABSTOP | LBS_OWNERDRAWVARIABLE | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, IDC_SECTIONS);
@@ -82,7 +56,7 @@ void Sidebar::Create(HWND parent) {
         rows_.push_back({false, i});
         SendMessageW(list_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(gen::kSections[i].title));
     }
-    Select(selected_);
+    Select(gen::Section::Overview);
 }
 
 void Sidebar::SetFonts(const Fonts& fonts) {
@@ -128,54 +102,51 @@ void Sidebar::LayoutStatus() {
 }
 
 void Sidebar::Update(const AppState& state) {
-    bool changed = state.server != server_;
-    server_ = state.server;
-    SetWindowTextW(state_, StateLabel(state.server));
-    std::wstring detail = gen::words::StateNotListening;
-    if (state.server == ServerState::Failed) {
-        detail = state.error;
-    } else if (state.server == ServerState::Running) {
-        std::string host = JsonString(state.status, "host");
-        detail = L"IMAP " + Widen(host.empty() ? "127.0.0.1" : host) + L":" + std::to_wstring(state.status.value("imapPort", 0));
+    if (state.server != shown_.server || state.detail != shown_.detail) {
+        bool running = state.server == ServerState::Running;
+        // Start turns into Stop: the button's look changes with its words
+        bool button = running != (shown_.server == ServerState::Running) || (state.server == ServerState::Starting) != (shown_.server == ServerState::Starting);
+        shown_.server = state.server;
+        shown_.detail = state.detail;
+        SetWindowTextW(state_, StateLabel(state.server));
+        SetWindowTextW(detail_, state.detail.c_str());
+        InvalidateRect(state_, nullptr, FALSE);
+        InvalidateRect(detail_, nullptr, FALSE);
+        if (button) {
+            SetWindowTextW(button_, running ? gen::words::Stop : gen::words::Start);
+            EnableWindow(button_, state.server != ServerState::Starting);
+            InvalidateRect(button_, nullptr, FALSE);
+        }
     }
-    if (detail != GetWindowString(detail_)) {
-        SetWindowTextW(detail_, detail.c_str());
-        changed = true;
+    // a count drawn again only in its row
+    for (const gen::SectionInfo& info : gen::kSections) {
+        if (info.badge && BadgeCount(state, info.badge) != BadgeCount(shown_, info.badge)) {
+            InvalidateRow(RowOf(info.id));
+        }
     }
-    SetWindowTextW(button_, state.server == ServerState::Running ? gen::words::Stop : gen::words::Start);
-    EnableWindow(button_, state.server != ServerState::Starting);
-    if (changed) {
-        LayoutStatus();
-    }
-    InvalidateRect(state_, nullptr, FALSE);
-    InvalidateRect(detail_, nullptr, FALSE);
-    InvalidateRect(button_, nullptr, FALSE);
+    shown_.openSessions = state.openSessions;
+    shown_.outboxUnread = state.outboxUnread;
+}
 
-    int counts[2] = {state.openSessions, state.outboxUnread};
-    for (int i = 0; i < 2; i++) {
-        if (counts[i] == counts_[i]) {
-            continue;
+int Sidebar::RowOf(gen::Section section) const {
+    for (size_t row = 0; row < rows_.size(); row++) {
+        if (!rows_[row].header && gen::kSections[rows_[row].index].id == section) {
+            return static_cast<int>(row);
         }
-        counts_[i] = counts[i];
-        gen::Section section = i == 0 ? gen::Section::Connections : gen::Section::Messages;
-        for (size_t row = 0; row < rows_.size(); row++) {
-            if (!rows_[row].header && gen::kSections[rows_[row].index].id == section) {
-                RECT rect;
-                SendMessageW(list_, LB_GETITEMRECT, row, reinterpret_cast<LPARAM>(&rect));
-                InvalidateRect(list_, &rect, FALSE);
-            }
-        }
+    }
+    return -1;
+}
+
+void Sidebar::InvalidateRow(int row) {
+    RECT rect;
+    if (row >= 0 && SendMessageW(list_, LB_GETITEMRECT, row, reinterpret_cast<LPARAM>(&rect)) != LB_ERR) {
+        InvalidateRect(list_, &rect, FALSE);
     }
 }
 
 void Sidebar::Select(gen::Section section) {
-    selected_ = section;
-    for (size_t row = 0; row < rows_.size(); row++) {
-        if (!rows_[row].header && gen::kSections[rows_[row].index].id == section) {
-            selectedRow_ = static_cast<int>(row);
-            SendMessageW(list_, LB_SETCURSEL, row, 0);
-        }
-    }
+    selectedRow_ = RowOf(section);
+    SendMessageW(list_, LB_SETCURSEL, selectedRow_, 0);
 }
 
 bool Sidebar::MeasureItem(MEASUREITEMSTRUCT& item) {
@@ -229,9 +200,8 @@ bool Sidebar::Command(int id, int code) {
     }
     if (valid(row) && row != selectedRow_) {
         selectedRow_ = row;
-        selected_ = gen::kSections[rows_[row].index].id;
         if (onSelect) {
-            onSelect(selected_);
+            onSelect(gen::kSections[rows_[row].index].id);
         }
     }
     return true;
@@ -283,8 +253,7 @@ void Sidebar::DrawRow(const DRAWITEMSTRUCT& item) {
     int iconLeft = pill.left + Px(12);
     canvas.Mask(icon, iconLeft, middle - icon.size / 2, ink);
 
-    gen::Section section = gen::kSections[row.index].id;
-    int count = section == gen::Section::Connections ? counts_[0] : section == gen::Section::Messages ? counts_[1] : 0;
+    int count = BadgeCount(shown_, gen::kSections[row.index].badge);
     RECT words = {iconLeft + Px(kIconSize) + Px(12), pill.top, pill.right - Px(12), pill.bottom};
     if (count > 0) {
         std::wstring number = std::to_wstring(count);
@@ -296,7 +265,7 @@ void Sidebar::DrawRow(const DRAWITEMSTRUCT& item) {
         // around the row, so its tint and the accent's bar stay as they are
         RECT ring = pill;
         InflateRect(&ring, Px(2), Px(2));
-        FocusRing(canvas, ring, radius + Px(2));
+        canvas.FocusRing(ring, radius + Px(2));
     }
 }
 
@@ -311,7 +280,7 @@ void Sidebar::DrawStatus(const DRAWITEMSTRUCT& item) {
     int size = Px(8);
     int middle = (rect.top + rect.bottom) / 2;
     RECT dot = {rect.left + Px(1), middle - size / 2, rect.left + Px(1) + size, middle - size / 2 + size};
-    canvas.Ellipse(dot, look::Argb(255, look::StatusColor(DotStatus(server_), look::Dark())));
+    canvas.Ellipse(dot, look::Argb(255, look::StatusColor(shown_.server, look::Dark())));
     RECT words = {rect.left + Px(18), rect.top, rect.right, rect.bottom};
     canvas.Text(text, words, look::Color(look::Role::Text), fonts_.semibold, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
 }
@@ -326,39 +295,34 @@ void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
     bool hot = buttonHot_ && !disabled;
     int radius = Px(4);
     COLORREF ink;
-    if (server_ != ServerState::Running) {
+    if (shown_.server != ServerState::Running) {
         // Start is what to do while the server does not listen: WinUI's accent button
         COLORREF accent = disabled ? look::Color(look::Role::GrayText) : look::Color(look::Role::Accent);
-        canvas.Fill(rect, look::Argb(pressed ? 0xD9 : hot ? 0xE6 : 0xFF, accent), radius);
-        canvas.Stroke(rect, dark ? look::Argb(0x14, RGB(0, 0, 0)) : look::Argb(0x14, RGB(0xFF, 0xFF, 0xFF)), radius);
+        canvas.Fill(rect, look::Argb(pressed ? look::fill::kAccentPressed : hot ? look::fill::kAccentHot : look::fill::kAccentRest, accent), radius);
+        canvas.Stroke(rect, look::fill::AccentStroke(dark), radius);
         if (!pressed) {
-            canvas.BottomEdge(rect, look::Argb(0x66, RGB(0, 0, 0)), radius);
+            canvas.BottomEdge(rect, look::fill::AccentEdge(), radius);
         }
         ink = look::TextOnAccent(dark);
     } else {
         uint32_t face = pressed ? look::fill::ButtonPressed(dark) : hot ? look::fill::ButtonHot(dark) : look::fill::Button(dark);
         canvas.Fill(rect, face, radius);
         // WinUI's control edge: a faint line around, a stronger one at the bottom in light
-        canvas.Stroke(rect, dark ? look::Argb(0x12, RGB(0xFF, 0xFF, 0xFF)) : look::Argb(0x0F, RGB(0, 0, 0)), radius);
+        canvas.Stroke(rect, look::fill::ControlStroke(dark), radius);
         if (!dark && !pressed) {
             canvas.BottomEdge(rect, look::fill::ButtonEdge(dark), radius);
         }
         ink = look::Color(disabled || pressed ? look::Role::GrayText : look::Role::Text);
     }
     canvas.Text(GetWindowString(item.hwndItem), rect, ink, fonts_.text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && Keyboard(item.hwndItem) && !buttonPointer_) {
-        FocusRing(canvas, item.rcItem, radius + Px(kRingSpace));
+    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && look::ShowsFocus(item.hwndItem) && !buttonPointer_) {
+        canvas.FocusRing(item.rcItem, radius + Px(kRingSpace));
     }
 }
 
 LRESULT CALLBACK Sidebar::ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self) {
     auto* sidebar = reinterpret_cast<Sidebar*>(self);
-    auto invalidate = [hwnd](int row) {
-        RECT rect;
-        if (row >= 0 && SendMessageW(hwnd, LB_GETITEMRECT, row, reinterpret_cast<LPARAM>(&rect)) != LB_ERR) {
-            InvalidateRect(hwnd, &rect, FALSE);
-        }
-    };
+    auto invalidate = [sidebar](int row) { sidebar->InvalidateRow(row); };
     switch (message) {
         case WM_MOUSEMOVE: {
             // the row under the mouse, none over a group's title or below the rows

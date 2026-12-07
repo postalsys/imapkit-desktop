@@ -14,7 +14,8 @@ require_desktop
 close_app "$TASK"
 trap 'delete_tasks "$TASK" || true' EXIT
 # the test of this checkout, also when the machine has an older copy of the scripts
-win_copy scripts/ui-e2e.ps1 "$WIN_DIR_FWD/scripts/"
+win_copy scripts/ui-e2e.ps1 scripts/win-native.ps1 "$WIN_DIR_FWD/scripts/"
+win_copy shell/generated/ui.json "$WIN_DIR_FWD/shell/generated/"
 win "del /q \"$RESULT\" >nul 2>&1 & exit /b 0"
 run_task "$TASK" "powershell -NoProfile -ExecutionPolicy Bypass -File $WIN_DIR\\scripts\\ui-e2e.ps1"
 # one session that waits on the Windows side for the result, up to ten minutes

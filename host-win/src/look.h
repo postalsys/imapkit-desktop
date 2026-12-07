@@ -10,10 +10,16 @@
 #include <uxtheme.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "lookrules.h"
+
+namespace Gdiplus {
+class Bitmap;
+class Graphics;
+}  // namespace Gdiplus
 
 namespace look {
 
@@ -27,9 +33,7 @@ enum class Role {
     LayerStroke,  // the layer's edge
     Text,         // the words on them
     GrayText,     // quiet words: what a section is for, notes
-    Line,         // one-pixel rules
     Accent,       // the marks of a selection, links
-    ErrorText,    // words that say something went wrong
     Count
 };
 
@@ -91,10 +95,17 @@ public:
     void Text(const std::wstring& text, RECT rect, COLORREF color, HFONT font, UINT format);
     // a picture's coverage in `ink`, its top left at (x, y)
     void Mask(const AlphaMask& mask, int x, int y, COLORREF ink);
+    // Windows 11's focus ring: two pixels in the text's color along the inside of `rect`
+    void FocusRing(RECT rect, int radius);
 
 private:
     void Shape(const RECT& rect, uint32_t argb, int radius, int kind);
+    // GDI+ over the buffer, made at the first shape; flushed before GDI draws on the buffer again
+    Gdiplus::Graphics* Graphics();
+    void FlushShapes();
 
+    std::unique_ptr<Gdiplus::Bitmap> bitmap_;
+    std::unique_ptr<Gdiplus::Graphics> graphics_;
     HPAINTBUFFER buffer_ = nullptr;
     HDC dc_ = nullptr;
     RECT rect_ = {};
@@ -104,5 +115,9 @@ private:
 
 // the width of `text` in `font`
 int TextWidth(HDC dc, HFONT font, const std::wstring& text);
+// the height `text` takes in `font` in `window` when it wraps at `width`
+int TextHeight(HWND window, HFONT font, const std::wstring& text, int width);
+// whether `window` shows where the keyboard is: its focus cues are on (the keyboard was used)
+bool ShowsFocus(HWND window);
 
 }  // namespace look

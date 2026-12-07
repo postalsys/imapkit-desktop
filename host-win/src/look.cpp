@@ -61,10 +61,10 @@ bool MicaSupported() {
     return supported;
 }
 
-// the user's accent with its darker and lighter steps (Settings > Personalization > Colors), Windows' blue when it
-// names none
+// the darker and lighter steps of the user's accent (Settings > Personalization > Colors), Windows' blue when it names
+// none
 struct AccentSteps {
-    COLORREF accent, darker, lighter;
+    COLORREF darker, lighter;
 };
 
 AccentSteps Accent() {
@@ -73,12 +73,12 @@ AccentSteps Accent() {
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentPalette",
                      RRF_RT_REG_BINARY, nullptr, palette, &size) != ERROR_SUCCESS ||
         size < sizeof(palette)) {
-        return {light::kAccent, light::kAccentDark, dark::kAccentLight};
+        return {light::kAccentDark, dark::kAccentLight};
     }
     // eight colors, light to dark, as R, G, B and a byte unused: the accent is the fourth, its darker step the fifth,
     // the second its lighter step that dark apps draw selections and links in
     auto at = [&](int i) { return RGB(palette[i * 4], palette[i * 4 + 1], palette[i * 4 + 2]); };
-    return {at(3), at(4), at(1)};
+    return {at(4), at(1)};
 }
 
 Colors SystemColors() {
@@ -89,9 +89,7 @@ Colors SystemColors() {
     set(Role::LayerStroke, COLOR_WINDOWTEXT);
     set(Role::Text, COLOR_WINDOWTEXT);
     set(Role::GrayText, COLOR_GRAYTEXT);
-    set(Role::Line, COLOR_WINDOWTEXT);
     set(Role::Accent, COLOR_HIGHLIGHT);
-    set(Role::ErrorText, COLOR_WINDOWTEXT);
     return colors;
 }
 
@@ -104,9 +102,7 @@ Colors ThemeColors(bool dark) {
     set(Role::LayerStroke, dark ? dark::kLayerStroke : light::kLayerStroke);
     set(Role::Text, dark ? dark::kText : light::kText);
     set(Role::GrayText, dark ? dark::kGrayText : light::kGrayText);
-    set(Role::Line, dark ? dark::kLine : light::kLine);
     set(Role::Accent, dark ? DarkLinkColor(accent.lighter) : LinkColor(accent.darker));
-    set(Role::ErrorText, dark ? kErrorDark : kErrorLight);
     return colors;
 }
 
@@ -399,8 +395,6 @@ void MenuBarLine(HWND hwnd) {
 // system's light brushes) becomes the layer's dark one, and the words light
 LRESULT DarkControlColor(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto dc = reinterpret_cast<HDC>(wParam);
-    SetTextColor(dc, Color(Role::Text));
-    SetBkColor(dc, Color(Role::Layer));
     LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
     auto brush = reinterpret_cast<HBRUSH>(result);
     if (brush && brush != GetSysColorBrush(COLOR_WINDOW) && brush != GetSysColorBrush(COLOR_BTNFACE)) {
@@ -524,7 +518,10 @@ void SetAppearance(Appearance appearance) {
     }
 }
 
+void ThemeChanged();
+
 void Refresh() {
+    ThemeChanged();
     bool dark = false, glass = false;
     Colors colors = CurrentColors(dark, glass);
     if (g_built && colors == g_colors && dark == g_dark && glass == g_glass) {
@@ -583,6 +580,17 @@ namespace {
 
 enum ShapeKind { kFill, kStroke, kEllipse, kBottom };
 
+// the theme the words are drawn with (any part, they take their color and font), opened once; closed when the colors
+// or the theme change (Refresh)
+HTHEME g_textTheme = nullptr;
+
+HTHEME TextTheme() {
+    if (!g_textTheme) {
+        g_textTheme = OpenThemeData(nullptr, L"WINDOW");
+    }
+    return g_textTheme;
+}
+
 // a rectangle with corners of `radius` as a GDI+ path, in the buffer's coordinates
 void RoundPath(Gdiplus::GraphicsPath& path, Gdiplus::RectF box, float radius) {
     if (radius <= 0) {
@@ -598,6 +606,13 @@ void RoundPath(Gdiplus::GraphicsPath& path, Gdiplus::RectF box, float radius) {
 }
 
 }  // namespace
+
+void ThemeChanged() {
+    if (g_textTheme) {
+        CloseThemeData(g_textTheme);
+        g_textTheme = nullptr;
+    }
+}
 
 Canvas::Canvas(HDC target, const RECT& rect, bool glass, COLORREF under) : rect_(rect) {
     BP_PAINTPARAMS params = {sizeof(params)};
@@ -625,8 +640,30 @@ Canvas::Canvas(HDC target, const RECT& rect, bool glass, COLORREF under) : rect_
 }
 
 Canvas::~Canvas() {
+    // the shapes into the buffer before it goes to the window
+    graphics_.reset();
+    bitmap_.reset();
     if (buffer_) {
         EndBufferedPaint(buffer_, TRUE);
+    }
+}
+
+Gdiplus::Graphics* Canvas::Graphics() {
+    if (!graphics_) {
+        int width = rect_.right - rect_.left, height = rect_.bottom - rect_.top;
+        bitmap_ = std::make_unique<Gdiplus::Bitmap>(width, height, stride_ * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE*>(bits_));
+        graphics_ = std::make_unique<Gdiplus::Graphics>(bitmap_.get());
+        graphics_->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        graphics_->SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    }
+    // what GDI drew on the buffer is there before GDI+ draws over it
+    GdiFlush();
+    return graphics_.get();
+}
+
+void Canvas::FlushShapes() {
+    if (graphics_) {
+        graphics_->Flush(Gdiplus::FlushIntentionSync);
     }
 }
 
@@ -634,12 +671,7 @@ void Canvas::Shape(const RECT& rect, uint32_t argb, int radius, int kind) {
     if (!bits_) {
         return;
     }
-    GdiFlush();
-    int width = rect_.right - rect_.left, height = rect_.bottom - rect_.top;
-    Gdiplus::Bitmap bitmap(width, height, stride_ * 4, PixelFormat32bppPARGB, reinterpret_cast<BYTE*>(bits_));
-    Gdiplus::Graphics graphics(&bitmap);
-    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    Gdiplus::Graphics& graphics = *Graphics();
     Gdiplus::RectF box(static_cast<float>(rect.left - rect_.left), static_cast<float>(rect.top - rect_.top), static_cast<float>(rect.right - rect.left),
                        static_cast<float>(rect.bottom - rect.top));
     Gdiplus::Color color(static_cast<Gdiplus::ARGB>(argb));
@@ -669,6 +701,7 @@ void Canvas::Shape(const RECT& rect, uint32_t argb, int radius, int kind) {
             RoundPath(path, inner, std::max(0.0f, radius - 0.5f));
             graphics.SetClip(Gdiplus::RectF(box.X, box.Y + box.Height - static_cast<float>(radius), box.Width, static_cast<float>(radius)));
             graphics.DrawPath(&pen, &path);
+            graphics.ResetClip();
             break;
         }
         case kEllipse: {
@@ -695,15 +728,22 @@ void Canvas::Ellipse(const RECT& rect, uint32_t argb) {
     Shape(rect, argb, 0, kEllipse);
 }
 
+void Canvas::FocusRing(RECT rect, int radius) {
+    uint32_t ink = Argb(255, Color(Role::Text));
+    Stroke(rect, ink, radius);
+    InflateRect(&rect, -1, -1);
+    Stroke(rect, ink, std::max(0, radius - 1));
+}
+
 void Canvas::Text(const std::wstring& text, RECT rect, COLORREF color, HFONT font, UINT format) {
+    FlushShapes();
     HGDIOBJ old = SelectObject(dc_, font);
-    HTHEME theme = buffer_ ? OpenThemeData(nullptr, L"WINDOW") : nullptr;
+    HTHEME theme = buffer_ ? TextTheme() : nullptr;
     if (theme) {
         // composited: the words keep their alpha, so they read over Mica
         DTTOPTS options = {sizeof(options), DTT_TEXTCOLOR | DTT_COMPOSITED};
         options.crText = color;
         DrawThemeTextEx(theme, dc_, 0, 0, text.c_str(), static_cast<int>(text.size()), format, &rect, &options);
-        CloseThemeData(theme);
     } else {
         SetBkMode(dc_, TRANSPARENT);
         SetTextColor(dc_, color);
@@ -716,6 +756,7 @@ void Canvas::Mask(const AlphaMask& mask, int x, int y, COLORREF ink) {
     if (!bits_ || mask.size == 0) {
         return;
     }
+    FlushShapes();
     GdiFlush();
     int width = rect_.right - rect_.left, height = rect_.bottom - rect_.top;
     const uint32_t r = GetRValue(ink), g = GetGValue(ink), b = GetBValue(ink);
@@ -739,6 +780,20 @@ void Canvas::Mask(const AlphaMask& mask, int x, int y, COLORREF ink) {
             pixel.rgbReserved = static_cast<BYTE>(a + (pixel.rgbReserved * keep + 127) / 255);
         }
     }
+}
+
+int TextHeight(HWND window, HFONT font, const std::wstring& text, int width) {
+    HDC dc = GetDC(window);
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT rect = {0, 0, width, 0};
+    DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, old);
+    ReleaseDC(window, dc);
+    return rect.bottom;
+}
+
+bool ShowsFocus(HWND window) {
+    return !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
 }
 
 }  // namespace look

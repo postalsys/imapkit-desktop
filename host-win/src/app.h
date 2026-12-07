@@ -41,18 +41,11 @@ std::string JsonString(const json& value, const char* key);
 std::wstring GetWindowString(HWND hwnd);
 std::wstring ExeDirectory();
 
-// ---- dialogs and the clipboard (dialog.cpp) ----
+// ---- file dialogs (dialog.cpp) ----
 
 // the chosen file, empty when cancelled. `filter` is a GetOpenFileName filter ("Name\0*.ext\0")
 std::wstring OpenFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
-// the chosen files, several can be selected
-std::vector<std::wstring> OpenFilesDialog(HWND owner, const wchar_t* title, const wchar_t* filter);
-// a folder chosen in the folder dialog, empty when cancelled
-std::wstring FolderDialog(HWND owner, const wchar_t* title);
 std::wstring SaveFileDialog(HWND owner, const wchar_t* title, const wchar_t* filter, const wchar_t* extension, const std::wstring& name);
-void CopyToClipboard(HWND owner, const std::wstring& text);
-// writes text as UTF-8, false on failure
-bool WriteTextFile(const std::wstring& file, const std::wstring& text);
 
 // ---- the sidecar process (sidecar.cpp) ----
 
@@ -97,14 +90,13 @@ Sidecar::Callback ErrorReporter(HWND owner, std::wstring action);
 
 // ---- what the window shows of the sidecar (main.cpp) ----
 
-enum class ServerState { Starting, Running, Stopped, Failed };
+using look::ServerState;
 
 struct AppState {
     ServerState server = ServerState::Starting;
-    // why the server could not start, or why the sidecar ended
-    std::wstring error;
-    // the last status of the sidecar: running, host, the ports
-    json status = json::object();
+    // the line under the state: where IMAP listens, why the server could not start (or the sidecar ended), or that
+    // nothing listens (the sidecar's status.detail)
+    std::wstring detail;
     json preferences = json::object();
     std::string version;
     // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
@@ -114,6 +106,8 @@ struct AppState {
 
 // the words of the server's state (gen::words)
 const wchar_t* StateLabel(ServerState state);
+// the count a sidebar row shows after its title, by the name of its badge (gen::SectionInfo::badge), 0 for none
+int BadgeCount(const AppState& state, const char* badge);
 
 // ---- the notification area icon (tray.cpp) ----
 
@@ -168,7 +162,6 @@ public:
     void Layout(int height);
     void Update(const AppState& state);
     void Select(gen::Section section);
-    gen::Section Selected() const { return selected_; }
     HWND list() const { return list_; }
     HWND button() const { return button_; }
 
@@ -193,6 +186,9 @@ private:
     void DrawButton(const DRAWITEMSTRUCT& item);
     void LayoutStatus();
     const look::AlphaMask& Icon(size_t section);
+    // the row of a section
+    int RowOf(gen::Section section) const;
+    void InvalidateRow(int row);
     int Px(int pixels) const { return look::Scale(pixels, fonts_.dpi); }
     static LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self);
     static LRESULT CALLBACK ButtonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR self);
@@ -210,9 +206,8 @@ private:
     bool listPointer_ = false;
     bool buttonPointer_ = false;
     int selectedRow_ = -1;
-    gen::Section selected_ = gen::Section::Overview;
-    ServerState server_ = ServerState::Starting;
-    int counts_[2] = {};
+    // what the sidebar shows of the state, drawn again only when it changes
+    AppState shown_;
     // the icons at the size of the current DPI, by section
     std::vector<look::AlphaMask> icons_;
     int iconSize_ = 0;

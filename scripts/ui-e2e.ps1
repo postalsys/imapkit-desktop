@@ -2,7 +2,8 @@
 # throwaway data directory (free ports in config.json, the appearance in preferences.json), checks the sidebar, clicks
 # every section with the mouse and takes a picture of the window for each, in a light pass and a dark pass, then one of
 # the stopped server. The pictures are win-<light|dark>-<section id>.png and win-light-stopped.png in -Out, with
-# log.txt; result.txt says passed, or FAILED and why. The sections and their titles come from shell/ui.toml.
+# log.txt; result.txt says passed, or FAILED and why. The sections, their titles and the words come from
+# shell/generated/ui.json.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1 [-Exe build\ImapKitDesktop.exe] [-Out build\ui-e2e-win]
 #
@@ -41,98 +42,16 @@ function WaitFor([scriptblock]$Condition, [int]$Seconds = 30) {
 }
 
 try {
-Add-Type -AssemblyName System.Drawing, Accessibility
-Add-Type -ReferencedAssemblies Accessibility -Namespace Native -Name Win -MemberDefinition @'
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
-[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
-[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
-[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, System.Text.StringBuilder lParam);
-[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, ref RECT lParam);
-[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
-public struct POINT { public int X, Y; }
-[DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
-// the names of the items of a control as screen readers get them (MSAA, its client object)
-public static string[] AccessibleNames(IntPtr hwnd) {
-    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-    object found;
-    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
-    var accessible = (Accessibility.IAccessible)found;
-    var names = new string[accessible.accChildCount];
-    for (int i = 0; i < names.Length; i++) { names[i] = accessible.get_accName(i + 1); }
-    return names;
-}
-[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
-[DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr context);
-[DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
-public struct RECT { public int Left, Top, Right, Bottom; }
-[StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize, flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public RECT caretRect; }
-[DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
-// the window with the keyboard focus in the thread of `window`
-public static IntPtr FocusOf(IntPtr window) {
-    uint pid;
-    var info = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
-    return GetGUIThreadInfo(GetWindowThreadProcessId(window, out pid), ref info) ? info.focus : IntPtr.Zero;
-}
-[StructLayout(LayoutKind.Sequential)] struct MouseInput { public int dx, dy; public uint data, flags, time; public IntPtr extra; }
-[StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort vk, scan; public uint flags, time; public IntPtr extra; public uint pad1, pad2; }
-[StructLayout(LayoutKind.Explicit)] struct Input { [FieldOffset(0)] public uint type; [FieldOffset(8)] public MouseInput mouse; [FieldOffset(8)] public KeyInput key; }
-[DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
-// the mouse as a user's: moved to (x, y), screen pixels, with the left button pressed (0x0002), let go (0x0004) or neither
-static void Mouse(int x, int y, uint button) {
-    var input = new Input { type = 0 };
-    input.mouse.dx = x * 65535 / (GetSystemMetrics(0) - 1);
-    input.mouse.dy = y * 65535 / (GetSystemMetrics(1) - 1);
-    input.mouse.flags = button | 0x0001 | 0x8000;
-    SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input)));
-    System.Threading.Thread.Sleep(60);
-}
-public static void Click(int x, int y) {
-    foreach (uint button in new uint[] { 0, 0x0002, 0x0004 }) { Mouse(x, y, button); }
-}
-public static void MoveTo(int x, int y) { Mouse(x, y, 0); }
-static void Key(ushort vk, bool up) {
-    var input = new Input { type = 1 };
-    input.key.vk = vk;
-    input.key.flags = up ? 2u : 0u;
-    SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input)));
-    System.Threading.Thread.Sleep(40);
-}
-// a key pressed as a user presses it, with a modifier held unless it is 0 (0x11 Ctrl, 0x12 Alt)
-public static void Press(ushort vk, ushort modifier) {
-    if (modifier != 0) { Key(modifier, false); }
-    Key(vk, false); Key(vk, true);
-    if (modifier != 0) { Key(modifier, true); }
-}
-[DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr hwnd);
-[DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr menu, int position);
-[DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr menu);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr menu, uint item, System.Text.StringBuilder text, int max, uint flags);
-[DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
-'@
+. (Join-Path $PSScriptRoot 'win-native.ps1')
 # physical pixels, as the app (per-monitor DPI v2) and the pictures have them
 [void][Native.Win]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$WM_GETTEXT = 0x000D; $WM_CLOSE = 0x0010; $LB_GETTEXT = 0x0189; $LB_GETCOUNT = 0x018B; $LB_GETCURSEL = 0x0188; $LB_GETITEMRECT = 0x0198
-$IDC_SECTIONS = 301; $IDC_STATE = 302; $IDC_SERVER = 304; $IDC_SECTION = 400; $IDC_TITLE = 401
 
-# the sections of shell/ui.toml, in order: their ids and titles
-$toml = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\shell\ui.toml')
-$sections = @([regex]::Matches($toml, '\[\[sections\]\]\s*\r?\nid = "([^"]+)"[^\[]*?title = "([^"]+)"') | ForEach-Object {
-    [pscustomobject]@{ Id = $_.Groups[1].Value; Title = $_.Groups[2].Value }
-})
-$groups = @([regex]::Matches(($toml -split '\[\[sections\]\]')[0], '(?m)^\w+ = "([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-Check ($sections.Count -eq 11 -and $groups.Count -eq 3) "shell/ui.toml has 11 sections in 3 groups ($($sections.Count), $($groups.Count))"
+# the sections of the table, in order, and the titles of the groups
+$sections = @($ui.sections | ForEach-Object { [pscustomobject]@{ Id = $_.id; Title = $_.title } })
+$groups = @($ui.groups.PSObject.Properties | ForEach-Object { $_.Value })
+Check ($sections.Count -eq 11 -and $groups.Count -eq 3) "the tables have 11 sections in 3 groups ($($sections.Count), $($groups.Count))"
+$uiWords = $ui.words
 
-function TextOf([IntPtr]$window) {
-    $buffer = New-Object System.Text.StringBuilder 1024
-    [void][Native.Win]::SendMessage($window, $WM_GETTEXT, [IntPtr]1024, $buffer)
-    $buffer.ToString()
-}
 function ListText([IntPtr]$list, [int]$row) {
     $buffer = New-Object System.Text.StringBuilder 256
     [void][Native.Win]::SendMessage($list, $LB_GETTEXT, [IntPtr]$row, $buffer)
@@ -239,7 +158,7 @@ foreach ($appearance in 'light', 'dark') {
         Check ($rows.Count -eq 14 -and $missing.Count -eq 0) "the sidebar lists the 3 groups and 11 sections ($($rows -join ', '))"
         $names = [Native.Win]::AccessibleNames($list)
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
-        Check ([bool](WaitFor { (StateText) -eq 'Running' })) "the sidebar says Running ($(StateText))"
+        Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
         # a client logged in for the whole pass, the count after Connections
         $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $imap
         $stream = $client.GetStream()
@@ -331,11 +250,11 @@ foreach ($appearance in 'light', 'dark') {
 
             Say '-- Stop and Start'
             ClickWindow ([Native.Win]::GetDlgItem($script:main, $IDC_SERVER))
-            Check ([bool](WaitFor { (StateText) -eq 'Stopped' })) "Stop stops the server ($(StateText))"
+            Check ([bool](WaitFor { (StateText) -eq $uiWords.state_stopped })) "Stop stops the server ($(StateText))"
             MouseAway
             [void](Shot 'win-light-stopped')
             ClickWindow ([Native.Win]::GetDlgItem($script:main, $IDC_SERVER))
-            Check ([bool](WaitFor { (StateText) -eq 'Running' })) "Start starts it again ($(StateText))"
+            Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "Start starts it again ($(StateText))"
         }
 
         # File > Exit's way: the app saves and ends
