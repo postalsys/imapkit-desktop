@@ -81,7 +81,7 @@ for (let i = 0; i < 5e7; i++) sum = (sum + i * 7) % 1000003;
 const wasm = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);
 const add = new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports.add;
 if (add(2, 3) !== 5) process.exit(1);
-console.log("node " + process.version + " runs JIT and WebAssembly code under the hardened runtime");
+console.log("node " + process.version + " runs JIT and WebAssembly code as signed");
 ' || fail "The signed node does not run"
 
 notarize() {
