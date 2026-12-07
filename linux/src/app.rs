@@ -11,11 +11,47 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
-use crate::generated::{COMMANDS, Command, Menu, SECTIONS, words};
+use crate::client::{ClientStore, ClientView};
+use crate::connections::{ConnectionsStore, ConnectionsView};
+use crate::generated::{COMMANDS, Command, Menu, PAGES, SECTIONS, Section, words};
 use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
+use crate::messages::{MessagesState, MessagesView};
+use crate::sections::SectionContent;
 use crate::sidecar::Sidecar;
 use crate::state::{AppState, Appearance, Counts, Preferences, ServerState};
-use crate::window::MainWindow;
+use crate::window::{MainWindow, SectionView};
+
+/// Hears the sidecar's store events
+pub type StoreListener = Rc<dyn Fn(&Value)>;
+
+/// One request at a time: one asked for while another is out goes once that one is back
+#[derive(Default)]
+pub struct OneAtATime {
+    busy: Cell<bool>,
+    again: Cell<bool>,
+}
+
+impl OneAtATime {
+    /// Whether the request may go now; false remembers to go again when the one out is back
+    pub fn start(&self) -> bool {
+        if self.busy.replace(true) {
+            self.again.set(true);
+            return false;
+        }
+        true
+    }
+
+    /// The request is back: whether another has to go
+    pub fn done(&self) -> bool {
+        self.busy.set(false);
+        self.again.replace(false)
+    }
+}
+
+/// The local time of an ISO date, None for one that does not parse
+pub fn local_date(iso: &str) -> Option<glib::DateTime> {
+    glib::DateTime::from_iso8601(iso, None).ok()?.to_local().ok()
+}
 
 pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
 
@@ -53,6 +89,23 @@ pub struct App {
     /// The server state and the appearance last applied to the actions and the style manager
     shown_server: Cell<Option<ServerState>>,
     shown_appearance: Cell<Option<Appearance>>,
+    /// The overview of the server (the sidecar's overview method): services and email client settings
+    pub overview: RefCell<Option<Value>>,
+    /// the test account whose user name and password the Overview shows, None for the first (while the app runs)
+    pub overview_account: RefCell<Option<String>>,
+    overview_requests: OneAtATime,
+    /// what the overview last asked for was of: the draft, the saved settings and the status
+    overview_asked: RefCell<Option<Value>>,
+    /// The sessions and the protocol log, kept while other sections show
+    pub connections: Rc<ConnectionsStore>,
+    /// The plaintext client's session, kept while other sections show
+    pub client: Rc<ClientStore>,
+    /// What Messages shows, so it comes back there
+    pub messages: RefCell<MessagesState>,
+    /// The Messages view shown, for the UI test
+    pub messages_view: RefCell<std::rc::Weak<MessagesView>>,
+    /// Hears the sidecar's store events while Messages shows
+    pub on_store: RefCell<Option<StoreListener>>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -68,6 +121,15 @@ impl App {
             state: RefCell::default(),
             shown_server: Cell::new(None),
             shown_appearance: Cell::new(None),
+            overview: RefCell::default(),
+            overview_account: RefCell::default(),
+            overview_requests: OneAtATime::default(),
+            overview_asked: RefCell::default(),
+            connections: Rc::default(),
+            client: Rc::default(),
+            messages: RefCell::default(),
+            messages_view: RefCell::default(),
+            on_store: RefCell::default(),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -108,10 +170,119 @@ impl App {
             }
             _ => glib::Propagation::Proceed,
         });
+        let weak = Rc::downgrade(self);
+        main.restart.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.run(Command::RestartServer);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        main.discard.connect_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.discard_changes();
+            }
+        });
         let _ = self.main.set(main);
         self.refresh_all();
         self.main().window.present();
         self.start_sidecar();
+        let weak = Rc::downgrade(self);
+        self.main().set_builder(Rc::new(move |info| {
+            let app = weak.upgrade()?;
+            if info.id == Section::Connections {
+                return Some(ConnectionsView::new(&app) as Rc<dyn SectionView>);
+            }
+            if info.id == Section::Messages {
+                let view = MessagesView::new(&app);
+                app.messages_view.replace(Rc::downgrade(&view));
+                return Some(view as Rc<dyn SectionView>);
+            }
+            if info.id == Section::Client {
+                return Some(ClientView::new(&app) as Rc<dyn SectionView>);
+            }
+            PAGES
+                .iter()
+                .any(|page| page.section == info.id)
+                .then(|| SectionContent::new(&app, info) as Rc<dyn SectionView>)
+        }));
+    }
+
+    pub fn sidecar(&self) -> Option<&Sidecar> {
+        self.sidecar.get()
+    }
+
+    /// A setting changed in a form: the draft keeps it until Restart
+    pub fn edit(self: &Rc<Self>, key: &str, value: Value) {
+        self.state.borrow_mut().set(key, value);
+        self.refresh_settings();
+    }
+
+    /// Discard: the draft goes back to the saved settings
+    pub fn discard_changes(self: &Rc<Self>) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.draft = state.config.clone();
+        }
+        self.refresh_settings();
+    }
+
+    pub fn toast(&self, text: &str) {
+        if let Some(main) = self.main.get() {
+            main.toast(text);
+        }
+    }
+
+    /// The draft or the server changed: the restart bar, the section and the overview follow
+    fn refresh_settings(self: &Rc<Self>) {
+        if let Some(main) = self.main.get() {
+            main.set_changed(self.state.borrow().changed());
+            main.refresh_section();
+        }
+        self.refresh_overview();
+    }
+
+    /// Asks the sidecar for the overview of the draft (or of the running server) when the draft, the saved settings
+    /// or the status changed, one request at a time; a change while one is out asks again when it is back
+    pub fn refresh_overview(self: &Rc<Self>) {
+        let Some(sidecar) = self.sidecar.get() else { return };
+        let (params, fingerprint) = {
+            let state = self.state.borrow();
+            if state.version.is_empty() {
+                return;
+            }
+            let mut params = if state.changed() {
+                json!({ "config": state.draft })
+            } else {
+                json!({})
+            };
+            if let Some(account) = self.overview_account.borrow().as_ref() {
+                params["account"] = json!(account);
+            }
+            (params.clone(), json!([params, state.config, state.status]))
+        };
+        if self.overview_asked.borrow().as_ref() == Some(&fingerprint) {
+            return;
+        }
+        if !self.overview_requests.start() {
+            return;
+        }
+        self.overview_asked.replace(Some(fingerprint));
+        let weak = Rc::downgrade(self);
+        sidecar.send("overview", params, move |reply| {
+            let Some(app) = weak.upgrade() else { return };
+            let again = app.overview_requests.done();
+            if let Ok(overview) = reply
+                && app.overview.borrow().as_ref() != Some(&overview)
+            {
+                app.overview.replace(Some(overview));
+                if let Some(main) = app.main.get() {
+                    main.refresh_section();
+                }
+            }
+            if again {
+                app.refresh_overview();
+            }
+        });
     }
 
     fn sidecar_gone(&self) -> bool {
@@ -155,8 +326,10 @@ impl App {
         glib::spawn_future_local(async move {
             match sidecar.call("hello", json!({})).await {
                 Ok(hello) => {
+                    crate::web::compile(hello.get("previewRules").unwrap_or(&Value::Null));
                     app.state.borrow_mut().hello(&hello);
                     app.refresh_all();
+                    app.refresh_settings();
                     let ready = app.on_ready.take();
                     if let Some(ready) = ready {
                         ready();
@@ -173,6 +346,16 @@ impl App {
             "status" => {
                 self.state.borrow_mut().apply_status(data);
                 self.refresh_status();
+                self.refresh_settings();
+            }
+            "trace" => self.connections.trace(data),
+            "session" => self.connections.session(data),
+            "client" => self.client.event(data),
+            "store" => {
+                let listener = self.on_store.borrow().clone();
+                if let Some(listener) = listener {
+                    listener(data);
+                }
             }
             "counts" => {
                 self.state.borrow_mut().counts = Counts::from_value(data);
@@ -360,9 +543,33 @@ impl App {
                 let on = self.state.borrow().preferences.messages_as_sent;
                 self.set_preferences(json!({ "messagesAsSent": !on }));
             }
+            Command::ReadingPaneRight | Command::ReadingPaneBottom | Command::ReadingPaneOff => {
+                let info = info(command);
+                if let (Some(preference), Some(value)) = (info.check_preference, info.check_value) {
+                    self.set_preferences(json!({ preference: value }));
+                }
+            }
+            Command::ShowFolders => {
+                let on = self.state.borrow().preferences.show_folders;
+                self.set_preferences(json!({ "showFolders": !on }));
+            }
+            // Messages opens with the message it had, then shows it as asked
+            Command::FocusMessage => self.with_messages(|view| {
+                view.focus(true);
+            }),
+            Command::ShowStructure => self.with_messages(|view| view.structure()),
+            Command::ShowSource => self.with_messages(|view| view.source()),
             Command::CheckUpdates => self.check_updates(),
             Command::ThirdPartyNotices => self.open_notices(),
             Command::About => self.about(),
+        }
+    }
+
+    /// Shows Messages and does `act` to it
+    fn with_messages(&self, act: impl FnOnce(&MessagesView)) {
+        self.main().select(Section::Messages);
+        if let Some(view) = self.messages_view.borrow().upgrade() {
+            act(&view);
         }
     }
 
@@ -373,6 +580,9 @@ impl App {
             if let (Some(app), Ok(preferences)) = (weak.upgrade(), reply) {
                 app.state.borrow_mut().preferences = Preferences::from_value(&preferences);
                 app.refresh_preferences();
+                if let Some(main) = app.main.get() {
+                    main.refresh_section();
+                }
             }
         });
     }
@@ -384,15 +594,28 @@ impl App {
             self.state.borrow_mut().server = ServerState::Starting;
             self.refresh_status();
         }
+        // a start applies the draft, which becomes the saved settings
+        let draft = self.state.borrow().draft.clone();
+        let params = if method == "start" {
+            json!({ "config": draft })
+        } else {
+            json!({})
+        };
         let weak = Rc::downgrade(self);
-        sidecar.send(method, json!({}), move |reply| {
+        sidecar.send(method, params, move |reply| {
             let Some(app) = weak.upgrade() else { return };
             let status = match reply {
-                Ok(status) => status,
+                Ok(status) => {
+                    if method == "start" {
+                        app.state.borrow_mut().config = draft;
+                    }
+                    status
+                }
                 Err(error) => json!({ "state": "failed", "detail": error.message }),
             };
             app.state.borrow_mut().apply_status(&status);
             app.refresh_status();
+            app.refresh_settings();
         });
     }
 
@@ -409,7 +632,7 @@ impl App {
     }
 
     /// Asks before a change that cannot be undone: `verb` does it (in red), Cancel does nothing
-    fn confirm(&self, heading: &str, body: &str, verb: &str, on_ok: impl Fn() + 'static) {
+    pub(crate) fn confirm(&self, heading: &str, body: &str, verb: &str, on_ok: impl Fn() + 'static) {
         let dialog = adw::AlertDialog::new(Some(heading), Some(body));
         dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
         dialog.set_response_appearance("ok", adw::ResponseAppearance::Destructive);
@@ -421,6 +644,51 @@ impl App {
             }
         });
         dialog.present(Some(&self.main().window));
+    }
+
+    /// Asks for a line of text: `heading`, an optional line under it, the field with `current` in it and `verb`, which
+    /// gives `done` the text (trimmed, never empty)
+    pub(crate) fn prompt(
+        &self,
+        heading: &str,
+        body: Option<&str>,
+        current: &str,
+        verb: &str,
+        done: impl Fn(String) + 'static,
+    ) {
+        let entry = gtk::Entry::builder().text(current).activates_default(true).build();
+        entry.update_property(&[gtk::accessible::Property::Label(heading)]);
+        let dialog = adw::AlertDialog::new(Some(heading), body);
+        dialog.set_extra_child(Some(&entry));
+        dialog.add_responses(&[("cancel", words::CANCEL), ("ok", verb)]);
+        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("ok"));
+        dialog.set_close_response("cancel");
+        dialog.connect_response(None, move |_, response| {
+            let text = entry.text().trim().to_string();
+            if response == "ok" && !text.is_empty() {
+                done(text);
+            }
+        });
+        dialog.present(Some(&self.main().window));
+    }
+
+    /// Saves text to a file the user picks, `name` offered; a failure shows under `failed`
+    pub(crate) fn save_text(self: &Rc<Self>, title: &str, name: &str, text: String, failed: &'static str) {
+        let dialog = gtk::FileDialog::builder()
+            .title(title)
+            .initial_name(name)
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        dialog.save(Some(&self.main().window), gio::Cancellable::NONE, move |file| {
+            let Some(path) = file.ok().and_then(|file| file.path()) else {
+                return;
+            };
+            if let (Err(error), Some(app)) = (std::fs::write(&path, text), weak.upgrade()) {
+                app.alert(failed, Some(&error.to_string()));
+            }
+        });
     }
 
     fn import_mailboxes(self: &Rc<Self>) {
@@ -479,7 +747,7 @@ impl App {
     }
 
     /// Calls a method of the sidecar and shows its error, if it fails, under `heading`
-    fn request(self: &Rc<Self>, method: &str, params: Value, heading: &'static str) {
+    pub fn request(self: &Rc<Self>, method: &str, params: Value, heading: &'static str) {
         let Some(sidecar) = self.sidecar.get() else { return };
         let weak = Rc::downgrade(self);
         sidecar.send(method, params, move |reply| {
@@ -489,7 +757,7 @@ impl App {
         });
     }
 
-    fn alert(&self, heading: &str, body: Option<&str>) {
+    pub fn alert(&self, heading: &str, body: Option<&str>) {
         let dialog = adw::AlertDialog::new(Some(heading), body);
         dialog.add_response("close", "Close");
         dialog.present(Some(&self.main().window));
@@ -616,35 +884,58 @@ impl App {
 /// The name of the appearance switcher in the primary menu (window.rs puts the widget there)
 pub const APPEARANCE_SWITCHER: &str = "appearance";
 
+/// The preference the switcher sets; the other radio values are submenus
+pub const APPEARANCE_PREFERENCE: &str = "appearance";
+
 /// The words and the action of the item that opens the keyboard shortcuts, a GNOME convention outside the table
 pub const SHORTCUTS_LABEL: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_ACTION: &str = "app.shortcuts";
 pub const SHORTCUTS_ACCEL: &str = "<Control>question";
 
-/// The primary menu from the command table: the appearance switcher at the top as GNOME's apps have it (the radio
-/// commands of the table), then the commands of each menu in sections as the table separates them, Keyboard shortcuts
-/// before About, and Quit last
+/// An entry of the primary menu: a command, or a submenu of the radio values of a preference (Reading pane)
+enum MenuEntry {
+    Item(Command),
+    Submenu(&'static str, Vec<Command>),
+}
+
+/// The primary menu from the command table: the appearance switcher at the top, then the commands in their groups
+/// (a group starts with a new menu or a separator), the other radio values as submenus; Keyboard shortcuts, About
+/// and Quit last, as GNOME's apps have them
 pub fn build_menu() -> gio::Menu {
-    let mut groups: Vec<Vec<Command>> = Vec::new();
+    let mut groups: Vec<Vec<MenuEntry>> = Vec::new();
     let mut last_menu = Menu::None;
     let mut switcher = false;
     let listed = COMMANDS
         .iter()
         .filter(|info| info.menu != Menu::None && info.id != Command::Quit);
     for info in listed {
-        if matches!(action_of(info).1, ActionKind::Radio(_)) {
+        let radio = matches!(action_of(info).1, ActionKind::Radio(_));
+        if radio && info.check_preference == Some(APPEARANCE_PREFERENCE) {
             switcher = true;
             continue;
         }
         if groups.is_empty() || info.menu != last_menu || info.separator_before {
             groups.push(Vec::new());
         }
-        if let Some(commands) = groups.last_mut() {
-            commands.push(info.id);
-        }
         last_menu = info.menu;
+        let Some(entries) = groups.last_mut() else { continue };
+        match (radio, info.submenu) {
+            (true, Some(title)) => match entries.last_mut() {
+                Some(MenuEntry::Submenu(open, commands)) if *open == title => commands.push(info.id),
+                _ => entries.push(MenuEntry::Submenu(title, vec![info.id])),
+            },
+            _ => entries.push(MenuEntry::Item(info.id)),
+        }
     }
 
+    let item = |command: Command| {
+        let info = info(command);
+        let item = gio::MenuItem::new(Some(info.label), Some(&detailed_action(info)));
+        if info.needs.is_some() {
+            item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        }
+        item
+    };
     let menu = gio::Menu::new();
     if switcher {
         let section = gio::Menu::new();
@@ -654,19 +945,23 @@ pub fn build_menu() -> gio::Menu {
         menu.append_section(None, &section);
     }
     let count = groups.len();
-    for (index, commands) in groups.into_iter().enumerate() {
+    for (index, entries) in groups.into_iter().enumerate() {
         let section = gio::Menu::new();
         let last = index + 1 == count;
         if last {
             section.append(Some(SHORTCUTS_LABEL), Some(SHORTCUTS_ACTION));
         }
-        for command in commands {
-            let info = info(command);
-            let item = gio::MenuItem::new(Some(info.label), Some(&detailed_action(info)));
-            if info.needs.is_some() {
-                item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        for entry in entries {
+            match entry {
+                MenuEntry::Item(command) => section.append_item(&item(command)),
+                MenuEntry::Submenu(title, commands) => {
+                    let submenu = gio::Menu::new();
+                    for command in commands {
+                        submenu.append_item(&item(command));
+                    }
+                    section.append_submenu(Some(title), &submenu);
+                }
             }
-            section.append_item(&item);
         }
         if last {
             let quit = info(Command::Quit);
@@ -720,6 +1015,16 @@ mod tests {
                     ])
                 ),
                 (None, names(&["Show messages as sent"])),
+                (
+                    None,
+                    names(&[
+                        "Reading pane",
+                        "Show folders",
+                        "Focus on message",
+                        "Show structure",
+                        "Show source"
+                    ])
+                ),
                 (None, names(&["Check for updates\u{2026}", "Third-party notices"])),
                 (None, names(&["Keyboard shortcuts", "About ImapKit Desktop", "Quit"])),
             ]

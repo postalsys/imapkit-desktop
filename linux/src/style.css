@@ -82,7 +82,61 @@
 }
 
 .appearance-switcher checkbutton radio:checked {
-    -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
+    -gtk-icon-source: -gtk-icontheme('object-select-symbolic');
     background-color: var(--accent-bg-color);
     color: var(--accent-fg-color);
+}
+
+/* The bar over every section while the settings differ from the running ones, in the look of AdwBanner */
+.restart-bar {
+    padding: 6px 12px 6px 18px;
+    background-color: color-mix(in srgb, var(--accent-bg-color) 30%, var(--window-bg-color));
+}
+
+/* The line of an extension that can not run together with one switched on */
+row.conflict .subtitle {
+    color: var(--error-color);
+    opacity: 1;
+}
+
+/* The sessions of Connections on the card's background, as the log under them */
+.sessions-table,
+.sessions-table > listview {
+    background-color: transparent;
+}
+
+/* The protocol log of Connections */
+.protocol-log {
+    font-size: 0.9em;
+}
+
+.dialog-error {
+    margin: 0 6px;
+}
+
+/* Messages: unread messages in bold, the unread dot in the accent color, the flag in yellow, deleted in red */
+.message-list label.unread {
+    font-weight: bold;
+}
+
+.message-list .unread-dot {
+    color: var(--accent-color);
+}
+
+.message-list .flag-star {
+    color: var(--warning-color);
+}
+
+.message-list .deleted-mark {
+    color: var(--error-color);
+}
+
+/* the flags column is narrow: its cells keep no padding of their own */
+.message-list > listview > row > cell:first-child {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.folder-pane {
+    background-color: var(--sidebar-bg-color);
 }

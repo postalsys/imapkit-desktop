@@ -4,7 +4,7 @@
 use adw::prelude::*;
 
 use crate::app::{SHORTCUTS_ACCEL, SHORTCUTS_LABEL};
-use crate::generated::{COMMANDS, SECTIONS};
+use crate::generated::{COMMANDS, Menu, SECTIONS};
 use crate::keys::accel;
 
 /// The groups of the window: their titles and their rows, each a title and its accelerator
@@ -17,11 +17,16 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     let mut general: Vec<(String, String)> = vec![
         (SHORTCUTS_LABEL.to_string(), SHORTCUTS_ACCEL.to_string()),
         ("Main menu".to_string(), "F10".to_string()),
+        (NEXT_PANE_TITLE.to_string(), "F6".to_string()),
     ];
+    // the View menu's commands with keys are those of Messages (Focus on message, Show structure, Show source)
+    let mut messages: Vec<(String, String)> = Vec::new();
     for info in COMMANDS {
         let Some(key) = &info.key else { continue };
         let rows = if info.needs.is_some() {
             &mut server
+        } else if info.menu == Menu::View {
+            &mut messages
         } else {
             &mut general
         };
@@ -32,8 +37,22 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
             None => rows.push((info.label.to_string(), accel)),
         }
     }
-    vec![("Sections", sections), ("Server", server), ("General", general)]
+    // and Back, a key of Messages apart from the table (messages.rs)
+    messages.insert(messages.len().min(1), (BACK_TITLE.to_string(), BACK_ACCELS.to_string()));
+    vec![
+        ("Sections", sections),
+        ("Server", server),
+        ("Messages", messages),
+        ("General", general),
+    ]
 }
+
+/// Back to the list in Messages: Escape and Ctrl+[ (messages.rs)
+const BACK_TITLE: &str = "Back";
+const BACK_ACCELS: &str = "Escape <Control>bracketleft";
+
+/// F6 of the window (window.rs)
+const NEXT_PANE_TITLE: &str = "Move between the sidebar and the section";
 
 /// The row of the one key two commands share: Ctrl+R starts the server, or restarts it while it runs
 const SHARED_KEY_TITLE: &str = "Start or restart server";
@@ -70,7 +89,7 @@ mod tests {
     fn every_key_is_listed() {
         let groups = groups();
         let titles: Vec<&str> = groups.iter().map(|(title, _)| *title).collect();
-        assert_eq!(titles, ["Sections", "Server", "General"]);
+        assert_eq!(titles, ["Sections", "Server", "Messages", "General"]);
         let row = |group: usize, n: usize| (groups[group].1[n].0.as_str(), groups[group].1[n].1.as_str());
         assert_eq!(groups[0].1.len(), 4);
         assert_eq!(row(0, 0), ("Overview", "<Control>1"));
@@ -82,7 +101,11 @@ mod tests {
                 ("Stop server".to_string(), "<Control>period".to_string())
             ]
         );
-        assert_eq!(row(2, 0), ("Keyboard shortcuts", "<Control>question"));
-        assert_eq!(row(2, 2), ("Quit", "<Control>q"));
+        assert_eq!(row(2, 0), ("Focus on message", "<Control><Shift>Return"));
+        assert_eq!(row(2, 1), ("Back", "Escape <Control>bracketleft"));
+        assert_eq!(groups[2].1.len(), 4);
+        assert_eq!(row(3, 0), ("Keyboard shortcuts", "<Control>question"));
+        assert_eq!(row(3, 2), ("Move between the sidebar and the section", "F6"));
+        assert_eq!(row(3, 3), ("Quit", "<Control>q"));
     }
 }

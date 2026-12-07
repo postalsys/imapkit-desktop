@@ -19,42 +19,64 @@ function distinguishedName(name) {
 }
 
 /**
+ * A fingerprint as two halves split at a colon, the bytes kept whole
+ *
+ * @param {String} fingerprint Hex bytes with colons, `AB:CD:...`
+ * @return {Array} `[first, second]`, the second empty when there is no colon
+ */
+export function fingerprintLines(fingerprint) {
+    const bytes = String(fingerprint || '').split(':');
+    const half = Math.ceil(bytes.length / 2);
+    return [bytes.slice(0, half).join(':'), bytes.slice(half).join(':')];
+}
+
+// a note line: its label, and the value that a wrapped line continues under
+const note = (label, value = '') => ({ text: label + value, indent: value ? label.length : 0 });
+
+/**
  * The TLS details of a connection as lines of text, like the output of openssl s_client: the certificate chain, the
  * verification result (shown, never enforced), the protocol and the cipher
  *
  * @param {tls.TLSSocket} socket A connected TLS socket
- * @return {String[]} lines
+ * @return {Object[]} lines, `[{ text, indent }]`: `indent` is the column of `text` where its value starts, after the
+ *   leading spaces and the label, so a wrapped line goes on under the value (0 for a line without a value)
  */
 export function describeTls(socket) {
     const lines = [];
     let certificate = socket.getPeerCertificate(true);
     if (!certificate || !Object.keys(certificate).length) {
-        lines.push('The server sent no certificate');
+        lines.push(note('The server sent no certificate'));
     } else {
-        lines.push('Certificate chain');
+        lines.push(note('Certificate chain'));
         const seen = new Set();
         for (let depth = 0; certificate && Object.keys(certificate).length && !seen.has(certificate.fingerprint256); depth++) {
             // a self-signed certificate is its own issuer
             seen.add(certificate.fingerprint256);
-            lines.push(` ${depth} s:${distinguishedName(certificate.subject)}`);
-            lines.push(`   i:${distinguishedName(certificate.issuer)}`);
-            lines.push(`   v:NotBefore: ${certificate.valid_from}; NotAfter: ${certificate.valid_to}`);
+            lines.push(note(` ${depth} s:`, distinguishedName(certificate.subject)));
+            lines.push(note('   i:', distinguishedName(certificate.issuer)));
+            lines.push(note('   v:', `NotBefore: ${certificate.valid_from}; NotAfter: ${certificate.valid_to}`));
             if (depth === 0) {
                 if (certificate.subjectaltname) {
-                    lines.push(`   Names: ${certificate.subjectaltname}`);
+                    lines.push(note('   Names: ', certificate.subjectaltname));
                 }
-                lines.push(`   SHA-256: ${certificate.fingerprint256}`);
+                // 32 bytes as two lines of 16, split at a colon, so no window width breaks a byte; the second half
+                // lines up under the first
+                const [first, second] = fingerprintLines(certificate.fingerprint256);
+                lines.push(note('   SHA-256: ', first));
+                if (second) {
+                    lines.push(note('            ', second));
+                }
             }
             certificate = certificate.issuerCertificate;
         }
     }
     lines.push(
         socket.authorized
-            ? 'Verification: OK'
-            : `Verification error: ${socket.authorizationError || 'unknown'} (accepted anyway, this client trusts every certificate)`
+            ? note('Verification: ', 'OK')
+            : note('Verification error: ', `${socket.authorizationError || 'unknown'} (accepted anyway, this client trusts every certificate)`)
     );
     const cipher = socket.getCipher();
-    lines.push(`Protocol: ${socket.getProtocol()}, cipher: ${cipher ? cipher.name : 'unknown'}`);
+    lines.push(note('Protocol: ', `${socket.getProtocol()}, cipher: ${cipher ? cipher.name : 'unknown'}`));
     return lines;
 }
 
@@ -82,7 +104,8 @@ export function clientPresets(config) {
 
 export class RawClient {
     /**
-     * @param {Function} emit Gets the `client` events: `{ type: 'info' | 'error' | 'data' | 'sent' | 'state', ... }`,
+     * @param {Function} emit Gets the `client` events: `{ type: 'info' | 'error' | 'data' | 'sent' | 'state', ... }` (info and
+     * error with `{ text, indent }`),
      * returns false when the GUI falls behind, the socket then pauses until `waitForGui` calls back
      * @param {Function} waitForGui Calls its argument once the GUI has caught up
      */
@@ -92,8 +115,9 @@ export class RawClient {
         this.socket = null;
     }
 
-    log(text, type = 'info') {
-        this.emit({ type, text });
+    // `indent` is the column of `text` where its value starts (describeTls), 0 for a note without one
+    log(text, type = 'info', indent = 0) {
+        this.emit({ type, text, indent });
     }
 
     // `connecting` until the connection (and its TLS handshake) is up, then `connected`
@@ -154,7 +178,7 @@ export class RawClient {
             if (this.closing) {
                 this.log('Disconnected');
             } else if (this.error) {
-                this.log('Connection failed: ' + this.error, 'error');
+                this.log('Connection failed: ' + this.error, 'error', 'Connection failed: '.length);
             } else {
                 this.log('Connection closed by the server');
             }
@@ -168,7 +192,7 @@ export class RawClient {
     tlsReady(socket) {
         this.secure = true;
         for (const line of describeTls(socket)) {
-            this.log(line);
+            this.log(line.text, 'info', line.indent);
         }
     }
 

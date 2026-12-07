@@ -5,6 +5,7 @@
 //! failed checks, and the exit code is 1 when one failed.
 
 use std::cell::{Cell, RefCell};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, glib, graphene};
-use serde_json::json;
+use serde_json::{Value, json};
+use webkit::prelude::*;
 
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
@@ -92,6 +94,17 @@ impl Test {
         self.check(condition(), what);
     }
 
+    /// Waits until the answer of `condition` holds, at most 30 seconds, for conditions that ask the sidecar
+    async fn wait_for<F: std::future::Future<Output = bool>>(&self, what: &str, condition: impl Fn() -> F) {
+        let end = Instant::now() + Duration::from_secs(30);
+        let mut holds = condition().await;
+        while !holds && Instant::now() < end {
+            pause(100).await;
+            holds = condition().await;
+        }
+        self.check(holds, what);
+    }
+
     fn server(&self) -> ServerState {
         self.app.state.borrow().server
     }
@@ -110,12 +123,714 @@ impl Test {
         self.check(saved, &format!("a picture of {name}"));
     }
 
+    /// The IMAP port the server listens on now
+    fn port(&self) -> u16 {
+        self.app
+            .state
+            .borrow()
+            .status
+            .get("imapPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u16
+    }
+
+    /// The words the window shows: every label in it, dialogs too
+    fn texts(&self) -> Vec<String> {
+        descendants::<gtk::Label>(self.app.main().window.upcast_ref())
+            .into_iter()
+            .filter(|label| label.is_mapped())
+            .map(|label| label.label().to_string())
+            .collect()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts().iter().any(|label| label.contains(text))
+    }
+
+    /// Overview: where it listens, the client settings, a changed port with the restart bar, Restart
+    async fn overview(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Overview);
+        self.wait("Overview lists the client settings", || self.shows("testuser"))
+            .await;
+        let port = self.port();
+        self.check(
+            self.shows(&format!("127.0.0.1:{port}")),
+            "Overview shows where IMAP listens",
+        );
+        let login = descendants::<adw::ActionRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.title() == "Login");
+        self.check(
+            login.is_some_and(|row| descendants::<gtk::Button>(row.upcast_ref()).is_empty()),
+            "the Login remark has no Copy",
+        );
+        let Some(imap) = descendants::<adw::ActionRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.title() == "IMAP port")
+            .and_then(|row| descendants::<gtk::Entry>(row.upcast_ref()).into_iter().next())
+        else {
+            self.check(false, "Overview has the IMAP port row");
+            return;
+        };
+        let changed = free_port();
+        imap.set_text(&changed.to_string());
+        self.wait("a changed port shows the restart bar", || {
+            self.app.state.borrow().changed() && main.restart_bar.reveals_child()
+        })
+        .await;
+        let after = words::AFTER_RESTART.replace("{value}", &changed.to_string());
+        self.wait("the client settings show the new port after the restart", || {
+            self.texts().iter().any(|text| text.contains(&after))
+        })
+        .await;
+        self.check(
+            self.texts().iter().any(|text| text.starts_with(&format!("{port}\n"))),
+            "the client settings keep the port the server listens on",
+        );
+        self.shot("linux-light-overview-changed").await;
+        self.app.run(Command::RestartServer);
+        self.wait("Restart applies the change", || {
+            !self.app.state.borrow().changed() && self.port() == changed
+        })
+        .await;
+        self.check(
+            self.app.state.borrow().config.get("imapPort").and_then(Value::as_u64) == Some(u64::from(changed)),
+            "the new port is saved",
+        );
+        self.wait("the restart bar goes", || !main.restart_bar.reveals_child())
+            .await;
+    }
+
+    /// F6: from the sidebar to the section's first control and back
+    async fn next_pane(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Overview);
+        if let Some(row) = main.list.selected_row() {
+            row.grab_focus();
+        }
+        let focus = || gtk::prelude::GtkWindowExt::focus(&main.window);
+        self.wait("the sidebar has the focus", || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
+        main.next_pane();
+        self.wait("F6 moves to the section", || {
+            focus().is_some_and(|widget| !widget.is_ancestor(&main.list) && widget.is_ancestor(&main.split))
+        })
+        .await;
+        main.next_pane();
+        self.wait("F6 moves back to the sidebar", || {
+            focus().is_some_and(|widget| widget.is_ancestor(&main.list))
+        })
+        .await;
+    }
+
+    /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
+    async fn extensions(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Extensions);
+        self.wait("Extensions lists the catalog", || {
+            self.texts().iter().any(|text| text.starts_with("QRESYNC"))
+        })
+        .await;
+        let switch = descendants::<adw::ActionRow>(main.window.upcast_ref())
+            .into_iter()
+            .find(|row| row.widget_name() == "extension-SEARCHRES")
+            .and_then(|row| descendants::<gtk::Switch>(row.upcast_ref()).into_iter().next());
+        let Some(switch) = switch else {
+            self.check(false, "SEARCHRES has a switch");
+            return;
+        };
+        switch.set_active(true);
+        self.wait("SEARCHRES loads ESEARCH", || self.shows("Needed by SEARCHRES."))
+            .await;
+        self.check(
+            self.app.state.borrow().changed() && main.restart_bar.reveals_child(),
+            "a changed extension shows the restart bar",
+        );
+        self.shot("linux-light-extensions-changed").await;
+        main.discard.emit_clicked();
+        self.wait("Discard drops the change", || {
+            !self.app.state.borrow().changed() && !self.shows("Needed by SEARCHRES.")
+        })
+        .await;
+    }
+
+    /// Accounts: the list, Add through its dialog with a refused name first, Discard
+    async fn accounts(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Accounts);
+        self.wait("Accounts lists testuser with its messages", || self.shows("message"))
+            .await;
+        let Some(add) = descendants::<gtk::Button>(main.window.upcast_ref())
+            .into_iter()
+            .find(|button| button.widget_name() == "add-account")
+        else {
+            self.check(false, "Accounts has Add");
+            return;
+        };
+        add.emit_clicked();
+        let dialog = || {
+            descendants::<adw::Dialog>(main.window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        self.wait("Add opens a dialog", || dialog().is_some()).await;
+        let Some(sheet) = dialog() else { return };
+        let entry = |name: &str| {
+            descendants::<adw::EntryRow>(sheet.upcast_ref())
+                .into_iter()
+                .find(|row| row.widget_name() == name)
+        };
+        let accept = descendants::<gtk::Button>(sheet.upcast_ref())
+            .into_iter()
+            .find(|button| button.widget_name() == "accept");
+        let (Some(user), Some(password), Some(accept)) = (entry("username"), entry("password"), accept) else {
+            self.check(false, "the dialog has the user name, the password and Add");
+            return;
+        };
+        self.check(!accept.is_sensitive(), "Add waits for a user name");
+        user.set_text("testuser");
+        password.set_text("secret");
+        let exists = words::ACCOUNT_EXISTS.replace("{name}", "testuser");
+        self.wait("a name that is taken is refused while it is typed", || {
+            self.shows(&exists) && !accept.is_sensitive()
+        })
+        .await;
+        self.shot("linux-light-accounts-sheet").await;
+        user.set_text("alice@example.com");
+        self.check(accept.is_sensitive() && !self.shows(&exists), "a free name lets Add go");
+        accept.emit_clicked();
+        self.wait("Add puts the account in the draft", || {
+            self.app.state.borrow().items("users").len() == 2 && dialog().is_none()
+        })
+        .await;
+        self.wait("the list shows it", || self.shows("alice@example.com")).await;
+        self.check(
+            self.shows("Password secret  \u{b7}  after the restart"),
+            "an account the restart adds says so",
+        );
+        self.shot("linux-light-accounts-changed").await;
+
+        // two accounts: the Overview's Account group picks whose user name and password show
+        main.select(Section::Overview);
+        let picker = || {
+            descendants::<gtk::DropDown>(main.window.upcast_ref())
+                .into_iter()
+                .find(|picker| picker.widget_name() == "overview-account")
+        };
+        self.wait("two accounts give the Overview an account picker", || {
+            picker().is_some()
+        })
+        .await;
+        if let Some(picker) = picker() {
+            picker.set_selected(1);
+        }
+        self.wait("the picker shows the other account", || {
+            self.app
+                .overview
+                .borrow()
+                .as_ref()
+                .and_then(|o| o["account"].as_str().map(str::to_string))
+                == Some("alice@example.com".to_string())
+                && picker().is_some_and(|picker| picker.selected() == 1)
+        })
+        .await;
+        // the Account group is under the fold: the page goes to its end
+        if let Some(scroll) = picker()
+            .and_then(|picker| picker.ancestor(gtk::ScrolledWindow::static_type()))
+            .and_downcast::<gtk::ScrolledWindow>()
+        {
+            let adjustment = scroll.vadjustment();
+            adjustment.set_value(adjustment.upper() - adjustment.page_size());
+        }
+        self.shot("linux-light-overview-accounts").await;
+        main.select(Section::Accounts);
+        self.app.discard_changes();
+        self.wait("Discard drops the account", || !self.shows("alice@example.com"))
+            .await;
+        main.select(Section::Overview);
+        self.wait("one account again, no picker, the first account back", || {
+            picker().is_none()
+                && self
+                    .app
+                    .overview
+                    .borrow()
+                    .as_ref()
+                    .and_then(|o| o["account"].as_str().map(str::to_string))
+                    == Some("testuser".to_string())
+        })
+        .await;
+    }
+
+    /// Connections: a real IMAP client logs in and out, its session and its lines show
+    async fn connections(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Connections);
+        let Ok(mut client) = TcpStream::connect(("127.0.0.1", self.port())) else {
+            self.check(false, "a client connects");
+            return;
+        };
+        let _ = client.write_all(b"a LOGIN testuser testpass\r\nb SELECT INBOX\r\n");
+        self.wait("the session shows with its user", || self.shows("testuser"))
+            .await;
+        let log = || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .next()
+                .map(|view| {
+                    let buffer = view.buffer();
+                    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+                })
+                .unwrap_or_default()
+        };
+        self.wait("the log shows the client's LOGIN", || {
+            log().contains("C: a LOGIN testuser testpass")
+        })
+        .await;
+        self.check(
+            log().contains(" IMAP 1 ") && !log().contains("imap-1"),
+            "the log names the session as the list does",
+        );
+        let in_header = |name: &str| {
+            descendants::<gtk::Button>(main.window.upcast_ref())
+                .iter()
+                .any(|button| {
+                    button.is_mapped()
+                        && (button.label().as_deref() == Some(name) || button.tooltip_text().as_deref() == Some(name))
+                })
+        };
+        self.check(
+            in_header("Disconnect") && in_header("Send raw data\u{2026}"),
+            "Disconnect and Send raw data are in the header bar",
+        );
+        if let Some(selection) = descendants::<gtk::ColumnView>(main.window.upcast_ref())
+            .into_iter()
+            .next()
+            .and_then(|table| table.model())
+            .and_downcast::<gtk::SingleSelection>()
+        {
+            selection.set_selected(0);
+        }
+        self.wait("the selected session is INBOX", || self.shows("INBOX")).await;
+        self.shot("linux-light-connections-session").await;
+        let _ = client.write_all(b"c LOGOUT\r\n");
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        self.wait("the session closes", || self.shows("Closed")).await;
+    }
+
+    /// Client: the app's own IMAP preset, Connect, a command and its answer, STARTTLS, Disconnect
+    async fn client(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Client);
+        let port = self.port().to_string();
+        let entries = || descendants::<gtk::Entry>(main.window.upcast_ref());
+        self.wait("the IMAP preset fills host and port", || {
+            entries().iter().any(|entry| entry.text() == port)
+        })
+        .await;
+        let button = |label: &str| {
+            descendants::<gtk::Button>(main.window.upcast_ref())
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+        };
+        let session = || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .next()
+                .map(|view| {
+                    let buffer = view.buffer();
+                    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+                })
+                .unwrap_or_default()
+        };
+        self.check(session() == words::CLIENT_EMPTY, "an empty session says how to start");
+        let Some(connect) = button("Connect") else {
+            self.check(false, "Client has Connect");
+            return;
+        };
+        connect.emit_clicked();
+        self.wait("the server greets the client", || session().contains("S: * OK"))
+            .await;
+        self.check(!session().contains(words::CLIENT_EMPTY), "the session lines replace it");
+        let command = entries()
+            .into_iter()
+            .find(|entry| entry.placeholder_text().as_deref() == Some("Type an IMAP or SMTP command"));
+        let (Some(command), Some(send)) = (command, button("Send")) else {
+            self.check(false, "Client has a command line with Send");
+            return;
+        };
+        command.set_text("a CAPABILITY");
+        send.emit_clicked();
+        self.wait("the command and its answer show", || {
+            let text = session();
+            text.contains("C: a CAPABILITY") && text.contains("S: a OK")
+        })
+        .await;
+        command.set_text("b STARTTLS");
+        command.emit_activate();
+        self.wait("STARTTLS upgrades the connection", || {
+            self.texts().iter().any(|text| text.ends_with("with TLS"))
+        })
+        .await;
+        self.shot("linux-light-client-session").await;
+        if let Some(disconnect) = button("Disconnect") {
+            disconnect.emit_clicked();
+        }
+        self.wait("Disconnect closes it", || self.shows("Not connected")).await;
+        self.app.client.clear();
+        self.wait("Clear leaves the line that says how to start", || {
+            session() == words::CLIENT_EMPTY
+        })
+        .await;
+    }
+
+    fn messages_view(&self) -> Option<Rc<crate::messages::MessagesView>> {
+        self.app.messages_view.borrow().upgrade()
+    }
+
+    /// Messages at three widths (three panes, the folder picker, a smaller window), and in the light look the picker
+    /// open, focus mode and the reading pane at the bottom
+    async fn messages_layout(&self, name: &str) {
+        use crate::messages::Tier;
+        let main = self.app.main().clone();
+        // the panes at their first widths, whatever an earlier pass left
+        {
+            let mut state = self.app.messages.borrow_mut();
+            state.folders_width = None;
+            state.list_width = None;
+            state.list_width_picker = None;
+            state.list_height = None;
+        }
+        main.select(Section::Messages);
+        let tier = |want: Tier| self.messages_view().is_some_and(|view| view.tier() == want);
+        for (width, height, tier_wanted, picture) in [
+            (1440, 900, Tier::Wide, format!("linux-{name}-messages-wide")),
+            (760, 600, Tier::Picker, format!("linux-{name}-narrow-messages")),
+        ] {
+            main.window.set_default_size(width, height);
+            self.wait(&format!("Messages at {width} wide is {tier_wanted:?}"), || {
+                tier(tier_wanted)
+            })
+            .await;
+            self.wait_message().await;
+            if tier_wanted == Tier::Wide {
+                self.check(
+                    self.messages_view().is_some_and(|view| view.list_width() == 320),
+                    "three panes open the list at 320",
+                );
+            }
+            self.shot(&picture).await;
+        }
+        self.check(
+            self.messages_view().is_some_and(|view| view.picker.is_visible()),
+            "the folders fold into the picker",
+        );
+        main.window.set_default_size(1040, 700);
+        self.wait("Messages at 1040 wide has the picker beside the sidebar", || {
+            tier(Tier::Picker) && !main.split.is_collapsed() && main.split.shows_sidebar()
+        })
+        .await;
+        if name != "light" {
+            return;
+        }
+        let Some(view) = self.messages_view() else { return };
+        view.picker.set_active(true);
+        self.wait("the picker shows the folders", || view.picker.is_active())
+            .await;
+        self.shot("linux-light-messages-picker").await;
+        view.picker.set_active(false);
+
+        // focus mode: the reading pane alone, "‹ Inbox, 1 of 1"
+        self.check(view.focus(true), "a message goes into focus mode");
+        self.wait("focus mode gives the message the whole width", || {
+            view.focused.get() && !view.picker.is_visible()
+        })
+        .await;
+        self.check(self.shows(" of "), "focus mode says where the message is in the list");
+        self.wait_message().await;
+        self.shot("linux-light-messages-focus").await;
+        self.check(view.go_back(), "Escape leaves focus mode");
+
+        // the reading pane at the bottom keeps the list's columns
+        self.app.set_preferences(json!({ "readingPane": "bottom" }));
+        self.wait("Reading pane Bottom puts the message under the list", || {
+            self.app.state.borrow().preferences.reading_pane == crate::state::ReadingPane::Bottom
+                && self.shows("Subject")
+        })
+        .await;
+        self.shot("linux-light-messages-bottom").await;
+        self.app.set_preferences(json!({ "readingPane": "right" }));
+        self.wait("Reading pane Right again", || {
+            self.app.state.borrow().preferences.reading_pane == crate::state::ReadingPane::Right
+        })
+        .await;
+    }
+
+    /// Waits until the message of the reading pane has loaded
+    async fn wait_message(&self) {
+        self.wait("the message shows", || {
+            self.messages_view()
+                .is_some_and(|view| view.shown.borrow().is_some() && view.web.loaded.get())
+        })
+        .await;
+    }
+
+    /// Selects the message of the list with `subject` in its subject; false when the list has none
+    fn select_message(&self, subject: &str) -> bool {
+        let Some(view) = self.messages_view() else { return false };
+        let model = view.selection.model();
+        let Some(model) = model else { return false };
+        for index in 0..model.n_items() {
+            let found = model
+                .item(index)
+                .and_downcast::<glib::BoxedAnyObject>()
+                .is_some_and(|object| object.borrow::<crate::mail::Summary>().subject.contains(subject));
+            if found {
+                view.selection.set_selected(index);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The messages of a folder as the sidecar has them
+    async fn folder_messages(&self, path: &str) -> Vec<Value> {
+        let Some(sidecar) = self.app.sidecar().cloned() else {
+            return Vec::new();
+        };
+        match sidecar.call("messages", json!({ "path": path })).await {
+            Ok(Value::Array(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Messages: the welcome message, mail with pictures from the internet delivered over SMTP and shown, a flag, a
+    /// delete to Trash, a new folder, New Mail
+    async fn messages(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Messages);
+        self.wait("Messages lists the welcome message in INBOX", || {
+            self.shows("Welcome to ImapKit Desktop")
+        })
+        .await;
+        self.check(self.select_message("Welcome"), "the welcome message can be selected");
+        self.wait_message().await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| view.subject.label().contains("Welcome to ImapKit Desktop")),
+            "the reading pane shows its subject",
+        );
+        self.shot("linux-light-messages-reading").await;
+
+        let smtp = self
+            .app
+            .state
+            .borrow()
+            .status
+            .get("smtpPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as u16;
+        let delivered = deliver(smtp);
+        self.check(
+            delivered.is_ok(),
+            &format!("a message is delivered over SMTP {delivered:?}"),
+        );
+        self.wait("the delivered message lists", || self.shows("Remote pictures"))
+            .await;
+        self.check(
+            self.select_message("Remote pictures"),
+            "the delivered message can be selected",
+        );
+        self.wait_message().await;
+        self.wait("the pictures from the internet are blocked", || {
+            self.messages_view().is_some_and(|view| view.banner.is_revealed())
+        })
+        .await;
+        self.shot("linux-light-messages-remote").await;
+        if let Some(view) = self.messages_view() {
+            view.banner.emit_by_name::<()>("button-clicked", &[]);
+        }
+        self.wait("Show pictures lets them in", || {
+            self.messages_view()
+                .is_some_and(|view| !view.banner.is_revealed() && view.web.loaded.get())
+        })
+        .await;
+
+        // Structure in the reading pane: the parts with their section numbers, the header fields, the BODYSTRUCTURE
+        if let Some(view) = self.messages_view() {
+            view.structure();
+        }
+        self.wait("Structure shows in the reading pane", || {
+            self.messages_view()
+                .is_some_and(|view| view.mode.active_name().as_deref() == Some("structure"))
+                && self.shows("text/html")
+        })
+        .await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| view.copy_bodystructure.is_mapped()),
+            "Structure puts Copy BODYSTRUCTURE in the pane's bar",
+        );
+        self.shot("linux-light-messages-structure").await;
+        let stack = || self.messages_view().map(|view| view.structure_pane.stack.clone());
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("headers");
+        }
+        self.wait("Headers lists the header fields", || self.shows("Subject"))
+            .await;
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("bodystructure");
+        }
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| view.structure_pane.bodystructure.borrow().contains("\"TEXT\" \"HTML\"")),
+            "Structure has the BODYSTRUCTURE a FETCH sends",
+        );
+        if let Some(stack) = stack() {
+            stack.set_visible_child_name("parts");
+        }
+
+        // Source in the reading pane, in the preview's web view, then back to the message
+        let shown = self.messages_view().map_or(0, |view| view.web.shown.get());
+        if let Some(view) = self.messages_view() {
+            view.source();
+        }
+        self.wait("Source shows the message as it is", || {
+            self.messages_view().is_some_and(|view| {
+                view.mode.active_name().as_deref() == Some("source")
+                    && view.web.shown.get() > shown
+                    && view.web.loaded.get()
+            })
+        })
+        .await;
+        self.check(
+            self.messages_view()
+                .is_some_and(|view| !view.copy_bodystructure.is_visible()),
+            "Source has no Copy BODYSTRUCTURE",
+        );
+        self.shot("linux-light-messages-source").await;
+        if let Some(view) = self.messages_view() {
+            view.mode.set_active_name(Some("message"));
+        }
+
+        // the data of the other platforms' tests: the remote message deleted, the welcome message flagged, a
+        // "Test results" folder and an unread "Notes from the test"
+        if let Some(view) = self.messages_view() {
+            view.delete();
+        }
+        self.wait_for("Delete moves the message to Trash", || async {
+            self.folder_messages("Trash")
+                .await
+                .iter()
+                .any(|message| message["subject"] == "Remote pictures")
+        })
+        .await;
+        self.wait("the list no longer shows it", || !self.shows("Remote pictures"))
+            .await;
+
+        self.check(
+            self.select_message("Welcome"),
+            "the welcome message can be selected again",
+        );
+        self.wait_message().await;
+        if let Some(view) = self.messages_view() {
+            view.toggle_flag();
+        }
+        self.wait_for("Flag flags the message", || async {
+            self.folder_messages("INBOX").await.iter().any(|message| {
+                message["subject"] == "Welcome to ImapKit Desktop"
+                    && message["flags"]
+                        .as_array()
+                        .is_some_and(|flags| flags.iter().any(|f| f == "\\Flagged"))
+            })
+        })
+        .await;
+        self.wait("the list shows the flag", || self.shows("\u{2605}")).await;
+
+        if let Some(view) = self.messages_view() {
+            view.create_folder(None, "Test results");
+        }
+        self.wait("a new folder lists", || {
+            self.messages_view().is_some_and(|view| view.has_folder("Test results"))
+        })
+        .await;
+
+        let dialog = self.messages_view().and_then(|view| view.compose());
+        self.wait("New Mail opens its dialog", || {
+            dialog.as_ref().is_some_and(|d| d.is_mapped())
+        })
+        .await;
+        if let Some(dialog) = &dialog {
+            let entry = |name: &str| {
+                descendants::<adw::EntryRow>(dialog.upcast_ref())
+                    .into_iter()
+                    .find(|row| row.widget_name() == name)
+            };
+            if let Some(to) = entry("to") {
+                to.set_text("Alice Example <alice@example.com>");
+            }
+            if let Some(subject) = entry("subject") {
+                subject.set_text("Notes from the test");
+            }
+            if let Some(body) = descendants::<gtk::TextView>(dialog.upcast_ref())
+                .into_iter()
+                .find(|view| view.widget_name() == "body")
+            {
+                body.buffer().set_text("The client showed every folder.\n\nThanks");
+            }
+        }
+        self.shot("linux-light-messages-compose").await;
+        let accept = dialog.as_ref().and_then(|dialog| {
+            descendants::<gtk::Button>(dialog.upcast_ref())
+                .into_iter()
+                .find(|button| button.widget_name() == "accept")
+        });
+        self.check(
+            accept.as_ref().and_then(|button| button.label()).as_deref() == Some("Add message"),
+            "New Mail adds with Add message",
+        );
+        if let Some(accept) = accept {
+            accept.emit_clicked();
+        }
+        self.wait("the new message lists", || {
+            self.messages_view()
+                .is_some_and(|view| view.has_message("Notes from the test"))
+        })
+        .await;
+        // opening the new message marks it read, and the count over the list follows; then it is unread again
+        let count = || {
+            descendants::<gtk::Label>(self.app.main().window.upcast_ref())
+                .into_iter()
+                .any(|label| label.is_mapped() && label.label() == "2 messages")
+        };
+        self.check(
+            self.select_message("Notes from the test"),
+            "the new message can be selected",
+        );
+        self.wait("opening a message updates the count over the list", count)
+            .await;
+        if let Some(view) = self.messages_view() {
+            view.toggle_read();
+        }
+        self.wait("the list says how many messages and how many unread", || {
+            self.shows("2 messages, 1 unread")
+        })
+        .await;
+        // the welcome message open for the pictures of the sections
+        self.select_message("Welcome");
+        self.wait_message().await;
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
             settings.set_gtk_font_name(Some("Cantarell 11"));
         }
         let main = self.app.main().clone();
+        // the pictures' size, whatever the screen lets the window open at
+        main.window.set_default_size(1040, 700);
         main.window.present();
         self.check(!self.app.state.borrow().version.is_empty(), "the sidecar answers hello");
         self.check(
@@ -136,8 +851,23 @@ impl Test {
             &format!("the sidebar says {address}"),
         );
 
-        // a client connects: Connections counts it
-        let client = TcpStream::connect(("127.0.0.1", self.imap_port)).ok();
+        // the steps of the sections, in the light look
+        self.app.set_preferences(json!({ "appearance": "light" }));
+        self.wait("the appearance is light", || !adw::StyleManager::default().is_dark())
+            .await;
+        self.next_pane().await;
+        self.overview().await;
+        self.extensions().await;
+        self.accounts().await;
+        self.connections().await;
+        self.client().await;
+        self.messages().await;
+
+        // a client logged in through the pictures, so Connections shows its count
+        let mut client = TcpStream::connect(("127.0.0.1", self.port())).ok();
+        if let Some(client) = client.as_mut() {
+            let _ = client.write_all(b"a LOGIN testuser testpass\r\n");
+        }
         self.check(client.is_some(), "a client connects to the IMAP port");
         self.wait("Connections counts the open session", || {
             main.count_shown(Section::Connections).as_deref() == Some("1")
@@ -158,11 +888,18 @@ impl Test {
             for info in SECTIONS {
                 main.select(info.id);
                 self.check(
-                    main.selected() == info.id && main.content.title() == info.title,
+                    main.selected() == info.id && main.title.title() == info.title,
                     &format!("{} is shown", info.title),
                 );
+                if info.id == Section::Messages {
+                    self.wait_message().await;
+                }
                 self.shot(&format!("linux-{name}-{}", info.name)).await;
+                if info.id == Section::Messages {
+                    self.shot(&format!("linux-{name}-messages-reading")).await;
+                }
             }
+            self.messages_layout(name).await;
             main.select(Section::Overview);
             self.shot_menu(&format!("linux-{name}-menu")).await;
         }
@@ -171,12 +908,47 @@ impl Test {
         main.window.set_default_size(400, 700);
         self.wait("a narrow window collapses the split view", || main.split.is_collapsed())
             .await;
-        main.split.set_show_content(false);
+        main.split.set_show_sidebar(true);
         self.shot("linux-dark-narrow").await;
         main.select(Section::Connections);
-        self.wait("a section takes the narrow window", || main.split.shows_content())
+        self.wait("a section takes the narrow window", || !main.split.shows_sidebar())
             .await;
+        self.wait("a narrow log drops the milliseconds", || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .find(|view| view.is_mapped())
+                .is_some_and(|view| {
+                    let buffer = view.buffer();
+                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+                    text.lines().next().is_some_and(|line| line.get(8..9) == Some(" "))
+                })
+        })
+        .await;
         self.shot("linux-dark-narrow-section").await;
+        // Messages one pane at a time: the list, then the message with the way back
+        main.select(Section::Messages);
+        self.wait("a narrow Messages shows one pane", || {
+            self.messages_view()
+                .is_some_and(|view| view.tier() == crate::messages::Tier::Narrow)
+        })
+        .await;
+        if let Some(view) = self.messages_view() {
+            view.selection.set_selected(gtk::INVALID_LIST_POSITION);
+        }
+        self.select_message("Welcome");
+        self.wait_message().await;
+        self.wait("opening a message shows it in place of the list", || {
+            self.messages_view().is_some_and(|view| view.narrow_reader.get())
+        })
+        .await;
+        self.shot("linux-dark-narrow-messages-reader").await;
+        if let Some(view) = self.messages_view() {
+            view.go_back();
+        }
+        self.wait("Back shows the list again", || {
+            self.messages_view().is_some_and(|view| !view.narrow_reader.get())
+        })
+        .await;
         main.window.set_default_size(1040, 700);
         self.wait("the wide window shows both again", || !main.split.is_collapsed())
             .await;
@@ -296,6 +1068,15 @@ async fn capture(window: &gtk::Window) -> Option<gdk::Texture> {
     }
     let snapshot = gtk::Snapshot::new();
     paint_window(window, &snapshot, width, height).await;
+    // WebKit draws its views itself: their pictures go over GTK's drawing of the window, but a dialog covers the
+    // views of the window under it
+    let dialog = descendants::<adw::Dialog>(window.upcast_ref())
+        .into_iter()
+        .find(|dialog| dialog.is_mapped());
+    let top: gtk::Widget = dialog.map_or_else(|| window.clone().upcast(), |dialog| dialog.upcast());
+    for view in descendants::<webkit::WebView>(&top) {
+        draw_web_view(&snapshot, &view, window).await;
+    }
     for popover in descendants::<gtk::Popover>(window.upcast_ref()) {
         if !popover.is_visible() {
             continue;
@@ -311,6 +1092,44 @@ async fn capture(window: &gtk::Window) -> Option<gdk::Texture> {
     let node = snapshot.to_node()?;
     let renderer = window.renderer()?;
     Some(renderer.render_texture(node, Some(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32))))
+}
+
+/// A web view as WebKit draws it, where it is in the window, clipped by the scrolled windows around it
+async fn draw_web_view(snapshot: &gtk::Snapshot, view: &webkit::WebView, window: &gtk::Window) {
+    if !view.is_drawable() {
+        return;
+    }
+    let Some(bounds) = view.compute_bounds(window) else {
+        return;
+    };
+    let Ok(texture) = view
+        .snapshot_future(webkit::SnapshotRegion::Visible, webkit::SnapshotOptions::NONE)
+        .await
+    else {
+        return;
+    };
+    let mut seen = bounds;
+    let mut ancestor = view.parent();
+    while let Some(widget) = ancestor {
+        if (widget.is::<gtk::ScrolledWindow>() || widget.overflow() == gtk::Overflow::Hidden)
+            && let Some(clip) = widget.compute_bounds(window)
+        {
+            match seen.intersection(&clip) {
+                Some(inside) => seen = inside,
+                None => return,
+            }
+        }
+        ancestor = widget.parent();
+    }
+    // inside the window's one-pixel border, which GTK draws over the window's content after the web views
+    let inside_border = graphene::Rect::new(1.0, 1.0, window.width() as f32 - 2.0, window.height() as f32 - 2.0);
+    match seen.intersection(&inside_border) {
+        Some(inside) => seen = inside,
+        None => return,
+    }
+    snapshot.push_clip(&seen);
+    snapshot.append_texture(&texture, &bounds);
+    snapshot.pop();
 }
 
 /// Where a popover is in its window: under the middle of the widget it points to, kept inside the window
@@ -346,4 +1165,50 @@ async fn paint_window(window: &gtk::Window, snapshot: &gtk::Snapshot, width: i32
     clock.disconnect(handler);
     let image = taken.take().unwrap_or_else(paint);
     image.snapshot(snapshot, width as f64, height as f64);
+}
+
+/// Delivers a message with a picture from the internet to the app's SMTP server, as a client without a login does
+fn deliver(port: u16) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader};
+    let stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream;
+    // a reply: its lines up to the one with a space after the code
+    let mut reply = || -> std::io::Result<String> {
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            if line.len() < 4 || line.as_bytes()[3] == b' ' {
+                return Ok(line);
+            }
+        }
+    };
+    let expect = |code: &str, reply: String| {
+        if reply.starts_with(code) {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(reply))
+        }
+    };
+    expect("220", reply()?)?;
+    let message = "From: Sender <sender@example.com>\r\nTo: testuser@example.com\r\nSubject: Remote pictures\r\n\
+        MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" \
+        height=\"64\"></p>\r\n.\r\n";
+    for (command, code) in [
+        ("EHLO e2e.local\r\n", "250"),
+        ("MAIL FROM:<sender@example.com>\r\n", "250"),
+        ("RCPT TO:<testuser@example.com>\r\n", "250"),
+        ("DATA\r\n", "354"),
+    ] {
+        writer.write_all(command.as_bytes())?;
+        expect(code, reply()?)?;
+    }
+    writer.write_all(message.as_bytes())?;
+    expect("250", reply()?)?;
+    writer.write_all(b"QUIT\r\n")?;
+    Ok(())
 }

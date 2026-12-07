@@ -79,6 +79,10 @@ Each pull request brings one section to all three shells, with its UI test steps
 11. **Client:** the plaintext client with TLS details, STARTTLS, history.
 12. **The menus:** File (import, export, reset mailboxes), View, Help (Third-Party Notices, Check for Updates, About), each platform's own conventions (the Mac's app menu and Settings window, the libadwaita primary menu).
 
+## Phase 2b: the Structure editor
+
+The Structure tab of Messages becomes one IDE-style editor (Outline and Wire, the gutter of section numbers, colors, inlay hints, folding, search, the inspector with FETCH commands and part content, links with the Message view, the Problems lane and fixture messages), on all three platforms, as `docs/structure-view-plan.md` describes. It is part of the goal and of 1.0: it starts once Phase 2 is merged into `next`, in its own pull request with the usual loop (tests, the UX review until nothing is left, /simplify, /security-review, prettier, CI green).
+
 ## Phase 3: polish and release
 
 1. **Accessibility:** every view used with the keyboard alone, names and roles for screen readers (UI Automation, NSAccessibility, AT-SPI), Windows' high contrast; checked by steps in the UI tests.
@@ -101,7 +105,7 @@ Each pull request brings one section to all three shells, with its UI test steps
 
 `.claude/agents/ux-reviewer.md` is a reviewer agent: a principal UX, UI and visual design expert who knows the Windows 11 design guidance (Fluent, File Explorer and Settings as the reference), Apple's Human Interface Guidelines and the GNOME HIG, and what a developer testing an email client needs from a tool like this one. It reads screenshots, not code, so it judges what a user sees.
 
-- **Per change:** the screenshots of the views the change touches on all three platforms, light and dark, Windows also at 150% scaling, a narrow window, and the keyboard focus states. It returns every issue it sees (layout, hierarchy, spacing, alignment, wording, states, affordances, platform conventions, contrast), most important first. Each issue is fixed or answered with why not; the screenshots are taken again and the reviewer looks again, until it finds nothing to improve.
+- **Per change:** the screenshots of the views the change touches on all three platforms, light and dark, Windows also at 150% scaling (forced inside the app under test, since the Windows test box keeps its own display settings), a narrow window, and the keyboard focus states. It returns every issue it sees (layout, hierarchy, spacing, alignment, wording, states, affordances, platform conventions, contrast), most important first. Each issue is fixed or answered with why not; the screenshots are taken again and the reviewer looks again, until it finds nothing to improve.
 - **Per view:** once a view exists on all three, a review of the whole view as a user meets it (empty, typical, full, error states), which may restructure it: move things between sections, merge or split them, change what is primary. The same loop until nothing is left.
 - **The whole app** at the end of Phase 2 and before 1.0: every section in order, on all three.
 

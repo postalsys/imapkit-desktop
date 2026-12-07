@@ -7,7 +7,8 @@
 # kind   toggle     a switch, true or false
 #        port       a TCP port, 1 to 65535
 #        optional_port  a port with a switch on its row: off saves 0, on saves the last port or the default
-#        number     a whole number from min to max; with nullable, empty saves null (no limit)
+#        number     a whole number from min to max; with nullable, empty saves null, which the field's placeholder
+#                   names: empty (what null means, "Default") or else the word no_limit
 #        text       a line of text; with secret, shown as dots until revealed
 #        choice     one of choices, a drop-down
 # enabled_by  the key of a toggle that has to be on for this row to be enabled
@@ -18,9 +19,10 @@
 section = "overview"
 
 [[pages.groups]]
-id = "status"
-custom = "status"
-title = "Status"
+id = "client_settings"
+custom = "client_settings"
+title = "Email client settings"
+description = "The certificate is self-signed for localhost, the email client has to accept it."
 
 [[pages.groups]]
 id = "listening"
@@ -54,12 +56,6 @@ kind = "optional_port"
 title = "SMTP port"
 description = "Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts."
 
-[[pages.groups]]
-id = "client_settings"
-custom = "client_settings"
-title = "Email client settings"
-description = "The certificate is self-signed for localhost, the email client has to accept it."
-
 [[pages]]
 section = "accounts"
 
@@ -67,7 +63,6 @@ section = "accounts"
 id = "accounts"
 custom = "accounts"
 title = "Test accounts"
-description = "Incoming mail that names no account goes to the first one."
 
 [[pages]]
 section = "extensions"
@@ -83,7 +78,7 @@ section = "limits"
 [[pages.groups]]
 id = "limits"
 title = "Limits"
-description = "Empty sets no limit. Going over one gets the error a real server sends."
+description = "Going over a limit gets the error a real server sends."
 
 [[pages.groups.rows]]
 key = "limits.appendLimit"
@@ -92,7 +87,7 @@ nullable = true
 min = 0
 max = 2147483647
 unit = "bytes"
-title = "Largest message"
+title = "Largest message to append"
 description = "Needs APPENDLIMIT."
 needs = ["APPENDLIMIT"]
 
@@ -132,8 +127,9 @@ nullable = true
 min = 1
 max = 2147483647
 unit = "messages"
+empty = "1000"
 title = "Messages per command"
-description = "Needs MESSAGELIMIT or SAVELIMIT, the default is 1000."
+description = "Needs MESSAGELIMIT or SAVELIMIT. Empty uses the default, 1000."
 needs = ["MESSAGELIMIT", "SAVELIMIT"]
 
 [[pages.groups.rows]]
@@ -143,8 +139,9 @@ nullable = true
 min = 0
 max = 2147483647
 unit = "bytes"
+empty = "67108864"
 title = "Largest literal"
-description = "The default is 67108864."
+description = "Empty uses the default, 64 MB."
 
 [[pages.groups]]
 id = "id"
@@ -247,7 +244,7 @@ title = "Sending"
 key = "smtp.requireAuth"
 kind = "toggle"
 title = "Require a login to send mail"
-description = "Mail without one gets 530, so no mail counts as incoming."
+description = "Mail sent without logging in is refused with 530."
 
 [[pages.groups.rows]]
 key = "smtp.maxSize"
@@ -256,7 +253,7 @@ nullable = true
 min = 0
 max = 2147483647
 unit = "bytes"
-title = "Largest message"
+title = "Largest message to send"
 description = "Advertised with SIZE, larger mail gets 552."
 
 [[pages.groups]]
@@ -288,10 +285,11 @@ enabled_by = "oauth.enabled"
 key = "oauth.consent"
 kind = "choice"
 title = "Sign-ins"
+description = "Always allow redirects with a code right away, always deny with access_denied."
 choices = [
-    { value = "prompt", label = "Ask: show the consent page in the browser" },
-    { value = "approve", label = "Always allow: redirect with a code right away" },
-    { value = "deny", label = "Always deny: redirect with access_denied" },
+    { value = "prompt", label = "Ask on a consent page" },
+    { value = "approve", label = "Always allow" },
+    { value = "deny", label = "Always deny" },
 ]
 enabled_by = "oauth.enabled"
 
@@ -302,7 +300,7 @@ min = 1
 max = 31536000
 unit = "seconds"
 title = "Access tokens last"
-description = "A short time tests the refresh of a client."
+description = "Set it short to test how a client refreshes its token."
 enabled_by = "oauth.enabled"
 
 [[pages.groups.rows]]
@@ -333,7 +331,7 @@ section = "rest"
 
 [[pages.groups]]
 id = "rest"
-title = "REST API"
+title = "Server"
 
 [[pages.groups.rows]]
 key = "rest.enabled"
@@ -351,10 +349,15 @@ key = "rest.token"
 kind = "text"
 secret = true
 title = "Token"
-description = "Optional. Requests then need Authorization: Bearer with it."
+description = "Optional. With a token, every request needs Authorization: Bearer <token>."
 enabled_by = "rest.enabled"
 
 [[pages.groups]]
 id = "rest_address"
 custom = "rest_address"
 title = "Address"
+
+[[pages.groups]]
+id = "rest_reference"
+custom = "rest_reference"
+title = "Reference"

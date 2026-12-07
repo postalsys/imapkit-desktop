@@ -74,7 +74,7 @@
       "name": "oauth",
       "group": "server",
       "title": "OAuth",
-      "subtitle": "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.",
+      "subtitle": "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with their tokens.",
       "icon": "key",
       "key": null,
       "badge": null
@@ -301,6 +301,116 @@
         "key": null
       },
       {
+        "id": "reading_pane_right",
+        "name": "reading_pane_right",
+        "label": "Right",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": true,
+        "checkPreference": "readingPane",
+        "checkValue": "right",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_bottom",
+        "name": "reading_pane_bottom",
+        "label": "Bottom",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "bottom",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_off",
+        "name": "reading_pane_off",
+        "label": "Off",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "off",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "show_folders",
+        "name": "show_folders",
+        "label": "Show folders",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": "showFolders",
+        "checkValue": "true",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "focus_message",
+        "name": "focus_message",
+        "label": "Focus on message",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "U"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "S"
+        }
+      },
+      {
         "id": "check_updates",
         "name": "check_updates",
         "label": "Check for updates\u2026",
@@ -489,6 +599,116 @@
         "checkValue": "true",
         "needs": null,
         "key": null
+      },
+      {
+        "id": "reading_pane_right",
+        "name": "reading_pane_right",
+        "label": "Right",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": true,
+        "checkPreference": "readingPane",
+        "checkValue": "right",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_bottom",
+        "name": "reading_pane_bottom",
+        "label": "Bottom",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "bottom",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_off",
+        "name": "reading_pane_off",
+        "label": "Off",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "off",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "show_folders",
+        "name": "show_folders",
+        "label": "Show folders",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": "showFolders",
+        "checkValue": "true",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "focus_message",
+        "name": "focus_message",
+        "label": "Focus on message",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "B"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": false,
+          "name": "U"
+        }
       },
       {
         "id": "check_updates",
@@ -705,6 +925,116 @@
         "key": null
       },
       {
+        "id": "reading_pane_right",
+        "name": "reading_pane_right",
+        "label": "Right",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": true,
+        "checkPreference": "readingPane",
+        "checkValue": "right",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_bottom",
+        "name": "reading_pane_bottom",
+        "label": "Bottom",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "bottom",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "reading_pane_off",
+        "name": "reading_pane_off",
+        "label": "Off",
+        "accessKey": null,
+        "submenuAccessKey": "R",
+        "menu": "view",
+        "submenu": "Reading pane",
+        "separatorBefore": false,
+        "checkPreference": "readingPane",
+        "checkValue": "off",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "show_folders",
+        "name": "show_folders",
+        "label": "Show folders",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": "showFolders",
+        "checkValue": "true",
+        "needs": null,
+        "key": null
+      },
+      {
+        "id": "focus_message",
+        "name": "focus_message",
+        "label": "Focus on message",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "U"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": false,
+          "name": "U"
+        }
+      },
+      {
         "id": "check_updates",
         "name": "check_updates",
         "label": "Check for updates\u2026",
@@ -748,6 +1078,66 @@
       }
     ]
   },
+  "sortKeys": [
+    {
+      "id": "date",
+      "name": "date",
+      "label": "Date",
+      "accessKey": "D",
+      "ascending": false
+    },
+    {
+      "id": "sender",
+      "name": "sender",
+      "label": "Sender",
+      "accessKey": "S",
+      "ascending": true
+    },
+    {
+      "id": "subject",
+      "name": "subject",
+      "label": "Subject",
+      "accessKey": "U",
+      "ascending": true
+    },
+    {
+      "id": "size",
+      "name": "size",
+      "label": "Size",
+      "accessKey": "Z",
+      "ascending": false
+    },
+    {
+      "id": "flagged",
+      "name": "flagged",
+      "label": "Flagged",
+      "accessKey": "F",
+      "ascending": false
+    },
+    {
+      "id": "unread",
+      "name": "unread",
+      "label": "Unread",
+      "accessKey": "N",
+      "ascending": false
+    }
+  ],
+  "messagesLayout": {
+    "wide_from": 1000,
+    "middle_from": 700,
+    "hysteresis": 16,
+    "folders_width": 200,
+    "folders_min": 160,
+    "folders_max": 280,
+    "list_width": 320,
+    "list_min": 260,
+    "list_max": 480,
+    "middle_list_width": 300,
+    "reader_min": 420,
+    "picker_max_height": 520,
+    "bottom_list_percent": 50,
+    "bottom_reader_min": 240
+  },
   "words": {
     "app_name": "ImapKit Desktop",
     "state_running": "Running",
@@ -772,7 +1162,21 @@
     "appearance_dark": "Dark",
     "search": "Search",
     "no_limit": "No limit",
-    "coming_soon": "This section is being built.",
+    "default_account": "receives mail that names no account",
+    "last_account": "At least one account is required.",
+    "oauth_queue_off": "Turn on the OAuth provider and restart the server to queue outcomes.",
+    "script_empty": "No script rules. Load a JSON file to add some.",
+    "rule_reference": "Rule reference",
+    "rule_reference_url": "https://imapkit.com/docs/faults/scripted-faults",
+    "api_reference": "API reference",
+    "api_reference_url": "https://imapkit.com/docs/rest-api/endpoints",
+    "openapi_document": "OpenAPI document",
+    "client_empty": "Choose a preset and connect, then type commands below.",
+    "after_restart": "After restart: {value}",
+    "after_restart_group": "After the restart",
+    "openapi_off": "Turn on the REST API and restart the server to open it.",
+    "account_exists": "An account named {name} already exists.",
+    "client_tls": "SSL/TLS",
     "about": "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).",
     "messages_as_sent_note": "Messages keep their own colors in dark mode.",
     "import_title": "Import mailboxes?",
@@ -786,6 +1190,34 @@
     "update_latest": "ImapKit Desktop {current} is the latest version.",
     "update_failed": "Could not check for updates: {error}",
     "download": "Download",
-    "later": "Later"
+    "later": "Later",
+    "user_name_spaces": "A user name has no spaces, like alice@example.com.",
+    "user_name_missing": "Enter a user name, like alice@example.com.",
+    "password_missing": "The account needs a password.",
+    "address_missing": "Enter an address, * matches anything.",
+    "reply_code": "The reply code is a 4xx or 5xx code.",
+    "client_id_missing": "Enter the client ID of your app.",
+    "client_exists": "There is already a client {id}.",
+    "tokens_empty": "No tokens yet. They show up here when a client signs in.",
+    "rest_address_off": "Turn on the REST API and restart the server to get its address.",
+    "no_subject": "(no subject)",
+    "messages_empty": "No messages. Drop .eml files here to import them.",
+    "outbox_empty": "No mail sent yet. Mail that clients send after logging in shows here.",
+    "empty_outbox_title": "Empty the Outbox?",
+    "empty_outbox_text": "Every message mail clients sent is deleted.",
+    "empty_outbox_action": "Empty Outbox",
+    "delete_folder_title": "Delete the folder \u201c{name}\u201d?",
+    "delete_folder_text": "Every message in it is deleted too. Clients that have it open are told it went away.",
+    "delete_action": "Delete",
+    "copy_bodystructure": "Copy BODYSTRUCTURE",
+    "save_eml": "Save as .eml",
+    "no_message_selected": "No message selected",
+    "show_structure": "Show structure",
+    "show_source": "Show source",
+    "view_message": "Message",
+    "view_structure": "Structure",
+    "view_source": "Source",
+    "sort_by": "Sort by {key}",
+    "compose_note": "The message is added to the folder as it is, nothing is sent."
   }
 }

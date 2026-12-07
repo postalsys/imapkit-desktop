@@ -3,12 +3,21 @@
 //! (docs/protocol.md); the window shows what it reports.
 
 mod app;
+mod client;
+mod connections;
 #[cfg(feature = "e2e")]
 mod e2e;
+mod forms;
 mod keys;
+mod mail;
+mod messages;
+mod rows;
+mod sections;
 mod shortcuts;
 mod sidecar;
 mod state;
+mod structure;
+mod web;
 mod window;
 
 // the sections, commands and words of shell/ui.toml (scripts/gen-shells.mjs)

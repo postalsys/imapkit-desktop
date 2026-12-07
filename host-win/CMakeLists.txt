@@ -35,6 +35,13 @@ add_executable(ImapKitDesktop WIN32
     src/main.cpp
     src/sidebar.cpp
     src/section.cpp
+    src/sections.cpp
+    src/controls.cpp
+    src/editor.cpp
+    src/connections.cpp
+    src/client.cpp
+    src/messages.cpp
+    src/structure.cpp
     src/look.cpp
     src/icons.cpp
     src/sidecar.cpp
@@ -57,7 +64,7 @@ target_compile_options(ImapKitDesktop PRIVATE /W4 /we4062 /utf-8 /permissive-)
 target_link_libraries(ImapKitDesktop PRIVATE
     nlohmann_json::nlohmann_json
     ${WEBVIEW2_DIR}/build/native/x64/WebView2LoaderStatic.lib
-    comctl32 comdlg32 gdiplus shlwapi shell32 ole32 version uxtheme dwmapi d2d1 windowscodecs
+    comctl32 comdlg32 gdiplus shlwapi shell32 ole32 oleacc version uxtheme dwmapi d2d1 windowscodecs
 )
 # the manifest comes from app.rc
 target_link_options(ImapKitDesktop PRIVATE /MANIFEST:NO)

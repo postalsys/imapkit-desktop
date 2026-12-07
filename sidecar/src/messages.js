@@ -7,6 +7,18 @@ import { parse as parseHtml } from 'node-html-parser';
 import addressparser from 'nodemailer/lib/addressparser/index.js';
 import { darkLook, markDarkText, lookHead } from './dark.js';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
+import { SORT_KEYS } from './defaults.js';
+
+// The content rules of the preview's web view (WebKit content blockers, on the Mac and Linux): every load is blocked
+// but the document itself (about:) and embedded data: URLs, with remote images allowed http and https images too.
+// The document's own Content-Security-Policy says the same; the rules hold even if a message got past it. Keys in
+// sorted order, so the JSON is the same as the shells built it
+const allow = trigger => ({ action: { type: 'ignore-previous-rules' }, trigger });
+const BLOCKED = [{ action: { type: 'block' }, trigger: { 'url-filter': '.*' } }, allow({ 'url-filter': '^data:' }), allow({ 'url-filter': '^about:' })];
+export const PREVIEW_RULES = {
+    blocked: BLOCKED,
+    remoteImages: BLOCKED.concat(allow({ 'resource-type': ['image'], 'url-filter': '^https?://' }))
+};
 
 // the preview loads nothing from the network and runs no scripts, embedded images are data: URLs. Remote images
 // load only when the user asks for them, a sender could tell from them when and where the message was read
@@ -164,14 +176,70 @@ export async function findHistory(parsed) {
     return { visible: source.slice(0, start), hidden: source.slice(start), label: forward ? 'Show forwarded message' : 'Show quoted text' };
 }
 
+// a hooked arrow, the mark at the start of every row a long line wraps onto
+const WRAP_MARKER =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E" +
+    "%3Cpath d='M8 1v4H2m2-2L2 5l2 2' stroke='%23888' fill='none'/%3E%3C/svg%3E";
+// the shells set the monospace font of the desktop with --mono (a font-family list) and --mono-size (a CSS length)
+const SOURCE_STYLE =
+    '<style>body{margin:8px}.src{font-family:var(--mono,ui-monospace,monospace);font-size:var(--mono-size,12px);line-height:1.45;counter-reset:l}' +
+    '.src .l{position:relative;min-height:1.45em;padding-left:calc(var(--g) + 2ch);white-space:pre-wrap;overflow-wrap:anywhere}' +
+    '.src.nowrap .l{white-space:pre;overflow-wrap:normal}' +
+    '.src .l::before{counter-increment:l;content:counter(l);position:absolute;left:0;width:var(--g);text-align:right;opacity:.45;user-select:none}' +
+    '.src .l::after{content:"";position:absolute;top:1.45em;bottom:0;left:calc(var(--g) + .5ch);width:1.2ch;' +
+    `background:url("${WRAP_MARKER}") repeat-y 0 .3em/1.2ch 1.45em;opacity:.8}</style>`;
+
 /**
- * The message source as an HTML document
+ * The message source as an HTML document for the Source view: a `<div class="l">` for every line, numbered in a
+ * gutter by a CSS counter, and with a dim hooked arrow at the start of the rows a long line wraps onto, so the real
+ * line ends show. The text is HTML-escaped; CRLF, CR and LF end a line, the last line break
+ * of the source starts no line of its own
  *
  * @param {Buffer} raw Message source
+ * @param {Object} [options] `{ wrap }`, false keeps every line on one row (the `nowrap` class on the `.src` element)
  * @return {String} document
  */
-export function sourceDocument(raw) {
-    return document('<pre style="font:9pt Courier New,monospace">' + escapeHtml(raw.toString('utf8')) + '</pre>', { look: 'dark', styles: BASE_STYLE });
+export function sourceDocument(raw, { wrap = true } = {}) {
+    const lines = escapeHtml(raw.toString('utf8')).split(/\r\n|\r|\n/);
+    if (lines.length > 1 && lines[lines.length - 1] === '') {
+        lines.pop();
+    }
+    // the gutter is as wide as the highest line number, at least two digits
+    const gutter = `<style>.src{--g:${Math.max(2, String(lines.length).length)}ch}</style>`;
+    const body = lines.map(line => '<div class="l">' + line + '</div>').join('');
+    return document(`<div class="src${wrap ? '' : ' nowrap'}">${body}</div>`, { look: 'dark', styles: SOURCE_STYLE + gutter });
+}
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// the orders of sortMessages(): compares two summaries by one column, from the lowest value
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'accent' });
+const SORT_ORDERS = {
+    // ISO dates in UTC compare as text, a message without a date is the oldest; the same date goes by UID
+    date: (a, b) => compareText(a.received || '', b.received || '') || a.uid - b.uid,
+    sender: (a, b) => collator.compare(a.fromName || a.from, b.fromName || b.from),
+    subject: (a, b) => collator.compare(a.subject, b.subject),
+    size: (a, b) => a.size - b.size,
+    // flagged and unread messages are the higher values, first in the descending order
+    flagged: (a, b) => Number(a.flags.includes('\\Flagged')) - Number(b.flags.includes('\\Flagged')),
+    unread: (a, b) => Number(!a.flags.includes('\\Seen')) - Number(!b.flags.includes('\\Seen'))
+};
+
+/**
+ * Sorts the message list by a column. Ties go newest first, then by the higher UID, in either direction (the date
+ * itself breaks its ties by UID in its own direction)
+ *
+ * @param {Object[]} summaries Messages of summarize()
+ * @param {String} [sort] One of SORT_KEYS (defaults.js), date by default
+ * @param {Boolean} [ascending] From the lowest value; the default is from the highest (newest, largest, flagged or
+ *   unread first, names from Z)
+ * @return {Object[]} the summaries in order, a new array
+ */
+export function sortMessages(summaries, sort = 'date', ascending = false) {
+    const order = SORT_ORDERS[sort];
+    if (!order) {
+        throw new Error('Unknown sort ' + sort + ', use one of ' + SORT_KEYS.join(', '));
+    }
+    return summaries.slice().sort((a, b) => (ascending ? order(a, b) : order(b, a)) || SORT_ORDERS.date(b, a));
 }
 
 /**
@@ -222,9 +290,24 @@ export function summarize(message) {
         received: isoDate(headers.date) || isoDate(message.internaldate),
         // files are attached in multipart/mixed, the images an HTML message shows are in multipart/related. Read from
         // the headers alone, the list does not parse every message
-        hasAttachments: /^\s*multipart\/mixed\b/i.test(headers.contentType)
+        hasAttachments: /^\s*multipart\/mixed\b/i.test(headers.contentType),
+        // the file name of Save as .eml
+        emlName: emlName(headers.subject)
     };
 }
+
+/**
+ * The people of an address header as the reading pane lists them, the members of a group too
+ *
+ * @param {Object|Array} value An address header of mailparser
+ * @return {Array} `[{ name, address }]`, names without quotes, '' for none
+ */
+const people = value =>
+    []
+        .concat(value || [])
+        .flatMap(header => header.value || [])
+        .flatMap(entry => entry.group || [entry])
+        .map(entry => ({ name: (entry.name || '').replace(/"/g, '').trim(), address: entry.address || '' }));
 
 const addressText = value =>
     value
@@ -251,6 +334,13 @@ function listAttachments(parsed) {
     return attachments.filter(attachment => !isEmbedded(attachment)).concat(attachments.filter(isEmbedded));
 }
 
+// a name without a path, without the characters Windows refuses and the dots and spaces it drops, '' when none is left
+const cleanFilename = name =>
+    String(name || '')
+        .replace(/^.*[\\/]/, '')
+        .replace(/[<>:"|?*\x00-\x1f]/g, '_')
+        .replace(/^[.\s]+|[.\s]+$/g, '');
+
 /**
  * A file name of an attachment that is safe to write into a folder: no path, no characters Windows refuses
  *
@@ -259,11 +349,22 @@ function listAttachments(parsed) {
  * @return {String} file name
  */
 export function safeFilename(name, index) {
-    const clean = String(name || '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/[<>:"|?*\x00-\x1f]/g, '_')
-        .replace(/^[.\s]+|[.\s]+$/g, '');
-    return clean || 'attachment-' + (index + 1);
+    return cleanFilename(name) || 'attachment-' + (index + 1);
+}
+
+/**
+ * The file name a message is saved as: its subject made safe like safeFilename(), at most 120 characters,
+ * "message" without a subject
+ *
+ * @param {String} subject The subject of the message
+ * @return {String} file name ending in .eml
+ */
+export function emlName(subject) {
+    // a slash in a subject is no folder: it becomes a space, not the end of a path
+    const name = cleanFilename(String(subject || '').replace(/[\\/]/g, ' '))
+        .slice(0, 120)
+        .trim();
+    return (name || 'message') + '.eml';
 }
 
 /**
@@ -271,18 +372,24 @@ export function safeFilename(name, index) {
  *
  * @param {Object} message A message of control.getMessage()
  * @param {Boolean} [remoteImages] true lets images from the network load in the preview
- * @return {Promise<Object>} headers, text, attachment list and the preview document. `remoteImages` tells whether the
+ * @return {Promise<Object>} headers, text, attachment list and the preview document. `fromName` and `fromAddress` are
+ *   the sender's, `toList` and `ccList` the recipients as `[{ name, address }]`. `remoteImages` tells whether the
  *   HTML refers to images on the network, which the preview blocks unless they were asked for
  */
 export async function parseMessage(message, remoteImages = false) {
     const parsed = await simpleParser(message.raw, { skipImageLinks: false });
+    const [sender] = people(parsed.from);
     return {
         uid: message.uid,
         flags: message.flags,
         size: message.size,
         from: addressText(parsed.from),
+        fromName: sender ? sender.name : '',
+        fromAddress: sender ? sender.address : '',
         to: addressText(parsed.to),
         cc: addressText(parsed.cc),
+        toList: people(parsed.to),
+        ccList: people(parsed.cc),
         subject: parsed.subject || '',
         date: parsed.date ? parsed.date.toISOString() : null,
         text: parsed.text || '',

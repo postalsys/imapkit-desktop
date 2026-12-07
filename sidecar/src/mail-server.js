@@ -23,6 +23,40 @@ export function accountStorage(storage, users) {
 }
 
 /**
+ * The address a test account writes from: its user name when that is an address, else the name at imapkit.local,
+ * the domain of the welcome message
+ *
+ * @param {String} user User name
+ * @return {String} address
+ */
+export function accountAddress(user) {
+    return user.includes('@') ? user : user + '@imapkit.local';
+}
+
+/**
+ * What the shells call a session: "IMAP 3" for imap-3. The app's and the OAuth provider's own lines keep their names
+ *
+ * @param {String} id Session id
+ * @return {String}
+ */
+export function sessionTitle(id) {
+    const match = /^([a-z]+)-(\d+)$/.exec(id);
+    return match ? match[1].toUpperCase() + ' ' + Number(match[2]) : id;
+}
+
+/**
+ * The path of the mailbox with a special use, deleted messages go to the Trash first like in Outlook Express
+ *
+ * @param {Array} mailboxes Mailboxes of control.listMailboxes()
+ * @param {String} use The special use, like `\\Trash`
+ * @return {String|null} path
+ */
+export function specialPath(mailboxes, use) {
+    const found = mailboxes.find(mailbox => (mailbox.specialUse || []).includes(use));
+    return found ? found.path : null;
+}
+
+/**
  * The first test account of the settings, the one that incoming mail and requests without an account go to
  *
  * @param {Array} users The test accounts of the settings
@@ -308,21 +342,25 @@ export class MailServer extends EventEmitter {
     /**
      * The test accounts with their sessions and counters
      *
-     * @return {Array} `[{ user, sessions, messages }]` in the order of the settings
+     * @return {Array} `[{ user, address, sessions, messages, draftsPath, trashPath }]` in the order of the settings
      */
     accounts() {
         if (!this.imap) {
             this.build();
         }
-        const count = mailboxes => Object.values(mailboxes || {}).reduce((sum, mailbox) => sum + (mailbox.messages || []).length + count(mailbox.folders), 0);
         return (this.config.users || []).map(user => {
-            // an account nobody used yet is counted from its saved mailboxes, without building its store
+            // listing builds the account's store, a store is cheap and snapshot() builds them all anyway
+            const mailboxes = this.imap.control.account(user.username).listMailboxes();
             const store = this.imap.stores.get(user.username);
-            const saved = this.storage.accounts[user.username];
-            const messages = store
-                ? Object.values(store.folderCache).reduce((sum, mailbox) => sum + mailbox.messages.length, 0)
-                : count(saved || defaultStorage());
-            return { user: user.username, sessions: store ? store.sessions.size : 0, messages };
+            return {
+                user: user.username,
+                address: accountAddress(user.username),
+                sessions: store ? store.sessions.size : 0,
+                messages: mailboxes.reduce((sum, mailbox) => sum + (mailbox.messages || 0), 0),
+                // the folders New Message and Delete use, so the shells do not look for them
+                draftsPath: specialPath(mailboxes, '\\Drafts'),
+                trashPath: specialPath(mailboxes, '\\Trash')
+            };
         });
     }
 
@@ -431,6 +469,7 @@ export class MailServer extends EventEmitter {
         const known = this.sessionInfo.get(id);
         const info = {
             id,
+            title: sessionTitle(id),
             number,
             kind: 'imap',
             user: event.session.user,
@@ -451,7 +490,7 @@ export class MailServer extends EventEmitter {
     }
 
     emitTrace(id, direction, data) {
-        this.emit('trace', { id, direction, text: traceText(data), time: new Date().toISOString() });
+        this.emit('trace', { id, title: sessionTitle(id), direction, text: traceText(data), time: new Date().toISOString() });
     }
 
     /**
@@ -512,6 +551,7 @@ export class MailServer extends EventEmitter {
                 const number = ++this.smtpCounter;
                 const info = {
                     id: 'smtp-' + number,
+                    title: 'SMTP ' + number,
                     number,
                     kind: 'smtp',
                     cid: session.id,

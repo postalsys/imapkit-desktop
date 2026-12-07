@@ -65,6 +65,7 @@ describe('sidecar features', () => {
         for (const pattern of [/^Added UID \d+ to INBOX/, /^Marked UID \d+ in INBOX as read/, /^Created the folder Logged/, /^Deleted the folder Logged/]) {
             const event = await sidecar.waitFor(message => message.event === 'trace' && message.data.id === 'app' && pattern.test(message.data.text));
             assert.strictEqual(event.data.direction, 'ui');
+            assert.strictEqual(event.data.title, 'app');
             lines.push(event.data.text.trim());
         }
         assert.strictEqual(lines.length, 4);
@@ -73,14 +74,34 @@ describe('sidecar features', () => {
     it('lists the quirk presets of imapkit', async () => {
         const hello = await sidecar.call('hello');
         assert.ok(hello.quirks.some(quirk => quirk.name === 'm365-throttle' && quirk.description));
+        // every quirk has a title for people, and the app's word for plugins
+        assert.ok(
+            hello.quirks.every(quirk => quirk.title && quirk.title !== quirk.name),
+            'a quirk of imapkit has no title'
+        );
+        assert.ok(hello.quirks.every(quirk => !/\bplugins\b/.test(quirk.description)));
+        const throttle = hello.quirks.find(quirk => quirk.name === 'm365-throttle');
+        assert.match(throttle.description, /^1 in 10 commands/);
     });
 
     it('lists Inbox first, then the special folders, then the rest by name', async () => {
         await sidecar.call('createMailbox', { name: 'zeta' });
         await sidecar.call('createMailbox', { name: 'Alpha' });
         await sidecar.call('createMailbox', { parent: 'Alpha', name: 'Child' });
-        const paths = (await sidecar.call('mailboxes')).map(folder => folder.path);
-        assert.deepStrictEqual(paths, ['INBOX', 'Drafts', 'Sent', 'Junk', 'Trash', 'Alpha', 'Alpha/Child', 'zeta']);
+        const folders = await sidecar.call('mailboxes');
+        assert.deepStrictEqual(
+            folders.map(folder => [folder.path, folder.depth, folder.icon]),
+            [
+                ['INBOX', 0, 'mail_inbox'],
+                ['Drafts', 0, 'drafts'],
+                ['Sent', 0, 'send'],
+                ['Junk', 0, 'mail_prohibited'],
+                ['Trash', 0, 'delete'],
+                ['Alpha', 0, 'folder'],
+                ['Alpha/Child', 1, 'folder'],
+                ['zeta', 0, 'folder']
+            ]
+        );
         for (const path of ['Alpha/Child', 'Alpha', 'zeta']) {
             await sidecar.call('deleteMailbox', { path });
         }
@@ -113,8 +134,26 @@ describe('sidecar features', () => {
         assert.strictEqual(summary.fromName, 'Bob, Jr.');
         assert.strictEqual(summary.subject, 'Tere õhtust');
         assert.strictEqual(summary.received, '2026-10-22T11:05:00.000Z');
-        const { sourceHtml } = await sidecar.call('messageSource', { path: 'Junk', uid });
-        assert.match(sourceHtml, /&lt;bob@example.com&gt;/);
+        const { sourceDocument } = await sidecar.call('messageSource', { path: 'Junk', uid });
+        assert.match(sourceDocument, /&lt;bob@example.com&gt;/);
+        assert.match(sourceDocument, /<div class="src"><div class="l">From: &quot;Bob, Jr.&quot; &lt;bob@example.com&gt;<\/div>/);
+        assert.match((await sidecar.call('messageSource', { path: 'Junk', uid, wrap: false })).sourceDocument, /<div class="src nowrap">/);
+        // in the order asked for
+        const sorted = await sidecar.call('messages', { path: 'Junk', sort: 'subject', ascending: true });
+        assert.deepStrictEqual(
+            sorted.map(message => message.subject),
+            [...sorted.map(message => message.subject)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'accent' }))
+        );
+        await assert.rejects(sidecar.call('messages', { path: 'Junk', sort: 'colour' }), /Unknown sort colour/);
+        const { bodystructure, structure, flat, headers } = await sidecar.call('messageStructure', { path: 'Junk', uid });
+        assert.match(bodystructure, /^\("TEXT" "PLAIN"/);
+        assert.deepStrictEqual([structure.part, structure.type, structure.lines, structure.depth], ['1', 'text/plain', 1, 0]);
+        assert.deepStrictEqual(
+            flat.map(part => [part.part, part.depth, part.type]),
+            [['1', 0, 'text/plain']]
+        );
+        assert.deepStrictEqual(headers[0], { name: 'From', value: '"Bob, Jr." <bob@example.com>' });
+        await assert.rejects(sidecar.call('messageStructure', { path: 'Junk', uid: 9999 }));
     });
 
     it('reports flag changes with the messages', async () => {

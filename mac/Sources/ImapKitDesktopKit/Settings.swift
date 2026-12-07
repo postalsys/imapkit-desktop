@@ -27,10 +27,25 @@ final class SettingsWindowController: NSWindowController {
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
+        // the note sits under the checkbox's label, where its text starts, 4 points under it
+        let indented = NSView()
+        note.translatesAutoresizingMaskIntoConstraints = false
+        indented.addSubview(note)
+        let textStart = asSent.cell.map { $0.titleRect(forBounds: NSRect(origin: .zero, size: asSent.intrinsicContentSize)).minX } ?? 20
+        NSLayoutConstraint.activate([
+            note.leadingAnchor.constraint(equalTo: indented.leadingAnchor, constant: textStart),
+            note.trailingAnchor.constraint(equalTo: indented.trailingAnchor),
+            note.topAnchor.constraint(equalTo: indented.topAnchor),
+            note.bottomAnchor.constraint(equalTo: indented.bottomAnchor),
+        ])
+        // the checkbox and its note in one cell, the note 4 points under the label
+        let asSentWithNote = NSStackView(views: [asSent, indented])
+        asSentWithNote.orientation = .vertical
+        asSentWithNote.alignment = .leading
+        asSentWithNote.spacing = 4
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: Words.appearance + ":"), appearance],
-            [NSGridCell.emptyContentView, asSent],
-            [NSGridCell.emptyContentView, note],
+            [NSGridCell.emptyContentView, asSentWithNote],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline

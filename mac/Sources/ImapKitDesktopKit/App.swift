@@ -26,18 +26,39 @@ func dataDirectory() -> URL {
 @MainActor
 public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     public let state = AppState()
+    /// The sessions and the protocol log, kept while other sections show
+    let connections = ConnectionsStore()
     public private(set) var sidecar: Sidecar!
     public private(set) var mainWindow: MainWindowController!
     private var settingsWindow: SettingsWindowController?
     private var quitting = false
     private var appliedAppearance: Appearance?
+    /// The overview of the server (the sidecar's overview method): the email client settings
+    public private(set) var overview: [String: Any]?
+    private let overviewRequest = SingleRequest()
+    /// what the last overview was asked for: the draft, the saved settings, the status and the account
+    private var overviewAsked: String?
+    /// whose user name and password the Overview shows (its Account picker), kept while the app runs; nil for the
+    /// first account
+    var overviewAccount: String? {
+        didSet { refreshOverview() }
+    }
+    /// The client events of the plaintext client, to the Client section while it shows
+    var onClientEvent: (([String: Any]) -> Void)?
+    /// The store events of the sidecar (mailboxes and messages changed), to the Messages section while it shows
+    var onStoreEvent: (([String: Any]) -> Void)?
+    /// Where the Messages section was, so it comes back as it was left
+    var messagesPlace = MessagesPlace()
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     public var onReady: (() -> Void)?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
         mainWindow = MainWindowController(app: self)
-        state.observe { [weak self] in self?.applyAppearance() }
+        state.observe { [weak self] in
+            self?.applyAppearance()
+            self?.refreshOverview()
+        }
         startSidecar()
         mainWindow.showWindow(nil)
     }
@@ -64,6 +85,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
             do {
                 let hello = try await sidecar.call("hello") as? [String: Any] ?? [:]
                 state.hello(hello)
+                MessagePreview.rules = state.previewRules
                 onReady?()
             } catch {
                 fatal("The sidecar did not answer: \(error)")
@@ -75,6 +97,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         switch name {
         case "status": state.apply(status: data)
         case "counts": state.apply(counts: data)
+        case "trace": connections.trace(data)
+        case "session": connections.session(data)
+        case "client": onClientEvent?(data)
+        case "store": onStoreEvent?(data)
         default: break
         }
     }
@@ -117,11 +143,53 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
+    // MARK: - Settings
+
+    /// A setting changed in a form: the draft keeps it until Restart
+    func edit(_ key: String, _ value: Any?) {
+        state.set(key, value)
+    }
+
+    func discardChanges() {
+        state.discard()
+    }
+
+    /// Asks the sidecar for the overview of the draft (or the running server) when the draft, the saved settings or
+    /// the status changed (not for counts or preferences); one request at a time, asked again with what is current
+    /// when something changed while one was out
+    func refreshOverview() {
+        guard sidecar != nil, state.version != "" else { return }
+        let asked = fingerprint([state.draft, state.config, state.status, overviewAccount ?? ""])
+        guard asked != overviewAsked else { return }
+        overviewAsked = asked
+        overviewRequest.run { [weak self] done in
+            guard let self else { return done() }
+            var params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
+            if let account = self.overviewAccount { params["account"] = account }
+            self.sidecar.send("overview", params) { [weak self] reply in
+                if let self, case .success(let value) = reply, let overview = value as? [String: Any],
+                   !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
+                    // an account that went away: the sidecar shows the first one, and so does the picker from now on
+                    if let asked = self.overviewAccount, overview["account"] as? String != asked { self.overviewAccount = nil }
+                    self.overview = overview
+                    self.mainWindow.refreshSection()
+                }
+                done()
+            }
+        }
+    }
+
     // MARK: - Server
 
+    /// Starts (or restarts) the server with the draft, which becomes the saved settings
     public func startServer() {
         state.starting()
-        sidecar.send("start") { [weak self] reply in self?.serverReply(reply) }
+        let config = state.draft
+        sidecar.send("start", ["config": config]) { [weak self] reply in
+            guard let self else { return }
+            if case .success = reply { self.state.applied() }
+            self.serverReply(reply)
+        }
     }
 
     public func stopServer() {
@@ -161,7 +229,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         func add(_ menu: NSMenu, _ commands: [CommandInfo]) {
             for command in commands {
                 if command.separatorBefore && !menu.items.isEmpty { menu.addItem(.separator()) }
-                menu.addItem(item(command))
+                // a command of a submenu (View > Reading pane) goes into it, the submenu made at its first command
+                guard let title = command.submenu else {
+                    menu.addItem(item(command))
+                    continue
+                }
+                let holder = menu.items.first { $0.title == title && $0.submenu != nil } ?? {
+                    let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                    holder.submenu = NSMenu(title: title)
+                    menu.addItem(holder)
+                    return holder
+                }()
+                holder.submenu?.addItem(item(command))
             }
         }
         let byMenu = { (menu: Menu) in commands.filter { $0.menu == menu } }
@@ -242,6 +321,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     private func keyEquivalent(_ key: Key) -> String {
         switch key.name {
         case "period": "."
+        case "Enter": "\r"
         case "comma": ","
         case let name where name.count > 1 && name.hasPrefix("F"):
             Int(name.dropFirst()).flatMap { UnicodeScalar(NSF1FunctionKey + $0 - 1) }.map { String(Character($0)) } ?? ""
@@ -276,6 +356,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case .settings: showSettings()
         case .quit: NSApp.terminate(nil)
         case .messagesAsSent: setPreferences(["messagesAsSent": !state.messagesAsSent])
+        case .readingPaneRight: setPreferences(["readingPane": "right"])
+        case .readingPaneBottom: setPreferences(["readingPane": "bottom"])
+        case .readingPaneOff: setPreferences(["readingPane": "off"])
+        case .showFolders: setPreferences(["showFolders": !(state.preferences["showFolders"] as? Bool ?? true)])
+        case .focusMessage: focusMessage()
+        case .showStructure: messagesView()?.showStructure()
+        case .showSource: messagesView()?.showSource()
         case .checkUpdates: checkUpdates()
         case .thirdPartyNotices: openNotices()
         case .about: about()
@@ -300,6 +387,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
+    /// Messages, shown first if another section shows
+    private func messagesView() -> MessagesView? {
+        showMainWindow(nil)
+        if mainWindow.selectedSection != .messages { mainWindow.select(.messages) }
+        return mainWindow.fullSection as? MessagesView
+    }
+
+    /// Focus on message: the open message over the whole Messages section
+    private func focusMessage() {
+        messagesView()?.toggleFocus()
+    }
+
     // MARK: - File and Help
 
     private func importMailboxes() {
@@ -319,17 +418,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     private func resetMailboxes() {
-        let alert = NSAlert()
-        alert.messageText = Words.resetTitle
-        alert.informativeText = Words.resetText
-        alert.addButton(withTitle: Words.resetAction)
-        alert.addButton(withTitle: Words.cancel)
-        alert.buttons[0].hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        sidecar.send("reset") { [weak self] reply in self?.report(reply) }
+        showMainWindow(nil)
+        mainWindow.window?.confirm(title: Words.resetTitle, text: Words.resetText, action: Words.resetAction) { [weak self] in
+            self?.sidecar.send("reset") { reply in self?.report(reply) }
+        }
     }
 
-    private func report(_ reply: Sidecar.Reply) {
+    func report(_ reply: Sidecar.Reply) {
         guard case .failure(let error) = reply else { return }
         let alert = NSAlert()
         alert.messageText = Words.appName

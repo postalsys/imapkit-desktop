@@ -57,7 +57,7 @@ icon = "mail_arrow_up"
 id = "oauth"
 group = "server"
 title = "OAuth"
-subtitle = "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens."
+subtitle = "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with their tokens."
 icon = "key"
 
 [[sections]]
@@ -97,6 +97,7 @@ key = "mod+4"
 # The submenus of the commands: the letter of each in the Windows menu
 [submenus]
 Appearance = { access_key = "A" }
+"Reading pane" = { access_key = "R" }
 
 # The commands of the menus. menu is file, view, help or app (the Mac's application menu); a command without a menu
 # is only on a button or a key. A [commands.windows], [commands.mac] or [commands.linux] table replaces fields on that
@@ -195,6 +196,60 @@ check = { preference = "messagesAsSent", value = true }
 separator_before = true
 
 [[commands]]
+id = "reading_pane_right"
+label = "Right"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "right" }
+separator_before = true
+
+[[commands]]
+id = "reading_pane_bottom"
+label = "Bottom"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "bottom" }
+
+[[commands]]
+id = "reading_pane_off"
+label = "Off"
+menu = "view"
+submenu = "Reading pane"
+check = { preference = "readingPane", value = "off" }
+
+[[commands]]
+id = "show_folders"
+label = "Show folders"
+menu = "view"
+check = { preference = "showFolders", value = true }
+
+[[commands]]
+id = "focus_message"
+label = "Focus on message"
+menu = "view"
+key = "mod+shift+Enter"
+
+# Ctrl+U is Mark as unread on Windows (as in Outlook) and Shift+Cmd+U Mark as read on the Mac; Alt and Option are not
+# modifiers of the table (Ctrl+Alt is AltGr on many layouts)
+[[commands]]
+id = "show_structure"
+label = "Show structure"
+menu = "view"
+key = "mod+shift+U"
+
+[commands.mac]
+key = "mod+shift+B"
+
+[[commands]]
+id = "show_source"
+label = "Show source"
+menu = "view"
+key = "mod+U"
+
+[commands.windows]
+key = "mod+shift+S"
+
+[[commands]]
 id = "check_updates"
 label = "Check for updates…"
 menu = "help"
@@ -215,6 +270,57 @@ separator_before = true
 
 [commands.mac]
 menu = "app"
+
+# The orders of the message list, the sort of the sidecar's messages method (SORT_KEYS of sidecar/src/defaults.js).
+# access_key is the letter in the Windows menu, ascending the direction a key starts in when it is picked
+[[sort_keys]]
+id = "date"
+label = "Date"
+access_key = "D"
+
+[[sort_keys]]
+id = "sender"
+label = "Sender"
+access_key = "S"
+ascending = true
+
+[[sort_keys]]
+id = "subject"
+label = "Subject"
+access_key = "U"
+ascending = true
+
+[[sort_keys]]
+id = "size"
+label = "Size"
+access_key = "Z"
+
+[[sort_keys]]
+id = "flagged"
+label = "Flagged"
+access_key = "F"
+
+[[sort_keys]]
+id = "unread"
+label = "Unread"
+access_key = "N"
+
+# The panes of Messages by the content width C (docs/design.md, Messages), in points on the Mac and DIPs on Windows
+# and Linux: three panes from wide_from, the folders folded into a picker from middle_from, one pane at a time under
+# it, with hysteresis of slack around each line so the layout does not flip back and forth there. Widths are a
+# default with its bounds; the reading pane takes the rest, at least reader_min, and the folder picker or flyout is
+# at most picker_max_height tall. With the reading pane at the bottom the list starts at list_percent of the height
+# and the reading pane keeps at least reader_min
+[messages_layout]
+wide_from = 1000
+middle_from = 700
+hysteresis = 16
+folders = { width = 200, min = 160, max = 280 }
+list = { width = 320, min = 260, max = 480 }
+middle_list_width = 300
+reader_min = 420
+picker_max_height = 520
+bottom = { list_percent = 50, reader_min = 240 }
 
 # Words every platform shows. Text composed from the server's data comes from the sidecar, not from here. {name}
 # marks a value the shell puts in.
@@ -242,7 +348,21 @@ appearance_light = "Light"
 appearance_dark = "Dark"
 search = "Search"
 no_limit = "No limit"
-coming_soon = "This section is being built."
+default_account = "receives mail that names no account"
+last_account = "At least one account is required."
+oauth_queue_off = "Turn on the OAuth provider and restart the server to queue outcomes."
+script_empty = "No script rules. Load a JSON file to add some."
+rule_reference = "Rule reference"
+rule_reference_url = "https://imapkit.com/docs/faults/scripted-faults"
+api_reference = "API reference"
+api_reference_url = "https://imapkit.com/docs/rest-api/endpoints"
+openapi_document = "OpenAPI document"
+client_empty = "Choose a preset and connect, then type commands below."
+after_restart = "After restart: {value}"
+after_restart_group = "After the restart"
+openapi_off = "Turn on the REST API and restart the server to open it."
+account_exists = "An account named {name} already exists."
+client_tls = "SSL/TLS"
 about = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."
 messages_as_sent_note = "Messages keep their own colors in dark mode."
 import_title = "Import mailboxes?"
@@ -257,3 +377,37 @@ update_latest = "ImapKit Desktop {current} is the latest version."
 update_failed = "Could not check for updates: {error}"
 download = "Download"
 later = "Later"
+
+# the checks of the editors
+user_name_spaces = "A user name has no spaces, like alice@example.com."
+user_name_missing = "Enter a user name, like alice@example.com."
+password_missing = "The account needs a password."
+address_missing = "Enter an address, * matches anything."
+reply_code = "The reply code is a 4xx or 5xx code."
+client_id_missing = "Enter the client ID of your app."
+client_exists = "There is already a client {id}."
+
+# empty lists
+tokens_empty = "No tokens yet. They show up here when a client signs in."
+rest_address_off = "Turn on the REST API and restart the server to get its address."
+
+# Messages
+no_subject = "(no subject)"
+messages_empty = "No messages. Drop .eml files here to import them."
+outbox_empty = "No mail sent yet. Mail that clients send after logging in shows here."
+empty_outbox_title = "Empty the Outbox?"
+empty_outbox_text = "Every message mail clients sent is deleted."
+empty_outbox_action = "Empty Outbox"
+delete_folder_title = "Delete the folder “{name}”?"
+delete_folder_text = "Every message in it is deleted too. Clients that have it open are told it went away."
+delete_action = "Delete"
+copy_bodystructure = "Copy BODYSTRUCTURE"
+save_eml = "Save as .eml"
+no_message_selected = "No message selected"
+show_structure = "Show structure"
+show_source = "Show source"
+view_message = "Message"
+view_structure = "Structure"
+view_source = "Source"
+sort_by = "Sort by {key}"
+compose_note = "The message is added to the folder as it is, nothing is sent."

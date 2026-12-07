@@ -36,6 +36,13 @@ pub enum Command {
     AppearanceLight,
     AppearanceDark,
     MessagesAsSent,
+    ReadingPaneRight,
+    ReadingPaneBottom,
+    ReadingPaneOff,
+    ShowFolders,
+    FocusMessage,
+    ShowStructure,
+    ShowSource,
     CheckUpdates,
     ThirdPartyNotices,
     About,
@@ -58,6 +65,16 @@ pub enum RowKind {
     Number,
     Text,
     Choice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SortKey {
+    Date,
+    Sender,
+    Subject,
+    Size,
+    Flagged,
+    Unread,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +113,15 @@ pub struct CommandInfo {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct SortInfo {
+    pub id: SortKey,
+    pub name: &'static str,
+    pub label: &'static str,
+    pub access_key: Option<&'static str>,
+    pub ascending: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Choice {
     pub value: &'static str,
     pub label: &'static str,
@@ -112,6 +138,7 @@ pub struct Row {
     pub max: i64,
     pub default_value: i64,
     pub nullable: bool,
+    pub empty: Option<&'static str>,
     pub secret: bool,
     pub enabled_by: Option<&'static str>,
     pub choices: &'static [Choice],
@@ -148,7 +175,7 @@ pub const SECTIONS: &[SectionInfo] = &[
     SectionInfo { id: Section::Limits, name: "limits", group: Group::Server, title: "Limits & ID", subtitle: "How far the server lets a client go, and what it says about itself.", icon: "gauge", key: None, badge: None },
     SectionInfo { id: Section::Faults, name: "faults", group: Group::Server, title: "Faults", subtitle: "Make the server misbehave on purpose, to test how a client copes.", icon: "bug", key: None, badge: None },
     SectionInfo { id: Section::Smtp, name: "smtp", group: Group::Server, title: "SMTP", subtitle: "Rules of the SMTP server, to test how a client handles refused mail.", icon: "mail_arrow_up", key: None, badge: None },
-    SectionInfo { id: Section::Oauth, name: "oauth", group: Group::Server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", icon: "key", key: None, badge: None },
+    SectionInfo { id: Section::Oauth, name: "oauth", group: Group::Server, title: "OAuth", subtitle: "A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with their tokens.", icon: "key", key: None, badge: None },
     SectionInfo { id: Section::Rest, name: "rest", group: Group::Server, title: "REST API", subtitle: "Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", icon: "code", key: None, badge: None },
     SectionInfo { id: Section::Connections, name: "connections", group: Group::Activity, title: "Connections", subtitle: "The IMAP and SMTP sessions and everything they send.", icon: "plug_connected", key: Some(Key { primary: true, shift: false, name: "2" }), badge: Some("openSessions") },
     SectionInfo { id: Section::Messages, name: "messages", group: Group::Activity, title: "Messages", subtitle: "The mailboxes of the test accounts, and the Outbox of mail clients sent.", icon: "mail", key: Some(Key { primary: true, shift: false, name: "3" }), badge: Some("outboxUnread") },
@@ -167,21 +194,54 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { id: Command::AppearanceLight, name: "appearance_light", label: "Light", access_key: None, submenu_access_key: Some("A"), menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("light"), needs: None, key: None },
     CommandInfo { id: Command::AppearanceDark, name: "appearance_dark", label: "Dark", access_key: None, submenu_access_key: Some("A"), menu: Menu::View, submenu: Some("Appearance"), separator_before: false, check_preference: Some("appearance"), check_value: Some("dark"), needs: None, key: None },
     CommandInfo { id: Command::MessagesAsSent, name: "messages_as_sent", label: "Show messages as sent", access_key: Some("M"), submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: true, check_preference: Some("messagesAsSent"), check_value: Some("true"), needs: None, key: None },
+    CommandInfo { id: Command::ReadingPaneRight, name: "reading_pane_right", label: "Right", access_key: None, submenu_access_key: Some("R"), menu: Menu::View, submenu: Some("Reading pane"), separator_before: true, check_preference: Some("readingPane"), check_value: Some("right"), needs: None, key: None },
+    CommandInfo { id: Command::ReadingPaneBottom, name: "reading_pane_bottom", label: "Bottom", access_key: None, submenu_access_key: Some("R"), menu: Menu::View, submenu: Some("Reading pane"), separator_before: false, check_preference: Some("readingPane"), check_value: Some("bottom"), needs: None, key: None },
+    CommandInfo { id: Command::ReadingPaneOff, name: "reading_pane_off", label: "Off", access_key: None, submenu_access_key: Some("R"), menu: Menu::View, submenu: Some("Reading pane"), separator_before: false, check_preference: Some("readingPane"), check_value: Some("off"), needs: None, key: None },
+    CommandInfo { id: Command::ShowFolders, name: "show_folders", label: "Show folders", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: Some("showFolders"), check_value: Some("true"), needs: None, key: None },
+    CommandInfo { id: Command::FocusMessage, name: "focus_message", label: "Focus on message", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "Enter" }) },
+    CommandInfo { id: Command::ShowStructure, name: "show_structure", label: "Show structure", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "U" }) },
+    CommandInfo { id: Command::ShowSource, name: "show_source", label: "Show source", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: false, name: "U" }) },
     CommandInfo { id: Command::CheckUpdates, name: "check_updates", label: "Check for updates\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::ThirdPartyNotices, name: "third_party_notices", label: "Third-party notices", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::About, name: "about", label: "About ImapKit Desktop", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
 ];
 
-pub const PAGES: &[Page] = &[
-    Page { section: Section::Overview, groups: &[RowGroup { id: "status", custom: Some("status"), title: "Status", description: None, rows: &[] }, RowGroup { id: "listening", custom: None, title: "Listening", description: None, rows: &[Row { key: "host", kind: RowKind::Choice, title: "Listen on", description: Some("Other computers can connect only when the server listens on all network interfaces."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[Choice { value: "127.0.0.1", label: "This computer only" }, Choice { value: "0.0.0.0", label: "All network interfaces" }], needs: &[] }, Row { key: "imapPort", kind: RowKind::Port, title: "IMAP port", description: Some("Plain IMAP that a client upgrades with STARTTLS."), unit: None, min: 0, max: 0, default_value: 1143, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "imapsPort", kind: RowKind::OptionalPort, title: "IMAPS port", description: Some("IMAP with TLS from the first byte (SSL/TLS)."), unit: None, min: 0, max: 0, default_value: 1993, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "smtpPort", kind: RowKind::OptionalPort, title: "SMTP port", description: Some("Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts."), unit: None, min: 0, max: 0, default_value: 1025, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }] }, RowGroup { id: "client_settings", custom: Some("client_settings"), title: "Email client settings", description: Some("The certificate is self-signed for localhost, the email client has to accept it."), rows: &[] }] },
-    Page { section: Section::Accounts, groups: &[RowGroup { id: "accounts", custom: Some("accounts"), title: "Test accounts", description: Some("Incoming mail that names no account goes to the first one."), rows: &[] }] },
-    Page { section: Section::Extensions, groups: &[RowGroup { id: "extensions", custom: Some("extensions"), title: "Extensions", description: None, rows: &[] }] },
-    Page { section: Section::Limits, groups: &[RowGroup { id: "limits", custom: None, title: "Limits", description: Some("Empty sets no limit. Going over one gets the error a real server sends."), rows: &[Row { key: "limits.appendLimit", kind: RowKind::Number, title: "Largest message", description: Some("Needs APPENDLIMIT."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &["APPENDLIMIT"] }, Row { key: "limits.quotaStorage", kind: RowKind::Number, title: "Quota, storage", description: Some("Needs QUOTA."), unit: Some("KB"), min: 0, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.quotaMessages", kind: RowKind::Number, title: "Quota, messages", description: Some("Needs QUOTA."), unit: Some("messages"), min: 0, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.quotaSoft", kind: RowKind::Toggle, title: "Quota only warns", description: Some("An untagged NO [OVERQUOTA], the command still succeeds."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.messageLimit", kind: RowKind::Number, title: "Messages per command", description: Some("Needs MESSAGELIMIT or SAVELIMIT, the default is 1000."), unit: Some("messages"), min: 1, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &["MESSAGELIMIT", "SAVELIMIT"] }, Row { key: "limits.maxLiteralSize", kind: RowKind::Number, title: "Largest literal", description: Some("The default is 67108864."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &[] }] }, RowGroup { id: "id", custom: None, title: "ID response", description: Some("What the server answers to ID (RFC 2971). Empty fields are left out."), rows: &[Row { key: "id.enabled", kind: RowKind::Toggle, title: "Answer with these values instead of ID NIL", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "id.values.name", kind: RowKind::Text, title: "name", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.version", kind: RowKind::Text, title: "version", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.os", kind: RowKind::Text, title: "os", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.os-version", kind: RowKind::Text, title: "os-version", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.vendor", kind: RowKind::Text, title: "vendor", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.support-url", kind: RowKind::Text, title: "support-url", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.address", kind: RowKind::Text, title: "address", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.date", kind: RowKind::Text, title: "date", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.command", kind: RowKind::Text, title: "command", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.arguments", kind: RowKind::Text, title: "arguments", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.environment", kind: RowKind::Text, title: "environment", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }] }] },
-    Page { section: Section::Faults, groups: &[RowGroup { id: "quirks", custom: Some("quirks"), title: "Quirks of known servers", description: None, rows: &[] }, RowGroup { id: "script", custom: Some("script"), title: "Script rules", description: Some("Rules that refuse or delay commands, cut responses short or drop connections."), rows: &[] }] },
-    Page { section: Section::Smtp, groups: &[RowGroup { id: "smtp", custom: None, title: "Sending", description: None, rows: &[Row { key: "smtp.requireAuth", kind: RowKind::Toggle, title: "Require a login to send mail", description: Some("Mail without one gets 530, so no mail counts as incoming."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "smtp.maxSize", kind: RowKind::Number, title: "Largest message", description: Some("Advertised with SIZE, larger mail gets 552."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, secret: false, enabled_by: None, choices: &[], needs: &[] }] }, RowGroup { id: "rejected", custom: Some("rejected_recipients"), title: "Rejected recipients", description: Some("RCPT TO for a matching address gets the reply code and text, * matches anything."), rows: &[] }] },
-    Page { section: Section::Oauth, groups: &[RowGroup { id: "provider", custom: None, title: "Provider", description: None, rows: &[Row { key: "oauth.enabled", kind: RowKind::Toggle, title: "Enable the OAuth provider", description: Some("Turns on the XOAUTH2 and OAUTHBEARER extensions too."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "oauth.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8085, nullable: false, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.consent", kind: RowKind::Choice, title: "Sign-ins", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("oauth.enabled"), choices: &[Choice { value: "prompt", label: "Ask: show the consent page in the browser" }, Choice { value: "approve", label: "Always allow: redirect with a code right away" }, Choice { value: "deny", label: "Always deny: redirect with access_denied" }], needs: &[] }, Row { key: "oauth.tokenLifetime", kind: RowKind::Number, title: "Access tokens last", description: Some("A short time tests the refresh of a client."), unit: Some("seconds"), min: 1, max: 31536000, default_value: 0, nullable: false, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.alwaysRefresh", kind: RowKind::Toggle, title: "Give a refresh token to every sign-in", description: Some("Like Google. Otherwise only for the offline_access scope."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "next_sign_in", custom: Some("oauth_queue"), title: "Next sign-in", description: None, rows: &[] }, RowGroup { id: "clients", custom: Some("oauth_clients"), title: "Clients", description: Some("Redirects go to loopback (127.0.0.1, localhost) on any port."), rows: &[] }, RowGroup { id: "tokens", custom: Some("oauth_tokens"), title: "Issued tokens", description: None, rows: &[] }] },
-    Page { section: Section::Rest, groups: &[RowGroup { id: "rest", custom: None, title: "REST API", description: None, rows: &[Row { key: "rest.enabled", kind: RowKind::Toggle, title: "Enable the REST API", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "rest.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8143, nullable: false, secret: false, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }, Row { key: "rest.token", kind: RowKind::Text, title: "Token", description: Some("Optional. Requests then need Authorization: Bearer with it."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, secret: true, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "rest_address", custom: Some("rest_address"), title: "Address", description: None, rows: &[] }] },
+pub const SORT_KEYS: &[SortInfo] = &[
+    SortInfo { id: SortKey::Date, name: "date", label: "Date", access_key: Some("D"), ascending: false },
+    SortInfo { id: SortKey::Sender, name: "sender", label: "Sender", access_key: Some("S"), ascending: true },
+    SortInfo { id: SortKey::Subject, name: "subject", label: "Subject", access_key: Some("U"), ascending: true },
+    SortInfo { id: SortKey::Size, name: "size", label: "Size", access_key: Some("Z"), ascending: false },
+    SortInfo { id: SortKey::Flagged, name: "flagged", label: "Flagged", access_key: Some("F"), ascending: false },
+    SortInfo { id: SortKey::Unread, name: "unread", label: "Unread", access_key: Some("N"), ascending: false },
 ];
+
+pub const PAGES: &[Page] = &[
+    Page { section: Section::Overview, groups: &[RowGroup { id: "client_settings", custom: Some("client_settings"), title: "Email client settings", description: Some("The certificate is self-signed for localhost, the email client has to accept it."), rows: &[] }, RowGroup { id: "listening", custom: None, title: "Listening", description: None, rows: &[Row { key: "host", kind: RowKind::Choice, title: "Listen on", description: Some("Other computers can connect only when the server listens on all network interfaces."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[Choice { value: "127.0.0.1", label: "This computer only" }, Choice { value: "0.0.0.0", label: "All network interfaces" }], needs: &[] }, Row { key: "imapPort", kind: RowKind::Port, title: "IMAP port", description: Some("Plain IMAP that a client upgrades with STARTTLS."), unit: None, min: 0, max: 0, default_value: 1143, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "imapsPort", kind: RowKind::OptionalPort, title: "IMAPS port", description: Some("IMAP with TLS from the first byte (SSL/TLS)."), unit: None, min: 0, max: 0, default_value: 1993, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "smtpPort", kind: RowKind::OptionalPort, title: "SMTP port", description: Some("Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts."), unit: None, min: 0, max: 0, default_value: 1025, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }] }] },
+    Page { section: Section::Accounts, groups: &[RowGroup { id: "accounts", custom: Some("accounts"), title: "Test accounts", description: None, rows: &[] }] },
+    Page { section: Section::Extensions, groups: &[RowGroup { id: "extensions", custom: Some("extensions"), title: "Extensions", description: None, rows: &[] }] },
+    Page { section: Section::Limits, groups: &[RowGroup { id: "limits", custom: None, title: "Limits", description: Some("Going over a limit gets the error a real server sends."), rows: &[Row { key: "limits.appendLimit", kind: RowKind::Number, title: "Largest message to append", description: Some("Needs APPENDLIMIT."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, empty: None, secret: false, enabled_by: None, choices: &[], needs: &["APPENDLIMIT"] }, Row { key: "limits.quotaStorage", kind: RowKind::Number, title: "Quota, storage", description: Some("Needs QUOTA."), unit: Some("KB"), min: 0, max: 2147483647, default_value: 0, nullable: true, empty: None, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.quotaMessages", kind: RowKind::Number, title: "Quota, messages", description: Some("Needs QUOTA."), unit: Some("messages"), min: 0, max: 2147483647, default_value: 0, nullable: true, empty: None, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.quotaSoft", kind: RowKind::Toggle, title: "Quota only warns", description: Some("An untagged NO [OVERQUOTA], the command still succeeds."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &["QUOTA"] }, Row { key: "limits.messageLimit", kind: RowKind::Number, title: "Messages per command", description: Some("Needs MESSAGELIMIT or SAVELIMIT. Empty uses the default, 1000."), unit: Some("messages"), min: 1, max: 2147483647, default_value: 0, nullable: true, empty: Some("1000"), secret: false, enabled_by: None, choices: &[], needs: &["MESSAGELIMIT", "SAVELIMIT"] }, Row { key: "limits.maxLiteralSize", kind: RowKind::Number, title: "Largest literal", description: Some("Empty uses the default, 64 MB."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, empty: Some("67108864"), secret: false, enabled_by: None, choices: &[], needs: &[] }] }, RowGroup { id: "id", custom: None, title: "ID response", description: Some("What the server answers to ID (RFC 2971). Empty fields are left out."), rows: &[Row { key: "id.enabled", kind: RowKind::Toggle, title: "Answer with these values instead of ID NIL", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "id.values.name", kind: RowKind::Text, title: "name", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.version", kind: RowKind::Text, title: "version", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.os", kind: RowKind::Text, title: "os", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.os-version", kind: RowKind::Text, title: "os-version", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.vendor", kind: RowKind::Text, title: "vendor", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.support-url", kind: RowKind::Text, title: "support-url", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.address", kind: RowKind::Text, title: "address", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.date", kind: RowKind::Text, title: "date", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.command", kind: RowKind::Text, title: "command", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.arguments", kind: RowKind::Text, title: "arguments", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }, Row { key: "id.values.environment", kind: RowKind::Text, title: "environment", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("id.enabled"), choices: &[], needs: &[] }] }] },
+    Page { section: Section::Faults, groups: &[RowGroup { id: "quirks", custom: Some("quirks"), title: "Quirks of known servers", description: None, rows: &[] }, RowGroup { id: "script", custom: Some("script"), title: "Script rules", description: Some("Rules that refuse or delay commands, cut responses short or drop connections."), rows: &[] }] },
+    Page { section: Section::Smtp, groups: &[RowGroup { id: "smtp", custom: None, title: "Sending", description: None, rows: &[Row { key: "smtp.requireAuth", kind: RowKind::Toggle, title: "Require a login to send mail", description: Some("Mail sent without logging in is refused with 530."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "smtp.maxSize", kind: RowKind::Number, title: "Largest message to send", description: Some("Advertised with SIZE, larger mail gets 552."), unit: Some("bytes"), min: 0, max: 2147483647, default_value: 0, nullable: true, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }] }, RowGroup { id: "rejected", custom: Some("rejected_recipients"), title: "Rejected recipients", description: Some("RCPT TO for a matching address gets the reply code and text, * matches anything."), rows: &[] }] },
+    Page { section: Section::Oauth, groups: &[RowGroup { id: "provider", custom: None, title: "Provider", description: None, rows: &[Row { key: "oauth.enabled", kind: RowKind::Toggle, title: "Enable the OAuth provider", description: Some("Turns on the XOAUTH2 and OAUTHBEARER extensions too."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "oauth.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8085, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.consent", kind: RowKind::Choice, title: "Sign-ins", description: Some("Always allow redirects with a code right away, always deny with access_denied."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[Choice { value: "prompt", label: "Ask on a consent page" }, Choice { value: "approve", label: "Always allow" }, Choice { value: "deny", label: "Always deny" }], needs: &[] }, Row { key: "oauth.tokenLifetime", kind: RowKind::Number, title: "Access tokens last", description: Some("Set it short to test how a client refreshes its token."), unit: Some("seconds"), min: 1, max: 31536000, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.alwaysRefresh", kind: RowKind::Toggle, title: "Give a refresh token to every sign-in", description: Some("Like Google. Otherwise only for the offline_access scope."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "next_sign_in", custom: Some("oauth_queue"), title: "Next sign-in", description: None, rows: &[] }, RowGroup { id: "clients", custom: Some("oauth_clients"), title: "Clients", description: Some("Redirects go to loopback (127.0.0.1, localhost) on any port."), rows: &[] }, RowGroup { id: "tokens", custom: Some("oauth_tokens"), title: "Issued tokens", description: None, rows: &[] }] },
+    Page { section: Section::Rest, groups: &[RowGroup { id: "rest", custom: None, title: "Server", description: None, rows: &[Row { key: "rest.enabled", kind: RowKind::Toggle, title: "Enable the REST API", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "rest.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8143, nullable: false, empty: None, secret: false, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }, Row { key: "rest.token", kind: RowKind::Text, title: "Token", description: Some("Optional. With a token, every request needs Authorization: Bearer <token>."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: true, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "rest_address", custom: Some("rest_address"), title: "Address", description: None, rows: &[] }, RowGroup { id: "rest_reference", custom: Some("rest_reference"), title: "Reference", description: None, rows: &[] }] },
+];
+
+pub mod messages_layout {
+    pub const WIDE_FROM: i32 = 1000;
+    pub const MIDDLE_FROM: i32 = 700;
+    pub const HYSTERESIS: i32 = 16;
+    pub const FOLDERS_WIDTH: i32 = 200;
+    pub const FOLDERS_MIN: i32 = 160;
+    pub const FOLDERS_MAX: i32 = 280;
+    pub const LIST_WIDTH: i32 = 320;
+    pub const LIST_MIN: i32 = 260;
+    pub const LIST_MAX: i32 = 480;
+    pub const MIDDLE_LIST_WIDTH: i32 = 300;
+    pub const READER_MIN: i32 = 420;
+    pub const PICKER_MAX_HEIGHT: i32 = 520;
+    pub const BOTTOM_LIST_PERCENT: i32 = 50;
+    pub const BOTTOM_READER_MIN: i32 = 240;
+}
 
 pub mod words {
     pub const APP_NAME: &str = "ImapKit Desktop";
@@ -207,7 +267,21 @@ pub mod words {
     pub const APPEARANCE_DARK: &str = "Dark";
     pub const SEARCH: &str = "Search";
     pub const NO_LIMIT: &str = "No limit";
-    pub const COMING_SOON: &str = "This section is being built.";
+    pub const DEFAULT_ACCOUNT: &str = "receives mail that names no account";
+    pub const LAST_ACCOUNT: &str = "At least one account is required.";
+    pub const OAUTH_QUEUE_OFF: &str = "Turn on the OAuth provider and restart the server to queue outcomes.";
+    pub const SCRIPT_EMPTY: &str = "No script rules. Load a JSON file to add some.";
+    pub const RULE_REFERENCE: &str = "Rule reference";
+    pub const RULE_REFERENCE_URL: &str = "https://imapkit.com/docs/faults/scripted-faults";
+    pub const API_REFERENCE: &str = "API reference";
+    pub const API_REFERENCE_URL: &str = "https://imapkit.com/docs/rest-api/endpoints";
+    pub const OPENAPI_DOCUMENT: &str = "OpenAPI document";
+    pub const CLIENT_EMPTY: &str = "Choose a preset and connect, then type commands below.";
+    pub const AFTER_RESTART: &str = "After restart: {value}";
+    pub const AFTER_RESTART_GROUP: &str = "After the restart";
+    pub const OPENAPI_OFF: &str = "Turn on the REST API and restart the server to open it.";
+    pub const ACCOUNT_EXISTS: &str = "An account named {name} already exists.";
+    pub const CLIENT_TLS: &str = "SSL/TLS";
     pub const ABOUT: &str = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
     pub const MESSAGES_AS_SENT_NOTE: &str = "Messages keep their own colors in dark mode.";
     pub const IMPORT_TITLE: &str = "Import mailboxes?";
@@ -222,4 +296,32 @@ pub mod words {
     pub const UPDATE_FAILED: &str = "Could not check for updates: {error}";
     pub const DOWNLOAD: &str = "Download";
     pub const LATER: &str = "Later";
+    pub const USER_NAME_SPACES: &str = "A user name has no spaces, like alice@example.com.";
+    pub const USER_NAME_MISSING: &str = "Enter a user name, like alice@example.com.";
+    pub const PASSWORD_MISSING: &str = "The account needs a password.";
+    pub const ADDRESS_MISSING: &str = "Enter an address, * matches anything.";
+    pub const REPLY_CODE: &str = "The reply code is a 4xx or 5xx code.";
+    pub const CLIENT_ID_MISSING: &str = "Enter the client ID of your app.";
+    pub const CLIENT_EXISTS: &str = "There is already a client {id}.";
+    pub const TOKENS_EMPTY: &str = "No tokens yet. They show up here when a client signs in.";
+    pub const REST_ADDRESS_OFF: &str = "Turn on the REST API and restart the server to get its address.";
+    pub const NO_SUBJECT: &str = "(no subject)";
+    pub const MESSAGES_EMPTY: &str = "No messages. Drop .eml files here to import them.";
+    pub const OUTBOX_EMPTY: &str = "No mail sent yet. Mail that clients send after logging in shows here.";
+    pub const EMPTY_OUTBOX_TITLE: &str = "Empty the Outbox?";
+    pub const EMPTY_OUTBOX_TEXT: &str = "Every message mail clients sent is deleted.";
+    pub const EMPTY_OUTBOX_ACTION: &str = "Empty Outbox";
+    pub const DELETE_FOLDER_TITLE: &str = "Delete the folder \u{201c}{name}\u{201d}?";
+    pub const DELETE_FOLDER_TEXT: &str = "Every message in it is deleted too. Clients that have it open are told it went away.";
+    pub const DELETE_ACTION: &str = "Delete";
+    pub const COPY_BODYSTRUCTURE: &str = "Copy BODYSTRUCTURE";
+    pub const SAVE_EML: &str = "Save as .eml";
+    pub const NO_MESSAGE_SELECTED: &str = "No message selected";
+    pub const SHOW_STRUCTURE: &str = "Show structure";
+    pub const SHOW_SOURCE: &str = "Show source";
+    pub const VIEW_MESSAGE: &str = "Message";
+    pub const VIEW_STRUCTURE: &str = "Structure";
+    pub const VIEW_SOURCE: &str = "Source";
+    pub const SORT_BY: &str = "Sort by {key}";
+    pub const COMPOSE_NOTE: &str = "The message is added to the folder as it is, nothing is sent.";
 }

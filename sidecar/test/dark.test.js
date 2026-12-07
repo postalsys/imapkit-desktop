@@ -109,16 +109,30 @@ describe('preferences over the protocol', () => {
 
     it('starts with the system appearance and messages following it', async () => {
         const hello = await sidecar.call('hello');
-        assert.deepEqual(hello.preferences, { appearance: 'system', messagesAsSent: false });
+        assert.deepEqual(hello.preferences, { appearance: 'system', messagesAsSent: false, readingPane: 'right', showFolders: true });
     });
 
     it('saves preferences apart from the settings, and refuses unknown values', async () => {
-        assert.deepEqual(await sidecar.call('setPreferences', { appearance: 'dark' }), { appearance: 'dark', messagesAsSent: false });
-        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'preferences.json'), 'utf8')), { appearance: 'dark', messagesAsSent: false });
+        assert.deepEqual(await sidecar.call('setPreferences', { appearance: 'dark' }), {
+            appearance: 'dark',
+            messagesAsSent: false,
+            readingPane: 'right',
+            showFolders: true
+        });
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, 'preferences.json'), 'utf8')), {
+            appearance: 'dark',
+            messagesAsSent: false,
+            readingPane: 'right',
+            showFolders: true
+        });
         assert.equal((await sidecar.call('getConfig')).appearance, undefined);
         await assert.rejects(sidecar.call('setPreferences', { appearance: 'sepia' }), /appearance is one of/);
         await assert.rejects(sidecar.call('setPreferences', { messagesAsSent: 'yes' }), /true or false/);
-        assert.deepEqual((await sidecar.call('hello')).preferences, { appearance: 'dark', messagesAsSent: false });
+        await assert.rejects(sidecar.call('setPreferences', { readingPane: 'left' }), /readingPane is one of right, bottom, off/);
+        await assert.rejects(sidecar.call('setPreferences', { showFolders: 1 }), /showFolders is true or false/);
+        assert.equal((await sidecar.call('setPreferences', { readingPane: 'bottom', showFolders: false })).readingPane, 'bottom');
+        await sidecar.call('setPreferences', { readingPane: 'right', showFolders: true });
+        assert.deepEqual((await sidecar.call('hello')).preferences, { appearance: 'dark', messagesAsSent: false, readingPane: 'right', showFolders: true });
     });
 
     it('keeps the preferences when the server starts with new settings', async () => {

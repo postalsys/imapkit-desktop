@@ -25,9 +25,10 @@ Lists (accounts, rejected recipients, OAuth clients, tokens, script rules) are a
 
 ### Overview
 
-- **Status:** the state, where the server listens as one line per service ("IMAP 127.0.0.1:1143 with STARTTLS", "IMAPS 127.0.0.1:1993", "SMTP 127.0.0.1:1025", "OAuth http://127.0.0.1:8085", "REST API http://127.0.0.1:8143"), and Start, Stop or Restart.
+- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; user name; password; the OAuth issuer and client ID when OAuth is on), and Copy All. Under it: "The certificate is self-signed for localhost, the email client has to accept it." This comes first: it is what people open the app for.
 - **Listening:** Listen on (This computer only, 127.0.0.1; All network interfaces, 0.0.0.0), IMAP port (STARTTLS), IMAPS port (SSL/TLS) with its switch, SMTP port with its switch.
-- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; user name; password; the OAuth issuer and client ID when OAuth is on), and Copy All. Under it: "The certificate is self-signed for localhost, the email client has to accept it."
+
+The state, where IMAP listens, and Start and Stop are in the sidebar, so Overview does not repeat them.
 
 ### Accounts
 
@@ -63,11 +64,25 @@ A list of the sessions (open ones first, closed ones grayed; kind, user, state, 
 
 ### Messages
 
-Three panes: the folders (the account picker above them, then the account's mailboxes with their unread counts, and the Outbox), the message list (sender, subject, date, size, flags; sortable; a search field over it), and the reading pane (the header, the bars for remote pictures and folded quotes, the attachments, the message in the locked-down preview). Flags are set from the list (read, flagged, deleted) and from the reading pane's toolbar. New Mail, Import (also by dropping `.eml` files), Save as `.eml`, Delete, Move to, folders created, renamed and deleted from the folder pane. **Structure** shows the message the way IMAP sees it: the BODYSTRUCTURE tree with each part's type, size, encoding and section number, and the headers; **Source** the raw message.
+The folders (the account picker above them, the account's mailboxes with their unread counts, and the Outbox under an SMTP heading), the message list (unread and flag marks, sender, subject, date, size; sortable by Date, Sender, Subject, Size, Flagged and Unread, the sort keys of `shell/ui.toml`, which the sidecar sorts by; a search field over it) and the reading pane (the header, the bars for remote pictures and folded quotes, the attachments, the message in the locked-down preview). The reading pane sits to the right of the list on every platform; View > Reading pane offers Right (the default), Bottom and Off.
+
+The layout follows the content width C (the window minus the app sidebar or rail and the margins), with 16 px of hysteresis (the numbers are `[messages_layout]` in `shell/ui.toml`):
+
+| C           | Layout                                                                                                                                                                                                                 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1000 and up | Folders (200, min 160, max 280), list (320, min 260, max 480), reading pane (the rest, min 420)                                                                                                                        |
+| 700 to 999  | The folders fold into a picker over the list ("testuser · Inbox ▾", a popover or flyout with the account picker, the folder tree, the unread counts, the context menu and the Outbox); list 300, reading pane the rest |
+| under 700   | One pane at a time: the list fills the area, opening a message shows the reading pane with a back button (Esc, Mod+[)                                                                                                  |
+
+View > Show folders (remembered, `showFolders`) hides the folder pane at any width; shown by hand in the middle tier, the folders open as an overlay so the reading pane keeps its width. Dividers are draggable and remembered. The folder picker or flyout is as tall as its folders, at most 520. With the reading pane at the bottom the list takes half the height at first and the reading pane keeps at least 240. **Focus on message** (View menu, the expand button at the end of the reading pane's bar, Mod+Shift+Enter, a double click on a row; Esc leaves) gives the reading pane the whole content width, with "‹ Inbox, 3 of 12, ↑ ↓" in its bar to step through the messages. The message actions (read, flag, move, delete, save) sit in the reading pane's bar, so they stay in focus mode; New message and Import stay in the section's toolbar. Structure and Source are reached through the switcher (and the menu commands with their shortcuts), not separate buttons.
+
+The app sidebar hides as each platform does: the Mac collapses it below a window of about 920 pt with a toggle in the toolbar (View > Hide Sidebar, Ctrl+Cmd+S), Windows turns it into the 48 px rail below a window of 1008 px, Linux collapses it below 920 sp with a toggle in the header bar. The window opens at 1280 x 800 where the screen allows it (at most 85% of the visible area), else 1040 x 700; its minimum is 720 x 500 on the Mac and Windows, and the adaptive 360 wide on Linux.
+
+A switcher at the top of the reading pane shows the open message three ways: **Message** (the preview), **Structure** (the message the way IMAP sees it, with Parts: the tree with each part's section number, type, encoding, size and lines; Headers: the header fields in their order; BODYSTRUCTURE: the list a FETCH sends, with Copy BODYSTRUCTURE in the bar) and **Source** (the raw message, in the platform's monospace font: SF Mono, Cascadia Mono, the system monospace; with line numbers and a wrap marker, and a Wrap lines toggle, so the real line ends show; the sidecar builds this document, the shell only sets its font). The commands Show structure and Show source switch the pane: Ctrl+Shift+U and Ctrl+Shift+S on Windows (Ctrl+U is Mark as unread there), Cmd+Shift+B and Cmd+U on the Mac (Shift+Cmd+U is Mark as read), Ctrl+Shift+U and Ctrl+U on Linux. Below 560 px the Parts rows put the details on a second dim line, below 480 the encoding too; they never scroll sideways.
 
 ### Client
 
-The plaintext client: the connection line (preset, host, port, TLS, Connect or Disconnect), the session (typed lines in the accent color, server lines in the text color, the client's own notes quieter), the command line with Send. The TLS details (chain, verification, protocol, cipher) as a group of rows when connected with TLS.
+The plaintext client: the connection line (preset, host, port, SSL/TLS for TLS from the first byte, Connect or Disconnect), the session (typed lines in the accent color, server lines in the text color, the client's own notes quieter, an empty session saying what to do), the command line with Send. The TLS details (protocol, cipher, the certificate and its verification) are notes in the session when TLS starts, at connect or after STARTTLS, so they stay in the saved transcript. A note that wraps goes on under its value, past its label (the column the sidecar sends as `indent`).
 
 ## Appearance
 

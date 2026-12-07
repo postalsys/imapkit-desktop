@@ -7,7 +7,7 @@ FROM debian:13
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential pkg-config ca-certificates curl xz-utils git libarchive-tools \
-        libgtk-4-dev libadwaita-1-dev librsvg2-common \
+        libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev librsvg2-common \
         xvfb xauth dbus dbus-x11 \
         fonts-cantarell fonts-dejavu-core adwaita-icon-theme \
     && rm -rf /var/lib/apt/lists/*

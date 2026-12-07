@@ -3,6 +3,7 @@
 // accessibility or screen recording permission. Each step checks what the user sees; a failure prints the step and
 // exits non-zero.
 import AppKit
+import WebKit
 
 @MainActor
 final class UITest {
@@ -41,22 +42,50 @@ final class UITest {
     /// (screencapture -l), since the sidebar's glass and the controls AppKit draws in layers are composed there and a
     /// cached drawing of the views leaves them out
     func shot(_ window: NSWindow?, _ name: String) async {
-        guard let window else {
+        // a sheet is drawn with the window it belongs to
+        guard let window = window?.sheetParent ?? window else {
             check(false, "a window for \(name)")
             return
         }
-        window.orderFrontRegardless()
-        window.displayIfNeeded()
-        await pause(0.6)
+        // the window is active (key and main) in every picture, so the accent colors and the default buttons show; a
+        // picture taken while another app took the focus is taken again
+        let active = {
+            NSApp.isActive && window.isMainWindow && (window.isKeyWindow || window.attachedSheet?.isKeyWindow == true)
+        }
         let file = out.appendingPathComponent("\(name).png")
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
-        do {
-            try capture.run()
-            while capture.isRunning { await pause(0.05) }
-        } catch {}
-        check(capture.terminationStatus == 0 && FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
+        var taken = false
+        for _ in 0..<5 {
+            if !active() {
+                // the test is started from a terminal, which stays the active app for a cooperative activate(): the
+                // test takes the focus as a user's click would
+                NSApp.activate(ignoringOtherApps: true)
+                (window.attachedSheet ?? window).makeKeyAndOrderFront(nil)
+                let end = Date().addingTimeInterval(5)
+                while !active() && Date() < end { await pause(0.1) }
+            }
+            window.orderFrontRegardless()
+            window.displayIfNeeded()
+            await pause(0.6)
+            guard active() else { continue }
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", file.path]
+            do {
+                try capture.run()
+                while capture.isRunning { await pause(0.05) }
+            } catch {}
+            taken = capture.terminationStatus == 0 && active()
+            if taken { break }
+        }
+        check(taken, "the window is active for \(name)")
+        check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
+        // the picture can take in a child window of a control (a search field's) beyond the window: cut to the window
+        let scale = window.backingScaleFactor
+        if let image = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           image.width > Int(window.frame.width * scale) || image.height > Int(window.frame.height * scale),
+           let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: window.frame.width * scale, height: window.frame.height * scale)) {
+            try? NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])?.write(to: file)
+        }
     }
 
     func text(in view: NSView) -> [String] {
@@ -65,6 +94,546 @@ final class UITest {
         if let button = view as? NSButton { texts.append(button.title) }
         for sub in view.subviews { texts += text(in: sub) }
         return texts
+    }
+
+    /// The views under `view` of a type, in order
+    func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        (view as? T).map { [$0] } ?? [] + view.subviews.flatMap { views(type, in: $0) }
+    }
+
+    /// The field of a settings row, by the row's title
+    func field(_ title: String, in window: NSWindow) -> NSTextField? {
+        views(NSTextField.self, in: window.contentView!).first { $0.isEditable && $0.accessibilityLabel() == title }
+    }
+
+    /// Types into a field as a user does: the text, then the field's action
+    func type(_ text: String, into field: NSTextField) {
+        field.window?.makeFirstResponder(field)
+        field.stringValue = text
+        if let action = field.action { NSApp.sendAction(action, to: field.target, from: field) }
+        field.window?.makeFirstResponder(nil)
+    }
+
+    /// Overview: the client settings first, no Status group (the sidebar has the state), a changed port with the
+    /// restart bar, Restart
+    func overview(_ window: NSWindow) async {
+        app.mainWindow.select(.overview)
+        await wait("Overview lists the client settings") { text(in: window.contentView!).contains("testuser") }
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        check(text(in: window.contentView!).contains(String(port)), "the client settings show the IMAP port")
+        let headings = text(in: window.contentView!)
+        check(headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
+        check(!headings.contains("Status"), "Overview has no Status group")
+        let copies = views(NSButton.self, in: window.contentView!).compactMap { $0.accessibilityLabel() }
+        check(copies.contains("\(Words.copy) User name") && !copies.contains("\(Words.copy) Login"), "the Login note has no Copy")
+        guard let imap = field("IMAP port", in: window) else {
+            check(false, "Overview has the IMAP port field")
+            return
+        }
+        let changed = freePort()
+        type(String(changed), into: imap)
+        await wait("a changed port shows the restart bar") { app.state.changed && text(in: window.contentView!).contains(Words.restartBar) }
+        await wait("the client settings show the new port") { text(in: window.contentView!).contains(String(changed)) }
+        await shot(window, "mac-light-overview-changed")
+        app.run(.restartServer)
+        await wait("Restart applies the change") { !app.state.changed && app.state.status["imapPort"] as? Int == changed }
+        check(app.state.config["imapPort"] as? Int == changed, "the new port is saved")
+    }
+
+    /// Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
+    func extensions(_ window: NSWindow) async {
+        app.mainWindow.select(.extensions)
+        await wait("Extensions lists the catalog") { text(in: window.contentView!).contains { $0.hasPrefix("QRESYNC") } }
+        guard let searchres = views(NSSwitch.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "SEARCHRES" }) else {
+            check(false, "SEARCHRES has a switch")
+            return
+        }
+        searchres.state = .on
+        if let action = searchres.action { NSApp.sendAction(action, to: searchres.target, from: searchres) }
+        await wait("SEARCHRES loads ESEARCH") { text(in: window.contentView!).contains { $0.contains("Needed by SEARCHRES.") } }
+        check(app.state.changed, "a changed extension shows the restart bar")
+        await shot(window, "mac-light-extensions-changed")
+        app.discardChanges()
+        await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Needed by SEARCHRES.") } }
+    }
+
+    /// Accounts: the list, Add through its sheet with a refused name first, Discard
+    func accounts(_ window: NSWindow) async {
+        app.mainWindow.select(.accounts)
+        await wait("Accounts lists testuser with its messages") { text(in: window.contentView!).contains { $0.contains("message") } }
+        guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
+            check(false, "Accounts has Add")
+            return
+        }
+        add.performClick(nil)
+        await wait("Add opens a sheet") { window.attachedSheet != nil }
+        guard let sheet = window.attachedSheet else { return }
+        let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add" }
+        check(ok?.isEnabled == false, "Add is disabled until the name is valid")
+        func typed(_ field: NSTextField?, _ text: String) {
+            field?.stringValue = text
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+        }
+        typed(fields.first, "testuser")
+        typed(fields.last, "secret")
+        check(ok?.isEnabled == true, "a valid name enables Add")
+        ok?.performClick(nil)
+        let taken = Words.accountExists.replacingOccurrences(of: "{name}", with: "testuser")
+        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains(taken) }
+        check(ok?.isEnabled == false, "Add stays disabled while the sheet shows why")
+        await shot(sheet, "mac-light-accounts-sheet")
+        typed(fields.first, "alice@example.com")
+        ok?.performClick(nil)
+        await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
+        await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
+        check(text(in: window.contentView!).contains { $0.hasPrefix("Password secret") && $0.hasSuffix("after the restart") },
+              "the new account comes with the restart")
+        check(!text(in: window.contentView!).contains { $0.hasPrefix("Password testpass") && $0.hasSuffix("after the restart") },
+              "a saved account says nothing of the restart")
+        await shot(window, "mac-light-accounts-changed")
+        // with two accounts the Overview's Account group picks whose user name and password show
+        app.mainWindow.select(.overview)
+        await wait("the Overview has the account picker") { accountPicker(window) != nil }
+        if let picker = accountPicker(window) {
+            picker.selectItem(withTitle: "alice@example.com")
+            if let action = picker.action { NSApp.sendAction(action, to: picker.target, from: picker) }
+            await wait("the picker shows alice's user name") { text(in: window.contentView!).contains("alice@example.com") && app.overviewAccount == "alice@example.com" }
+            await shot(window, "mac-light-overview-accounts")
+        }
+        app.discardChanges()
+        await wait("one account has no picker") { accountPicker(window) == nil }
+        check(app.overviewAccount == nil, "the removed account falls back to the first one")
+    }
+
+    /// The Overview's Account picker, nil while there is one account
+    func accountPicker(_ window: NSWindow) -> NSPopUpButton? {
+        views(NSPopUpButton.self, in: window.contentView!).first { $0.accessibilityLabel() == "Account" }
+    }
+
+    /// Connections: a real IMAP client logs in and out, its session and its lines show
+    func connections(_ window: NSWindow) async {
+        app.mainWindow.select(.connections)
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        client.arguments = ["127.0.0.1", String(port)]
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = FileHandle.nullDevice
+        try? client.run()
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN testuser testpass\r\nb SELECT INBOX\r\n".utf8))
+        await wait("the session shows with its user") { text(in: window.contentView!).contains("testuser") }
+        await wait("the log shows the client's LOGIN") {
+            views(NSTextView.self, in: window.contentView!).contains { $0.string.contains("C: a LOGIN testuser testpass") }
+        }
+        if let table = views(NSTableView.self, in: window.contentView!).first {
+            table.selectRowIndexes([0], byExtendingSelection: false)
+        }
+        let toolbar = { window.toolbar?.items.map(\.label) ?? [] }
+        check(toolbar().contains("Disconnect") && toolbar().contains("Clear closed"), "the session's actions are in the toolbar")
+        await wait("Disconnect is enabled for the open session") { window.toolbar?.items.first { $0.label == "Disconnect" }?.isEnabled == true }
+        await shot(window, "mac-light-connections-session")
+        try? input.fileHandleForWriting.write(contentsOf: Data("c LOGOUT\r\n".utf8))
+        await wait("the session closes") { text(in: window.contentView!).contains("Closed") }
+        app.mainWindow.select(.client)
+        check(!toolbar().contains("Disconnect"), "the toolbar leaves the actions to Connections")
+        app.mainWindow.select(.connections)
+        client.terminate()
+    }
+
+    /// Client: connect to the app's own IMAP preset, a command and its answer, STARTTLS, disconnect
+    func client(_ window: NSWindow) async {
+        app.mainWindow.select(.client)
+        // the session's text view, not the field editor of a focused field
+        let session = { self.views(NSTextView.self, in: window.contentView!).first { !$0.isFieldEditor }?.string ?? "" }
+        let port = String(app.state.status["imapPort"] as? Int ?? -1)
+        // the port field itself, the sidebar shows the port too
+        await wait("the IMAP preset fills host and port") {
+            views(NSTextField.self, in: window.contentView!).contains { $0.accessibilityLabel() == "Port" && $0.stringValue == port }
+        }
+        check(views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.keyEquivalent == "\r", "Connect is the default button")
+        check(session() == Words.clientEmpty, "an empty session says what to do")
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.performClick(nil)
+        await wait("the server greets the client") { session().contains("S: * OK") }
+        guard let command = views(NSTextField.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "Command" }) else {
+            check(false, "Client has a command line")
+            return
+        }
+        command.stringValue = "a CAPABILITY"
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Send" }?.performClick(nil)
+        await wait("the command and its answer show") { session().contains("C: a CAPABILITY") && session().contains("S: a OK") }
+        command.stringValue = "b STARTTLS"
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Send" }?.performClick(nil)
+        await wait("STARTTLS upgrades the connection") { text(in: window.contentView!).contains { $0.hasSuffix("with TLS") } }
+        await shot(window, "mac-light-client-session")
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Disconnect" }?.performClick(nil)
+        await wait("Disconnect closes it") { text(in: window.contentView!).contains("Not connected") }
+    }
+
+    /// Sends a message to the app's SMTP server one command at a time, each after the server answered the one before:
+    /// without a login it is incoming mail for the INBOX, with one (after STARTTLS, through openssl) it goes to the
+    /// Outbox like mail a client sent
+    func deliver(subject: String, html: String, login: Bool = false, recipients: [String] = ["testuser@example.com"]) async {
+        let port = app.state.status["smtpPort"] as? Int ?? 0
+        let client = Process()
+        if login {
+            client.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            client.arguments = ["s_client", "-starttls", "smtp", "-connect", "127.0.0.1:\(port)", "-quiet"]
+        } else {
+            client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+            client.arguments = ["127.0.0.1", String(port)]
+        }
+        let input = Pipe()
+        let output = Pipe()
+        let replies = SMTPReplies()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            // the end of the output: no more calls
+            if data.isEmpty { handle.readabilityHandler = nil } else { replies.add(data) }
+        }
+        client.standardInput = input
+        client.standardOutput = output
+        client.standardError = output
+        do {
+            try client.run()
+        } catch {
+            check(false, "the SMTP client runs")
+            return
+        }
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        let message = [
+            "From: Picture Sender <sender@example.com>", "To: Test User <testuser@example.com>", "Subject: \(subject)",
+            // a long header, so Source shows how a wrapped line goes on
+            "X-Test-Note: " + String(repeating: "a line longer than the pane wraps under itself after the marker, ", count: 3),
+            "Date: \(date.string(from: Date()))", "MIME-Version: 1.0", "Content-Type: text/html; charset=utf-8", "", html, ".",
+        ].joined(separator: "\r\n")
+        let auth = Data("\0testuser\0testpass".utf8).base64EncodedString()
+        // lowercase, so openssl never reads a line as one of its own commands
+        let commands = ["ehlo test.example.com"] + (login ? ["auth plain \(auth)"] : []) + ["mail from:<sender@example.com>"]
+            + recipients.map { "rcpt to:<\($0)>" } + ["data", message, "quit"]
+        // openssl answers the greeting and the STARTTLS itself and shows neither; nc shows the greeting
+        var expected = login ? 0 : 1
+        for line in commands {
+            await wait("the SMTP server answered (\(expected))", timeout: 10) { replies.count >= expected }
+            // a client that went away fails the steps after, not the test process
+            try? input.fileHandleForWriting.write(contentsOf: Data((line + "\r\n").utf8))
+            expected += 1
+        }
+        await wait("the SMTP server said goodbye", timeout: 10) { replies.count >= expected }
+        output.fileHandleForReading.readabilityHandler = nil
+        client.terminate()
+    }
+
+    /// Messages: the welcome message in the INBOX and its preview, mail from SMTP with its pictures blocked until Show
+    /// pictures, a flag set from the list, Delete to the Trash, a new folder, New message
+    func messages(_ window: NSWindow) async {
+        app.setPreferences(["appearance": "light"])
+        await wait("the appearance is light") { app.state.appearance == .light }
+        // the panes at their first widths, whatever an earlier run left
+        for key in ["MessagesFoldersWidth", "MessagesListWidth", "MessagesListHeight"] { UserDefaults.standard.removeObject(forKey: key) }
+        app.mainWindow.select(.messages)
+        guard let view = app.mainWindow.fullSection as? MessagesView else {
+            check(false, "Messages fills the section")
+            return
+        }
+        let welcome = "Welcome to ImapKit Desktop"
+        func row(_ subject: String) -> Int? { view.rows.firstIndex { $0.subject == subject } }
+        func open(_ subject: String) async {
+            guard let index = row(subject) else {
+                check(false, "the list has \(subject)")
+                return
+            }
+            if view.selectedUids == [view.rows[index].uid], view.reader.subjectLabel.stringValue == subject {
+                check(true, "\(subject) is open")
+                return
+            }
+            let loads = view.reader.preview.finishedLoads
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+            await wait("the preview loads \(subject)") { view.reader.preview.finishedLoads > loads && view.reader.subjectLabel.stringValue == subject }
+            check(view.reader.preview.webView.alphaValue == 1, "the preview shows \(subject) once it loaded")
+        }
+        await wait("the INBOX shows the welcome message") { row(welcome) != nil }
+        check(view.folders.numberOfRows >= 7, "the folder list has the mailboxes and the Outbox")
+        // the default window leaves the middle tier: the folders fold into the picker over the list
+        await wait("the folders fold into the picker at 1040 points") { view.layout.tier == .middle && !view.picker.isHidden }
+        check(view.picker.title.hasPrefix("testuser \u{00B7} Inbox"), "the picker says testuser \u{00B7} Inbox")
+        let listWidth = { view.table.enclosingScrollView?.superview?.frame.width ?? 0 }
+        await wait("the list is 300 points in the middle tier") { abs(listWidth() - 300) < 2 }
+        let toolbar = window.toolbar?.items.map(\.label) ?? []
+        check(toolbar.contains("New message") && toolbar.contains("Import .eml files"), "New message and Import are in the window's toolbar")
+        await open(welcome)
+        await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
+        check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
+        check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line beside the list")
+        check(window.firstResponder === view.table, "the list has the keys with a message open (mac-light-messages-reading)")
+        await shot(window, "mac-light-messages-reading")
+
+        let remote = "Remote pictures"
+        await deliver(subject: remote, html: "<p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" height=\"64\"></p>")
+        await wait("mail from SMTP shows in the list") { row(remote) != nil }
+        await open(remote)
+        check(!view.reader.remoteBar.isHidden, "the bar says pictures from the internet are blocked")
+        await shot(window, "mac-light-messages-remote")
+        let loads = view.reader.preview.finishedLoads
+        view.reader.remoteBar.button.performClick(nil)
+        await wait("Show pictures loads the message again without the bar") { view.reader.remoteBar.isHidden && view.reader.preview.finishedLoads > loads }
+
+        // the flag of a row, clicked in the list
+        if let index = row(welcome), let cell = view.table.view(atColumn: 0, row: index, makeIfNecessary: true) as? MessageRowView {
+            cell.flagButton.performClick(nil)
+            await wait("the flag of the list flags the message") { row(welcome).map { view.rows[$0].flagged } == true }
+        } else {
+            check(false, "the list has a flag button")
+        }
+
+        // the sidecar sorts the list: by subject from Z (the newest message is not the last name), then back to the
+        // newest first
+        view.sort(by: .subject, ascending: false)
+        await wait("the list sorts by subject") {
+            let subjects = view.rows.map(\.subject)
+            return subjects.count > 1 && subjects == subjects.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedDescending }
+        }
+        view.sort(by: .date, ascending: false)
+        await wait("the list sorts newest first") {
+            let dates = view.rows.compactMap(\.received)
+            return dates.count > 1 && dates == dates.sorted(by: >)
+        }
+
+        if let index = row(remote) {
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+            view.deleteSelected()
+            await wait("Delete takes the message out of the INBOX") { row(remote) == nil }
+            let trash = (try? await app.sidecar.call("messages", ["path": "Trash"])) as? [[String: Any]] ?? []
+            check(trash.contains { $0["subject"] as? String == remote }, "the deleted message is in the Trash")
+        }
+
+        // a client logs in and sends: the Outbox keeps it with its SMTP envelope, the Bcc recipient only there
+        let sent = "Sent by a client"
+        await deliver(subject: sent, html: "<p>Hello from the client under test.</p>", login: true, recipients: ["testuser@example.com", "hidden@example.com"])
+        view.openFolder(outboxPath)
+        await wait("the Outbox shows the sent message") { row(sent) != nil }
+        await open(sent)
+        check(text(in: view.reader.view).contains("RCPT TO: testuser@example.com, hidden@example.com"), "the header shows the SMTP envelope with the Bcc")
+        check(text(in: view.reader.view).contains("Logged in as: testuser"), "the header shows who logged in")
+        await shot(window, "mac-light-messages-outbox")
+        // Source and Structure switch the reading pane, no sheet
+        let sourceLoads = view.reader.sourcePreview.finishedLoads
+        view.showSource()
+        await wait("Source shows in the reading pane") {
+            view.reader.mode == .source && !view.reader.sourcePreview.view.isHidden && view.reader.sourcePreview.finishedLoads > sourceLoads
+        }
+        check(window.attachedSheet == nil, "Source opens no sheet")
+        check(view.reader.modeSwitcher.selectedSegment == ReaderMode.source.rawValue, "the switcher says Source")
+        await shot(window, "mac-light-messages-source")
+        view.showStructure()
+        let structure = view.reader.structure
+        await wait("Structure shows in the reading pane") {
+            view.reader.mode == .structure && !structure.view.isHidden && structure.outline.numberOfRows > 0
+        }
+        check(text(in: structure.view).contains { $0.hasPrefix("text/html") }, "the parts list the HTML part")
+        check(views(NSButton.self, in: view.reader.view).contains { $0.accessibilityLabel() == "Copy BODYSTRUCTURE" && !$0.isHidden },
+              "Copy BODYSTRUCTURE is in the pane's bar")
+        await shot(window, "mac-light-messages-structure")
+        structure.switcher.selectedSegment = 1
+        structure.switchTab()
+        await wait("Headers lists the header fields") { text(in: structure.view).contains("Subject") }
+        structure.switcher.selectedSegment = 2
+        structure.switchTab()
+        await wait("BODYSTRUCTURE shows the list a FETCH sends") {
+            views(NSTextView.self, in: structure.view).map(\.string).joined().contains("\"TEXT\" \"HTML\"")
+        }
+        structure.switcher.selectedSegment = 0
+        structure.switchTab()
+        view.reader.setMode(.message)
+        await wait("Message shows the message again") { view.reader.mode == .message && !view.reader.preview.view.isHidden }
+        view.openFolder("INBOX")
+        await wait("back in the INBOX") { row(welcome) != nil }
+
+        view.newFolder(parent: nil)
+        await wait("New folder asks for a name") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            views(NSTextField.self, in: sheet.contentView!).first(where: \.isEditable)?.stringValue = "Test results"
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Create" }?.performClick(nil)
+            await wait("the new folder shows in the folder list") { view.mailboxes.contains { $0.path == "Test results" } }
+            // the picker opens the folders with the new one
+            view.picker.performClick(nil)
+            await wait("the picker shows the folders") { text(in: view.folders).contains("Test results") && view.folders.window != nil }
+            await shot(window, "mac-light-messages-picker")
+            if let clip = view.folders.enclosingScrollView?.contentView {
+                // the last folder shows whole, with no more than about 8 points under it
+                let last = view.folders.rect(ofRow: view.folders.numberOfRows - 1)
+                let below = clip.documentVisibleRect.maxY - last.maxY
+                check(below >= 0 && below <= 12, "the picker ends under its last folder (\(Int(below)) points under it)")
+            }
+            NSApp.keyWindow?.close()
+            window.makeKeyAndOrderFront(nil)
+        }
+
+        view.compose()
+        await wait("New message opens a sheet") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
+            check(fields.first?.stringValue == "testuser@imapkit.local", "From is the account's address")
+            fields.first { $0.accessibilityLabel() == "To" }?.stringValue = "Alice Example <alice@example.com>"
+            fields.first { $0.accessibilityLabel() == "Subject" }?.stringValue = "Notes from the test"
+            sheet.makeFirstResponder(nil)
+            views(NSTextView.self, in: sheet.contentView!).first { !$0.isFieldEditor }?.string = "The client showed every folder.\n\nThanks"
+            await shot(sheet, "mac-light-messages-compose")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add message" }?.performClick(nil)
+            await wait("the new message shows in the list") { row("Notes from the test") != nil }
+        }
+
+        await open(welcome)
+        app.setPreferences(["appearance": "dark"])
+        await wait("the window is dark") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        check(window.firstResponder === view.table, "the list has the keys with a message open (mac-dark-messages-reading)")
+        await shot(window, "mac-dark-messages-reading")
+        app.setPreferences(["appearance": "light"])
+        await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+        await layouts(window, view)
+    }
+
+    /// Messages at three widths, in focus mode and with the reading pane under the list
+    func layouts(_ window: NSWindow, _ view: MessagesView) async {
+        // focus on message: the reading pane over the section, the way back and the place in the list
+        view.toggleFocus()
+        await wait("focus mode gives the message the section") { view.layout.focus && view.reader.view.frame.width >= view.view.frame.width - 2 }
+        check(text(in: view.reader.view).contains { $0.contains(" of \(view.rows.count)") }, "the bar says which message of how many")
+        check(text(in: view.reader.view).contains { $0.contains("mock@imapkit.local") }, "the header shows the sender's address")
+        check(abs(app.mainWindow.sidebar.view.frame.width - 220) < 2, "focus mode leaves the sidebar at 220 points")
+        check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line in focus mode")
+        // the keys are the message's, not the sidebar's: Up and Down step through the list
+        let responder = window.firstResponder as? NSView
+        check(responder?.isDescendant(of: app.mainWindow.sidebar.view) != true && responder?.isDescendant(of: view.reader.view) == true,
+              "focus mode gives the keys to the reading pane")
+        func press(_ keyCode: UInt16) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                         isARepeat: false, keyCode: keyCode)!
+            NSApp.sendEvent(event)
+        }
+        let focused = view.selectedUids.first
+        let focusedIndex = focused.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? 0
+        let stepKey: UInt16 = focusedIndex > 0 ? 126 : 125
+        press(stepKey)
+        await wait("an arrow key steps to another message in focus mode") { view.selectedUids.first != focused && view.layout.focus }
+        press(stepKey == 126 ? 125 : 126)
+        await wait("the other arrow key steps back") { view.selectedUids.first == focused }
+        check(app.mainWindow.selectedSection == .messages, "the arrow keys leave the section as it is")
+        let step = { (label: String) in self.views(NSButton.self, in: view.reader.view).first { $0.accessibilityLabel() == label }?.isEnabled }
+        let index = view.selectedUids.first.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? -1
+        check(step("Previous message") == (index > 0) && step("Next message") == (index < view.rows.count - 1),
+              "focus mode steps only within the list (\(index + 1) of \(view.rows.count))")
+        await shot(window, "mac-light-messages-focus")
+        press(53)
+        await wait("Esc leaves focus mode") { !view.layout.focus }
+        check(window.firstResponder === view.table, "Esc gives the keys back to the list")
+
+        // the reading pane under the list
+        app.setPreferences(["readingPane": "bottom"])
+        await wait("Reading pane Bottom puts it under the list") { view.layout.readingPane == .bottom && view.reader.view.frame.minY != view.table.enclosingScrollView!.frame.minY }
+        await shot(window, "mac-light-messages-bottom")
+        app.setPreferences(["readingPane": "right"])
+        await wait("Reading pane Right puts it back") { view.layout.readingPane == .right }
+
+        // wide: three panes
+        window.setContentSize(NSSize(width: 1440, height: 900))
+        await wait("a wide window shows three panes") { view.layout.tier == .wide && view.layout.foldersInPane && view.picker.isHidden }
+        await shot(window, "mac-light-messages-wide")
+        // narrow: the sidebar folds away, the folders are in the picker
+        window.setContentSize(NSSize(width: 760, height: 600))
+        await wait("a narrow window folds the sidebar") { !app.mainWindow.sidebarShown }
+        await wait("760 points keep the picker over the list") { view.layout.tier == .middle && !view.picker.isHidden }
+        await wait("the list stays 300 points at 760") { abs((view.table.enclosingScrollView?.superview?.frame.width ?? 0) - 300) < 2 }
+        await shot(window, "mac-light-narrow-messages")
+        // focus mode in the narrow window keeps the folded sidebar folded
+        view.toggleFocus()
+        await wait("focus mode at 760 points") { view.layout.focus }
+        check(!app.mainWindow.sidebarShown, "the sidebar stays folded in focus mode at 760 points")
+        await shot(window, "mac-light-narrow-messages-focus")
+        view.goBack()
+        await wait("back from focus mode at 760 points") { !view.layout.focus }
+        // with the sidebar shown by hand the section is narrower still: one pane at a time
+        if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        await wait("a narrow section shows the list alone") { view.layout.tier == .narrow && !view.reader.view.isDescendant(of: view.view) }
+        view.table.selectRowIndexes([0], byExtendingSelection: false)
+        if let index = view.rows.firstIndex(where: { $0.subject == "Welcome to ImapKit Desktop" }) {
+            view.table.selectRowIndexes([index], byExtendingSelection: false)
+        }
+        view.table.window?.makeFirstResponder(view.table)
+        view.table.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                  context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        await wait("Return opens the message with a way back") {
+            view.layout.narrowReader && view.reader.view.isDescendant(of: view.view) && view.reader.backButton.title.hasPrefix("\u{2039}")
+        }
+        await shot(window, "mac-light-narrow-messages-reader")
+        view.goBack()
+        await wait("the way back shows the list") { !view.layout.narrowReader }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        await wait("the window is back at 1040 points") { abs(window.frame.width - 1040) < 2 }
+        if !app.mainWindow.sidebarShown, let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        await wait("the sidebar shows at 1040 points") { app.mainWindow.sidebarShown }
+    }
+
+    /// The window grows to 1600 points and its content with it, narrows until the sidebar collapses, and the toolbar's
+    /// sidebar button and View > Show Sidebar bring the sidebar back
+    func resizing(_ window: NSWindow) async {
+        app.mainWindow.select(.overview)
+        window.setContentSize(NSSize(width: 1600, height: 700))
+        await wait("the window grows to 1600 points") { abs(window.frame.width - 1600) < 2 }
+        await wait("the window shows the section at its width") { window.contentView!.frame.width >= 1598 }
+        await wait("the section follows the window's width") {
+            let section = window.contentViewController?.children.last?.view.frame.width ?? 0
+            let sidebar = app.mainWindow.sidebarShown ? app.mainWindow.sidebar.view.frame.width : 0
+            // the divider between them takes a few points
+            return section + sidebar >= 1588
+        }
+        await shot(window, "mac-light-wide")
+        app.mainWindow.select(.connections)
+        await wait("Connections fills the wide window") { (app.mainWindow.fullSection?.view.frame.width ?? 0) >= 1600 - app.mainWindow.sidebar.view.frame.width - 40 }
+        app.mainWindow.select(.overview)
+
+        let toggle = window.toolbar?.items.first { $0.itemIdentifier == .toggleSidebar }
+        check(toggle != nil, "the toolbar has the sidebar button")
+        let menuItem = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.action == #selector(NSSplitViewController.toggleSidebar(_:)) }
+        // the View menu checks its item as it does when it opens
+        let validate = { (item: NSMenuItem?) in
+            _ = item.map { (window.contentViewController as? NSSplitViewController)?.validateUserInterfaceItem($0) }
+        }
+        // the button's action goes up the responder chain to the split view controller, as a click sends it
+        let click = { (toggle: NSToolbarItem) in
+            _ = window.contentViewController?.tryToPerform(toggle.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), with: toggle)
+        }
+        if let toggle {
+            click(toggle)
+            // until the animation is over, its end would undo a quick second click
+            await wait("the sidebar button hides the sidebar") { !app.mainWindow.sidebarShown && app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+            validate(menuItem)
+            check(menuItem?.title == "Show Sidebar", "View says Show Sidebar while it is hidden")
+            click(toggle)
+            await wait("the sidebar button shows it again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+            validate(menuItem)
+            check(menuItem?.title == "Hide Sidebar", "View says Hide Sidebar while it shows")
+        }
+        window.setContentSize(NSSize(width: 1040, height: 700))
+        await wait("the window is back at its usual size") { abs(window.frame.width - 1040) < 2 }
+        await shot(window, "mac-light-sidebar-back")
+        check(app.mainWindow.sidebarShown, "the sidebar stays shown")
+        // with the sidebar hidden the line under the title starts at the title
+        if let toggle {
+            click(toggle)
+            await wait("the sidebar hides for the title picture") { !app.mainWindow.sidebarShown && app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+            await shot(window, "mac-light-sidebar-hidden")
+            click(toggle)
+            await wait("the sidebar shows again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
+        }
     }
 
     func run() async {
@@ -78,6 +647,13 @@ final class UITest {
         await wait("the server runs with the saved settings") { app.state.server == .running }
         check(text(in: app.mainWindow.sidebar.status).contains(Words.stateRunning), "the sidebar says Running")
 
+        await overview(window)
+        await extensions(window)
+        await accounts(window)
+        await connections(window)
+        await client(window)
+        await messages(window)
+
         // a client logged in through the pictures, so Connections shows its count
         let port = app.state.status["imapPort"] as? Int ?? 0
         let client = Process()
@@ -87,7 +663,7 @@ final class UITest {
         client.standardInput = input
         client.standardOutput = FileHandle.nullDevice
         try? client.run()
-        input.fileHandleForWriting.write(Data("a LOGIN testuser testpass\r\n".utf8))
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN testuser testpass\r\n".utf8))
         await wait("Connections counts the open session") { app.state.openSessions == 1 }
 
         for appearance in [Appearance.light, .dark] {
@@ -99,6 +675,16 @@ final class UITest {
             for section in Section.allCases {
                 app.mainWindow.select(section)
                 check(window.title == sections.first { $0.id == section }!.title, "\(section) is shown")
+                if section == .connections, let table = views(NSTableView.self, in: window.contentView!).first {
+                    let closed = app.connections.ordered.filter { $0.closed && $0.kind == "imap" }.count
+                    check(closed >= 2, "the closed IMAP sessions stay in the list")
+                    await wait("the list shows every session, the closed IMAP ones too") {
+                        table.numberOfRows == app.connections.ordered.count && table.rows(in: table.visibleRect).length >= table.numberOfRows
+                    }
+                    if let log = views(NSTextView.self, in: window.contentView!).first, let clip = log.enclosingScrollView?.contentView {
+                        await wait("the log shows its newest line") { clip.bounds.maxY >= log.frame.height - 30 }
+                    }
+                }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
             }
             app.mainWindow.select(.overview)
@@ -114,15 +700,29 @@ final class UITest {
         app.run(.startServer)
         await wait("Start starts it again") { app.state.server == .running }
 
+        await resizing(window)
+
         app.run(.messagesAsSent)
         await wait("Show messages as sent is saved") { app.state.messagesAsSent }
         app.run(.settings)
-        await pause(0.3)
+        await wait("Settings opens") { NSApp.windows.contains { $0.title == "Settings" && $0.isVisible } }
         await shot(NSApp.windows.first { $0.title == "Settings" }, "mac-light-settings")
 
         say(failures == 0 ? "PASS" : "\(failures) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
+}
+
+/// A TCP port nothing listens on, from the system
+func freePort() -> Int {
+    let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(socket) }
+    var address = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET), sin_port: 0,
+                              sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length) } }
+    _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socket, $0, &length) } }
+    return Int(UInt16(bigEndian: address.sin_port))
 }
 
 /// Runs the app with the UI end-to-end test, the entry point of the test's executable
@@ -132,6 +732,8 @@ public func runUITest() {
     let outIndex = arguments.firstIndex(of: "--out")
     let out = URL(fileURLWithPath: outIndex.map { arguments[$0 + 1] } ?? "build/ui-e2e-mac")
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    // a test client that closed its input is a failed check, not a signal that ends the test
+    signal(SIGPIPE, SIG_IGN)
     let app = NSApplication.shared
     let controller = AppController()
     app.delegate = controller
@@ -139,4 +741,30 @@ public func runUITest() {
     let test = UITest(app: controller, out: out)
     controller.onReady = { Task { await test.run() } }
     withExtendedLifetime((controller, test)) { app.run() }
+}
+
+/// The final reply lines an SMTP client has read (`250 OK`, not `250-SIZE`), collected from its output on another
+/// thread
+final class SMTPReplies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = ""
+    private var finals = 0
+
+    func add(_ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        buffer += String(decoding: data, as: UTF8.self)
+        // CRLF is one Character in Swift, isNewline finds it
+        while let end = buffer.firstIndex(where: \.isNewline) {
+            let line = buffer[..<end]
+            if line.count >= 4, line.prefix(3).allSatisfy(\.isNumber), line.dropFirst(3).first == " " { finals += 1 }
+            buffer.removeSubrange(...end)
+        }
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return finals
+    }
 }

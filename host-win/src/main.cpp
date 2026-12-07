@@ -74,9 +74,12 @@ void MakeFonts() {
     g_fonts.text = look::MakeFont(9, FW_NORMAL, g_dpi);
     g_fonts.semibold = look::MakeFont(9, FW_SEMIBOLD, g_dpi);
     g_fonts.title = look::MakeFont(20, FW_SEMIBOLD, g_dpi);
+    g_fonts.body = look::MakeFont(10.5, FW_NORMAL, g_dpi);
+    g_fonts.heading = look::MakeFont(10.5, FW_SEMIBOLD, g_dpi);
+    g_fonts.mono = look::MakeFont(9, FW_NORMAL, g_dpi, L"Cascadia Mono");
     g_sidebar.SetFonts(g_fonts);
     g_section.SetFonts(g_fonts);
-    for (HFONT font : {old.text, old.semibold, old.title}) {
+    for (HFONT font : {old.text, old.semibold, old.title, old.body, old.heading, old.mono}) {
         if (font) {
             DeleteObject(font);
         }
@@ -88,6 +91,9 @@ int LayerRadius() {
     return Px(8);
 }
 
+// the pane opened by hand from the rail of a narrow window
+bool g_paneOpened = false;
+
 void Decorate() {
     look::DecorateWindow(g_main, Sidebar::Width(g_dpi) + LayerRadius(), LayerRadius());
 }
@@ -95,6 +101,19 @@ void Decorate() {
 void Layout() {
     RECT client;
     GetClientRect(g_main, &client);
+    // the 48 pixel rail below a window of 1008 pixels, as NavigationView's Auto mode
+    RECT window;
+    GetWindowRect(g_main, &window);
+    bool narrow = window.right - window.left < Px(1008);
+    if (!narrow) {
+        // a wide window shows the pane anyway: the next narrow one starts as the rail again
+        g_paneOpened = false;
+    }
+    g_sidebar.SetNarrow(narrow);
+    if (g_sidebar.SetCompact(narrow && !g_paneOpened)) {
+        g_sidebar.SetNarrow(narrow);
+        Decorate();
+    }
     int sidebar = Sidebar::Width(g_dpi), radius = LayerRadius();
     g_sidebar.Layout(client.bottom);
     g_section.Layout({sidebar + radius, radius, std::max<LONG>(sidebar + radius, client.right), std::max<LONG>(radius, client.bottom)});
@@ -122,6 +141,13 @@ void Paint(HWND hwnd) {
 void ShowSection(gen::Section section) {
     g_sidebar.Select(section);
     g_section.Show(section);
+}
+
+// the section shown, as it is: not made again when it already shows (a Messages command keeps the open message)
+void ShowSectionOnce(gen::Section section) {
+    if (g_section.Shown() != section) {
+        ShowSection(section);
+    }
 }
 
 void ShowMainWindow() {
@@ -158,9 +184,47 @@ std::wstring TrayTip() {
     return std::wstring(gen::words::AppName) + L"\n" + StateLabel(g_state.server) + L": " + g_state.detail;
 }
 
-// the sidebar and the notification area icon after the state changed, each only when what it shows did
+SingleFlight g_overviewRequests;
+// what the last overview was asked for: the draft, the saved settings and the server's state
+std::string g_overviewFor;
+
+// the overview of the draft (or of the running server), one request at a time, asked only when what it depends on
+// changed (not for counts or preferences)
+void RefreshOverview() {
+    if (g_state.version.empty()) {
+        return;
+    }
+    std::string fingerprint = g_state.draft.dump() + g_state.config.dump() + std::to_string(static_cast<int>(g_state.server)) + Narrow(g_state.detail) +
+                              Narrow(g_state.restUrl) + "|" + g_state.overviewAccount;
+    if (fingerprint == g_overviewFor) {
+        return;
+    }
+    g_overviewFor = fingerprint;
+    g_overviewRequests.Run([](std::function<void()> done) {
+        json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
+        if (!g_state.overviewAccount.empty()) {
+            params["account"] = g_state.overviewAccount;
+        }
+        TheSidecar().Call("overview", params, [done](const json& result, const std::string& error) {
+            // the account picked went away: the first one again
+            if (error.empty() && !g_state.overviewAccount.empty() && JsonString(result, "account") != g_state.overviewAccount) {
+                g_state.overviewAccount.clear();
+            }
+            if (error.empty() && result != g_state.overview) {
+                g_state.overview = result;
+                g_state.overviewVersion++;
+                g_section.Refresh();
+            }
+            done();
+        });
+    });
+}
+
+// the sidebar, the section and the notification area icon after the state changed, each only when what it shows did
 void StateChanged() {
     g_sidebar.Update(g_state);
+    g_section.Refresh();
+    RefreshOverview();
     static std::wstring tip;
     if (std::wstring now = TrayTip(); now != tip) {
         tip = now;
@@ -176,6 +240,7 @@ void ApplyStatus(const json& status) {
                      : state == "failed"   ? ServerState::Failed
                                            : ServerState::Stopped;
     g_state.detail = JsonText(status, "detail");
+    g_state.restUrl = JsonText(status, "restUrl");
     StateChanged();
 }
 
@@ -192,6 +257,7 @@ void ApplyPreferences(const json& preferences) {
         return;
     }
     g_state.preferences = preferences;
+    MessagesLookChanged();
     std::string appearance = JsonString(preferences, "appearance");
     look::SetAppearance(appearance == "light" ? look::Appearance::Light : appearance == "dark" ? look::Appearance::Dark : look::Appearance::System);
 }
@@ -211,6 +277,14 @@ void OnSidecarEvent(const std::string& name, const json& data) {
         ApplyStatus(data);
     } else if (name == "counts") {
         ApplyCounts(data);
+    } else if (name == "session") {
+        ConnectionsSession(data);
+    } else if (name == "trace") {
+        ConnectionsTrace(data);
+    } else if (name == "client") {
+        ClientEvent(data);
+    } else if (name == "store") {
+        MessagesStoreEvent(data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }
@@ -220,6 +294,10 @@ void Hello() {
     TheSidecar().Call("hello", json::object(), [](const json& result, const std::string& error) {
         if (error.empty() && result.is_object()) {
             g_state.version = JsonString(result, "version");
+            g_state.config = result.value("config", json::object());
+            g_state.draft = g_state.config;
+            g_state.defaults = result.value("defaults", json::object());
+            g_state.quirks = result.value("quirks", json::array());
             ApplyPreferences(result.value("preferences", json::object()));
             ApplyStatus(result.value("status", json::object()));
             ApplyCounts(result.value("counts", json::object()));
@@ -235,11 +313,14 @@ void Failed(const std::wstring& why) {
     StateChanged();
 }
 
+// starts (or restarts) the server with the draft, which becomes the saved settings
 void StartServer() {
     g_state.server = ServerState::Starting;
     StateChanged();
-    TheSidecar().Call("start", json::object(), [](const json& result, const std::string& error) {
+    json config = g_state.draft;
+    TheSidecar().Call("start", {{"config", config}}, [config](const json& result, const std::string& error) {
         if (error.empty()) {
+            g_state.config = config;
             ApplyStatus(result);
         } else {
             Failed(Widen(error));
@@ -294,15 +375,6 @@ std::optional<gen::Command> Resolve(gen::Command command) {
     return std::nullopt;
 }
 
-// `text` with each {name} of `values` filled in
-std::wstring Words(std::wstring text, std::initializer_list<std::pair<const wchar_t*, std::wstring>> values) {
-    for (const auto& [name, value] : values) {
-        for (size_t at; (at = text.find(name)) != std::wstring::npos;) {
-            text.replace(at, wcslen(name), value);
-        }
-    }
-    return text;
-}
 
 // a question with the button of its action and the one that declines it (Cancel, Later), true for the action
 bool Ask(HWND owner, const wchar_t* title, const std::wstring& text, const wchar_t* action, const wchar_t* decline, PCWSTR icon) {
@@ -408,6 +480,24 @@ void Run(gen::Command command) {
         case gen::Command::MessagesAsSent:
             SetPreferences({{"messagesAsSent", !g_state.preferences.value("messagesAsSent", false)}});
             break;
+        case gen::Command::ReadingPaneRight:
+        case gen::Command::ReadingPaneBottom:
+        case gen::Command::ReadingPaneOff:
+            SetPreferences({{"readingPane", Info(command).checkValue}});
+            break;
+        case gen::Command::ShowFolders:
+            SetPreferences({{"showFolders", !g_state.preferences.value("showFolders", true)}});
+            break;
+        case gen::Command::FocusMessage:
+            // Messages opens the selected message in focus mode
+            ShowSectionOnce(gen::Section::Messages);
+            MessagesFocus();
+            break;
+        case gen::Command::ShowStructure:
+        case gen::Command::ShowSource:
+            ShowSectionOnce(gen::Section::Messages);
+            MessagesShow(command == gen::Command::ShowSource);
+            break;
         case gen::Command::CheckUpdates:
             CheckForUpdates(g_main);
             break;
@@ -433,6 +523,9 @@ UINT VirtualKey(const gen::Key& key) {
     }
     if (name == "comma") {
         return VK_OEM_COMMA;
+    }
+    if (name == "Enter") {
+        return VK_RETURN;
     }
     if (name.size() > 1 && name[0] == 'F') {
         return VK_F1 + static_cast<UINT>(std::stoi(name.substr(1))) - 1;
@@ -585,7 +678,9 @@ HACCEL BuildKeys() {
 void NextPane() {
     HWND focus = GetFocus();
     bool inSection = focus == g_section.hwnd() || IsChild(g_section.hwnd(), focus);
-    SetFocus(inSection ? g_sidebar.list() : g_section.hwnd());
+    // into the section: its first control, not its window (the title)
+    HWND first = inSection ? nullptr : GetNextDlgTabItem(g_section.hwnd(), nullptr, FALSE);
+    SetFocus(inSection ? g_sidebar.list() : first && IsChild(g_section.hwnd(), first) ? first : g_section.hwnd());
     SendMessageW(g_main, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
 }
 
@@ -629,6 +724,11 @@ void OnCreate(HWND hwnd) {
     g_dpi = GetDpiForWindow(hwnd);
     MakeFonts();
     g_sidebar.onSelect = [](gen::Section section) { g_section.Show(section); };
+    // the rail's menu button: the pane opens over the narrow window's content width, and folds again
+    g_sidebar.onMenu = [] {
+        g_paneOpened = !g_paneOpened;
+        Layout();
+    };
     g_sidebar.onServer = [] { Run(g_state.server == ServerState::Running ? gen::Command::StopServer : gen::Command::StartServer); };
     g_sidebar.Create(hwnd);
     g_section.Create(hwnd);
@@ -665,6 +765,10 @@ void OnDpiChanged(HWND hwnd, UINT dpi, const RECT& suggested) {
 }
 
 LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    // the folders' flyout has the keyboard: the window it belongs to still looks active
+    if (message == WM_NCACTIVATE && !wParam && MessagesFlyoutShown()) {
+        return DefWindowProcW(hwnd, message, TRUE, lParam);
+    }
     if (message == g_taskbarCreated && g_taskbarCreated) {
         TrayAdd(hwnd, SmallIcon(), TrayTip());
         return 0;
@@ -685,9 +789,9 @@ LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             OnDpiChanged(hwnd, HIWORD(wParam), *reinterpret_cast<RECT*>(lParam));
             return 0;
         case WM_GETMINMAXINFO: {
-            // the sidebar's rows fit without scrolling
+            // 720 by 500 at the least (the sidebar's rows scroll in a lower window)
             UINT dpi = GetDpiForWindow(hwnd);
-            RECT least = {0, 0, look::Scale(760, dpi), Sidebar::Height(dpi)};
+            RECT least = {0, 0, look::Scale(720, dpi), look::Scale(500, dpi)};
             AdjustWindowRectExForDpi(&least, WS_OVERLAPPEDWINDOW, TRUE, 0, dpi);
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
             info->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
@@ -831,6 +935,45 @@ int BadgeCount(const AppState& state, const char* badge) {
     return name == "openSessions" ? state.openSessions : name == "outboxUnread" ? state.outboxUnread : 0;
 }
 
+const AppState& TheState() {
+    return g_state;
+}
+
+void EditSetting(const std::string& key, const json& value) {
+    const json* now = JsonAt(g_state.draft, key);
+    if (now ? *now == value : value.is_null()) {
+        return;
+    }
+    JsonSet(g_state.draft, key, value);
+    StateChanged();
+}
+
+void DiscardChanges() {
+    g_state.draft = g_state.config;
+    StateChanged();
+}
+
+void SetOverviewAccount(const std::string& user) {
+    g_state.overviewAccount = user;
+    RefreshOverview();
+}
+
+void RunCommand(gen::Command command) {
+    Run(command);
+}
+
+void ReportError(const std::string& error) {
+    MessageBoxW(g_main, Widen(error).c_str(), gen::words::AppName, MB_ICONERROR);
+}
+
+HWND MainWindow() {
+    return g_main;
+}
+
+bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t* action) {
+    return Ask(g_main, title.c_str(), text, action, gen::words::Cancel, TD_WARNING_ICON);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // --data-dir <folder> keeps the settings and mailboxes there instead of %APPDATA%\ImapKitDesktop
     int argc = 0;
@@ -876,7 +1019,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     HWND hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kMainClass, gen::words::AppName, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, BuildMenu(), instance, nullptr);
     UINT dpi = GetDpiForWindow(hwnd);
-    RECT frame = {0, 0, look::Scale(1040, dpi), look::Scale(700, dpi)};
+    // 1280 by 800 where that is at most 85 percent of the screen's work area, else 1040 by 700
+    MONITORINFO screen = {sizeof(screen)};
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &screen);
+    int roomWidth = (screen.rcWork.right - screen.rcWork.left) * 85 / 100, roomHeight = (screen.rcWork.bottom - screen.rcWork.top) * 85 / 100;
+    bool large = look::Scale(1280, dpi) <= roomWidth && look::Scale(800, dpi) <= roomHeight;
+    RECT frame = {0, 0, look::Scale(large ? 1280 : 1040, dpi), look::Scale(large ? 800 : 700, dpi)};
     AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, TRUE, WS_EX_CONTROLPARENT, dpi);
     SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 

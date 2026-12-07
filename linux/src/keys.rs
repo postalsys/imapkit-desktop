@@ -11,11 +11,12 @@ pub fn accel(key: &Key) -> String {
     if key.shift {
         accel.push_str("<Shift>");
     }
-    // a letter by its lower case name (GDK's key name for R is r), the rest (period, comma, 1, F6) as it is
-    if key.name.len() == 1 {
-        accel.push_str(&key.name.to_lowercase());
-    } else {
-        accel.push_str(key.name);
+    // a letter by its lower case name (GDK's key name for R is r), Enter by GDK's name, the rest (period, comma, 1,
+    // F6) as it is
+    match key.name {
+        "Enter" => accel.push_str("Return"),
+        name if name.len() == 1 => accel.push_str(&name.to_lowercase()),
+        name => accel.push_str(name),
     }
     accel
 }
@@ -75,6 +76,7 @@ mod tests {
         assert_eq!(accel(&key("period", false)), "<Control>period");
         assert_eq!(accel(&key("1", false)), "<Control>1");
         assert_eq!(accel(&key("Z", true)), "<Control><Shift>z");
+        assert_eq!(accel(&key("Enter", true)), "<Control><Shift>Return");
         assert_eq!(
             accel(&Key {
                 primary: false,

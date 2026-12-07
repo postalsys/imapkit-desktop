@@ -75,23 +75,63 @@ impl Appearance {
     }
 }
 
-/// The app's preferences, kept by the sidecar apart from the settings (`setPreferences`, `hello`)
+/// Where Messages shows the open message: right of the list, under it, or only in focus mode
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadingPane {
+    #[default]
+    Right,
+    Bottom,
+    Off,
+}
+
+impl ReadingPane {
+    pub fn parse(value: &str) -> Option<ReadingPane> {
+        match value {
+            "right" => Some(ReadingPane::Right),
+            "bottom" => Some(ReadingPane::Bottom),
+            "off" => Some(ReadingPane::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReadingPane::Right => "right",
+            ReadingPane::Bottom => "bottom",
+            ReadingPane::Off => "off",
+        }
+    }
+}
+
+/// The app's preferences, kept by the sidecar apart from the settings (`setPreferences`, `hello`)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub appearance: Appearance,
     pub messages_as_sent: bool,
+    pub reading_pane: ReadingPane,
+    pub show_folders: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Preferences {
+        Preferences {
+            appearance: Appearance::default(),
+            messages_as_sent: false,
+            reading_pane: ReadingPane::default(),
+            show_folders: true,
+        }
+    }
 }
 
 impl Preferences {
-    /// Reads `{ appearance, messagesAsSent }`; what is missing or unknown keeps its default
+    /// Reads `{ appearance, messagesAsSent, readingPane, showFolders }`; what is missing or unknown keeps its default
     pub fn from_value(value: &Value) -> Preferences {
+        let text = |key: &str| value.get(key).and_then(Value::as_str);
         Preferences {
-            appearance: value
-                .get("appearance")
-                .and_then(Value::as_str)
-                .and_then(Appearance::parse)
-                .unwrap_or_default(),
+            appearance: text("appearance").and_then(Appearance::parse).unwrap_or_default(),
             messages_as_sent: value.get("messagesAsSent").and_then(Value::as_bool).unwrap_or(false),
+            reading_pane: text("readingPane").and_then(ReadingPane::parse).unwrap_or_default(),
+            show_folders: value.get("showFolders").and_then(Value::as_bool).unwrap_or(true),
         }
     }
 
@@ -100,6 +140,8 @@ impl Preferences {
         match preference {
             "appearance" => Some(self.appearance.as_str().to_string()),
             "messagesAsSent" => Some(self.messages_as_sent.to_string()),
+            "readingPane" => Some(self.reading_pane.as_str().to_string()),
+            "showFolders" => Some(self.show_folders.to_string()),
             _ => None,
         }
     }
@@ -134,9 +176,19 @@ pub struct AppState {
     pub server: ServerState,
     /// The line under the state, as the sidecar says it
     pub detail: String,
+    /// The last status of the sidecar, as it sent it
+    pub status: Value,
     pub preferences: Preferences,
     pub version: String,
     pub counts: Counts,
+    /// The saved settings, those the server runs with
+    pub config: Value,
+    /// The settings as the user changed them, applied with Restart (the restart bar)
+    pub draft: Value,
+    /// The default settings of the sidecar, for Restore defaults
+    pub defaults: Value,
+    /// The quirk presets of ImapKit, `[{ name, description }]`
+    pub quirks: Vec<Value>,
 }
 
 impl AppState {
@@ -145,6 +197,17 @@ impl AppState {
         self.version = hello.get("version").and_then(Value::as_str).unwrap_or("").to_string();
         self.preferences = Preferences::from_value(hello.get("preferences").unwrap_or(&Value::Null));
         self.counts = Counts::from_value(hello.get("counts").unwrap_or(&Value::Null));
+        self.config = hello
+            .get("config")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        self.draft = self.config.clone();
+        self.defaults = hello.get("defaults").cloned().unwrap_or(Value::Null);
+        self.quirks = hello
+            .get("quirks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         if let Some(status) = hello.get("status") {
             self.apply_status(status);
         }
@@ -158,7 +221,58 @@ impl AppState {
         if let Some(detail) = status.get("detail").and_then(Value::as_str) {
             self.detail = detail.to_string();
         }
+        self.status = status.clone();
     }
+
+    /// Whether the draft differs from the saved settings
+    pub fn changed(&self) -> bool {
+        self.draft != self.config
+    }
+
+    /// A setting of the draft by its dotted key path, None when it is missing or null
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        value_at(&self.draft, key)
+    }
+
+    /// A list of the draft (users, smtp.rejectRecipients ...), empty when there is none
+    pub fn items(&self, key: &str) -> Vec<Value> {
+        self.value(key).and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) {
+        set_at(&mut self.draft, key, value);
+    }
+}
+
+/// The value at a dotted path, `limits.appendLimit`; None when it is missing or null
+pub fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let found = path.split('.').try_fold(root, |value, part| value.get(part))?;
+    (!found.is_null()).then_some(found)
+}
+
+/// Sets the value at a dotted path, making the levels on the way (null for no value)
+pub fn set_at(root: &mut Value, path: &str, value: Value) {
+    let mut current = root;
+    let mut parts = path.split('.').peekable();
+    while let Some(part) = parts.next() {
+        if !current.is_object() {
+            *current = Value::Object(Default::default());
+        }
+        let object = current.as_object_mut().expect("an object");
+        if parts.peek().is_none() {
+            object.insert(part.to_string(), value);
+            return;
+        }
+        current = object.entry(part).or_insert(Value::Null);
+    }
+}
+
+/// A whole number from min to max, None for anything else
+pub fn parse_number(text: &str, min: i64, max: i64) -> Option<i64> {
+    text.trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|value| (min..=max).contains(value))
 }
 
 /// The number after a section in the sidebar, nothing for zero
@@ -177,9 +291,14 @@ mod tests {
             Preferences::from_value(&json!({ "appearance": "dark", "messagesAsSent": true })),
             Preferences {
                 appearance: Appearance::Dark,
-                messages_as_sent: true
+                messages_as_sent: true,
+                ..Preferences::default()
             }
         );
+        let layout = Preferences::from_value(&json!({ "readingPane": "bottom", "showFolders": false }));
+        assert_eq!((layout.reading_pane, layout.show_folders), (ReadingPane::Bottom, false));
+        assert_eq!(layout.text("readingPane").as_deref(), Some("bottom"));
+        assert!(Preferences::default().show_folders);
         assert_eq!(
             Preferences::from_value(&json!({ "appearance": "purple" })),
             Preferences::default()
@@ -222,6 +341,29 @@ mod tests {
         // an unknown state changes nothing
         state.apply_status(&json!({ "state": "sleeping" }));
         assert_eq!(state.server, ServerState::Failed);
+    }
+
+    #[test]
+    fn settings_by_their_key_paths() {
+        let mut state = AppState::default();
+        state.hello(&json!({ "config": { "imapPort": 1143, "limits": { "appendLimit": null } } }));
+        assert!(!state.changed());
+        assert_eq!(state.value("imapPort"), Some(&json!(1143)));
+        assert_eq!(state.value("limits.appendLimit"), None);
+        assert_eq!(state.value("missing.deeper"), None);
+        state.set("limits.appendLimit", json!(1000));
+        state.set("smtp.maxSize", json!(5));
+        assert!(state.changed());
+        assert_eq!(state.value("limits.appendLimit"), Some(&json!(1000)));
+        assert_eq!(state.draft["smtp"], json!({ "maxSize": 5 }));
+        assert!(state.items("users").is_empty());
+        state.set("users", json!([{ "username": "a" }]));
+        assert_eq!(state.items("users").len(), 1);
+        state.draft = state.config.clone();
+        assert!(!state.changed());
+        assert_eq!(parse_number(" 25 ", 1, 65535), Some(25));
+        assert_eq!(parse_number("0", 1, 65535), None);
+        assert_eq!(parse_number("x", 1, 65535), None);
     }
 
     #[test]

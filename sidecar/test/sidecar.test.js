@@ -28,6 +28,9 @@ describe('sidecar', () => {
     it('starts IMAP, IMAPS and SMTP', async () => {
         const hello = await sidecar.call('hello');
         assert.strictEqual(hello.status.running, false);
+        assert.strictEqual(hello.previewRules.blocked.length, 3);
+        assert.strictEqual(hello.previewRules.remoteImages.length, 4);
+        assert.strictEqual(hello.plugins, undefined);
         const status = await sidecar.call('start', { config: Object.assign({ host: '127.0.0.1' }, ports) });
         assert.deepStrictEqual(
             status,
@@ -41,7 +44,10 @@ describe('sidecar', () => {
         await transport.sendMail({ from: 'alice@example.com', to: 'bob@example.com', subject: 'Hello over SMTP', text: 'Hi Bob!' });
         await sidecar.waitFor(event => event.event === 'store' && event.data.type === 'append');
         const smtpOpen = await sidecar.waitFor(event => event.event === 'session' && event.data.kind === 'smtp' && event.data.type === 'open');
-        await sidecar.waitFor(event => event.event === 'trace' && event.data.id === smtpOpen.data.id && /^MAIL FROM/.test(event.data.text));
+        const trace = await sidecar.waitFor(event => event.event === 'trace' && event.data.id === smtpOpen.data.id && /^MAIL FROM/.test(event.data.text));
+        // the shells name a session by its title: SMTP 1 for smtp-1
+        assert.strictEqual(smtpOpen.data.title, 'SMTP ' + smtpOpen.data.number);
+        assert.strictEqual(trace.data.title, smtpOpen.data.title);
         // the client upgraded with STARTTLS
         await sidecar.waitFor(event => event.event === 'session' && event.data.id === smtpOpen.data.id && event.data.type === 'update' && event.data.secure);
 
@@ -71,6 +77,7 @@ describe('sidecar', () => {
         const login = await sidecar.waitFor(event => event.event === 'session' && event.data.kind === 'imap' && event.data.type === 'login');
         assert.strictEqual(login.data.secure, true);
         assert.strictEqual(login.data.user, 'testuser');
+        assert.strictEqual(login.data.title, 'IMAP ' + login.data.number);
         await sidecar.waitFor(event => event.event === 'trace' && event.data.id === login.data.id && /STATUS INBOX/.test(event.data.text));
         await sidecar.waitFor(event => event.event === 'session' && event.data.id === login.data.id && event.data.type === 'close');
     });
@@ -103,6 +110,16 @@ describe('sidecar', () => {
         const parsed = await sidecar.call('message', { path: '\\Outbox', uid: sent.uid });
         assert.deepStrictEqual(parsed.envelope, { from: 'me@example.com', to: ['you@example.com', 'hidden@example.com'] });
         assert.strictEqual(parsed.user, 'testuser');
+        assert.deepStrictEqual(parsed.details, [
+            { label: 'MAIL FROM', value: 'me@example.com' },
+            { label: 'RCPT TO', value: 'you@example.com, hidden@example.com' },
+            { label: 'Logged in as', value: 'testuser' }
+        ]);
+        assert.strictEqual(sent.emlName, 'Sent by a client.eml');
+        // the Structure view of a message that is in no mailbox
+        const outboxStructure = await sidecar.call('messageStructure', { path: '\\Outbox', uid: sent.uid });
+        assert.strictEqual(outboxStructure.structure.type, 'text/plain');
+        assert.ok(outboxStructure.headers.some(field => field.name === 'Subject' && field.value === 'Sent by a client'));
         // opening it marks it read, like in a mailbox
         await sidecar.call('message', { path: '\\Outbox', uid: sent.uid, markSeen: true });
         assert.deepStrictEqual(await sidecar.call('outboxStatus'), { messages: 1, unseen: 0 });

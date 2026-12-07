@@ -14,6 +14,8 @@ repository = "https://github.com/postalsys/imapkit-desktop"
 # GTK 4.18 and libadwaita 1.7 are what Debian 13 has, the oldest system the app supports
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+# the message previews, WebKitGTK 6 (Debian 13 has 2.48 and newer)
+webkit = { package = "webkit6", version = "0.6" }
 # the sidecar's lines from its reader thread to the window thread, and a request's answer to the code waiting for it
 async-channel = "2"
 serde_json = "1"

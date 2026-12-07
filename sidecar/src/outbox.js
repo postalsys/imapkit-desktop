@@ -7,6 +7,26 @@ import { EventEmitter } from 'node:events';
 // the path the GUI uses for the Outbox in the methods that take a mailbox path; not a valid IMAP mailbox name
 export const OUTBOX = '\\Outbox';
 
+/**
+ * The SMTP envelope of an Outbox message as the reading pane lists it, under To, Cc and Date: MAIL FROM and RCPT
+ * TO, where the recipients of a Bcc are the only trace of them, and the user that logged in
+ *
+ * @param {Object} envelope `{ from, to: [] }` of the SMTP transaction
+ * @param {String|null} user The user name the client logged in with
+ * @return {Array} `[{ label, value }]`
+ */
+export function envelopeDetails(envelope, user) {
+    const to = (envelope && envelope.to) || [];
+    const details = [
+        { label: 'MAIL FROM', value: (envelope && envelope.from) || '<>' },
+        { label: 'RCPT TO', value: to.length ? to.join(', ') : 'none' }
+    ];
+    if (user) {
+        details.push({ label: 'Logged in as', value: user });
+    }
+    return details;
+}
+
 export class Outbox extends EventEmitter {
     /**
      * @param {Array} [saved] Messages of toJSON(), to continue where the last run stopped

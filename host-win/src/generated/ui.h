@@ -7,9 +7,10 @@ namespace gen {
 
 enum class Group { Server, Activity, Tools };
 enum class Section { Overview, Accounts, Extensions, Limits, Faults, Smtp, Oauth, Rest, Connections, Messages, Client };
-enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, CheckUpdates, ThirdPartyNotices, About };
+enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, ShowStructure, ShowSource, CheckUpdates, ThirdPartyNotices, About };
 enum class Menu { None, File, View, Help, App };
 enum class RowKind { Toggle, Port, OptionalPort, Number, Text, Choice };
+enum class SortKey { Date, Sender, Subject, Size, Flagged, Unread };
 
 struct Key {
     bool primary;
@@ -43,6 +44,14 @@ struct CommandInfo {
     Key key;
 };
 
+struct SortInfo {
+    SortKey id;
+    const char* name;
+    const wchar_t* label;
+    const char* accessKey;
+    bool ascending;
+};
+
 struct Choice {
     const char* value;
     const wchar_t* label;
@@ -58,6 +67,7 @@ struct Row {
     long long max;
     long long defaultValue;
     bool nullable;
+    const wchar_t* empty;
     bool secret;
     const char* enabledBy;
     const Choice* choices;
@@ -89,7 +99,7 @@ inline constexpr SectionInfo kSections[] = {
     {Section::Limits, "limits", Group::Server, L"Limits & ID", L"How far the server lets a client go, and what it says about itself.", "gauge", {false, false, nullptr}, nullptr},
     {Section::Faults, "faults", Group::Server, L"Faults", L"Make the server misbehave on purpose, to test how a client copes.", "bug", {false, false, nullptr}, nullptr},
     {Section::Smtp, "smtp", Group::Server, L"SMTP", L"Rules of the SMTP server, to test how a client handles refused mail.", "mail_arrow_up", {false, false, nullptr}, nullptr},
-    {Section::Oauth, "oauth", Group::Server, L"OAuth", L"A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with its tokens.", "key", {false, false, nullptr}, nullptr},
+    {Section::Oauth, "oauth", Group::Server, L"OAuth", L"A test OAuth 2.0 and OpenID Connect provider: clients sign in through the browser and log in with their tokens.", "key", {false, false, nullptr}, nullptr},
     {Section::Rest, "rest", Group::Server, L"REST API", L"Control the server from tests: add messages, disconnect sessions and follow events while a client runs.", "code", {false, false, nullptr}, nullptr},
     {Section::Connections, "connections", Group::Activity, L"Connections", L"The IMAP and SMTP sessions and everything they send.", "plug_connected", {true, false, "2"}, "openSessions"},
     {Section::Messages, "messages", Group::Activity, L"Messages", L"The mailboxes of the test accounts, and the Outbox of mail clients sent.", "mail", {true, false, "3"}, "outboxUnread"},
@@ -107,41 +117,73 @@ inline constexpr CommandInfo kCommands[] = {
     {Command::AppearanceLight, "appearance_light", L"Light", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "light", nullptr, {false, false, nullptr}},
     {Command::AppearanceDark, "appearance_dark", L"Dark", nullptr, "A", Menu::View, L"Appearance", false, "appearance", "dark", nullptr, {false, false, nullptr}},
     {Command::MessagesAsSent, "messages_as_sent", L"Show messages as sent", "M", nullptr, Menu::View, nullptr, true, "messagesAsSent", "true", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneRight, "reading_pane_right", L"Right", nullptr, "R", Menu::View, L"Reading pane", true, "readingPane", "right", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneBottom, "reading_pane_bottom", L"Bottom", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "bottom", nullptr, {false, false, nullptr}},
+    {Command::ReadingPaneOff, "reading_pane_off", L"Off", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "off", nullptr, {false, false, nullptr}},
+    {Command::ShowFolders, "show_folders", L"Show folders", nullptr, nullptr, Menu::View, nullptr, false, "showFolders", "true", nullptr, {false, false, nullptr}},
+    {Command::FocusMessage, "focus_message", L"Focus on message", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "Enter"}},
+    {Command::ShowStructure, "show_structure", L"Show structure", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "U"}},
+    {Command::ShowSource, "show_source", L"Show source", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "S"}},
     {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ThirdPartyNotices, "third_party_notices", L"Third-party notices", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::About, "about", L"About ImapKit Desktop", nullptr, nullptr, Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
 };
+inline constexpr SortInfo kSortKeys[] = {
+    {SortKey::Date, "date", L"Date", "D", false},
+    {SortKey::Sender, "sender", L"Sender", "S", true},
+    {SortKey::Subject, "subject", L"Subject", "U", true},
+    {SortKey::Size, "size", L"Size", "Z", false},
+    {SortKey::Flagged, "flagged", L"Flagged", "F", false},
+    {SortKey::Unread, "unread", L"Unread", "N", false},
+};
 inline constexpr Choice kList1[] = {{"127.0.0.1", L"This computer only"}, {"0.0.0.0", L"All network interfaces"}};
-inline constexpr Row kList2[] = {{"host", RowKind::Choice, L"Listen on", L"Other computers can connect only when the server listens on all network interfaces.", nullptr, 0, 0, 0, false, false, nullptr, kList1, 2, nullptr, 0}, {"imapPort", RowKind::Port, L"IMAP port", L"Plain IMAP that a client upgrades with STARTTLS.", nullptr, 0, 0, 1143, false, false, nullptr, nullptr, 0, nullptr, 0}, {"imapsPort", RowKind::OptionalPort, L"IMAPS port", L"IMAP with TLS from the first byte (SSL/TLS).", nullptr, 0, 0, 1993, false, false, nullptr, nullptr, 0, nullptr, 0}, {"smtpPort", RowKind::OptionalPort, L"SMTP port", L"Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts.", nullptr, 0, 0, 1025, false, false, nullptr, nullptr, 0, nullptr, 0}};
-inline constexpr RowGroup kList3[] = {{"status", "status", L"Status", nullptr, nullptr, 0}, {"listening", nullptr, L"Listening", nullptr, kList2, 4}, {"client_settings", "client_settings", L"Email client settings", L"The certificate is self-signed for localhost, the email client has to accept it.", nullptr, 0}};
-inline constexpr RowGroup kList4[] = {{"accounts", "accounts", L"Test accounts", L"Incoming mail that names no account goes to the first one.", nullptr, 0}};
+inline constexpr Row kList2[] = {{"host", RowKind::Choice, L"Listen on", L"Other computers can connect only when the server listens on all network interfaces.", nullptr, 0, 0, 0, false, nullptr, false, nullptr, kList1, 2, nullptr, 0}, {"imapPort", RowKind::Port, L"IMAP port", L"Plain IMAP that a client upgrades with STARTTLS.", nullptr, 0, 0, 1143, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"imapsPort", RowKind::OptionalPort, L"IMAPS port", L"IMAP with TLS from the first byte (SSL/TLS).", nullptr, 0, 0, 1993, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"smtpPort", RowKind::OptionalPort, L"SMTP port", L"Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts.", nullptr, 0, 0, 1025, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}};
+inline constexpr RowGroup kList3[] = {{"client_settings", "client_settings", L"Email client settings", L"The certificate is self-signed for localhost, the email client has to accept it.", nullptr, 0}, {"listening", nullptr, L"Listening", nullptr, kList2, 4}};
+inline constexpr RowGroup kList4[] = {{"accounts", "accounts", L"Test accounts", nullptr, nullptr, 0}};
 inline constexpr RowGroup kList5[] = {{"extensions", "extensions", L"Extensions", nullptr, nullptr, 0}};
 inline constexpr const char* const kList6[] = {"APPENDLIMIT"};
 inline constexpr const char* const kList7[] = {"QUOTA"};
 inline constexpr const char* const kList8[] = {"QUOTA"};
 inline constexpr const char* const kList9[] = {"QUOTA"};
 inline constexpr const char* const kList10[] = {"MESSAGELIMIT", "SAVELIMIT"};
-inline constexpr Row kList11[] = {{"limits.appendLimit", RowKind::Number, L"Largest message", L"Needs APPENDLIMIT.", L"bytes", 0, 2147483647, 0, true, false, nullptr, nullptr, 0, kList6, 1}, {"limits.quotaStorage", RowKind::Number, L"Quota, storage", L"Needs QUOTA.", L"KB", 0, 2147483647, 0, true, false, nullptr, nullptr, 0, kList7, 1}, {"limits.quotaMessages", RowKind::Number, L"Quota, messages", L"Needs QUOTA.", L"messages", 0, 2147483647, 0, true, false, nullptr, nullptr, 0, kList8, 1}, {"limits.quotaSoft", RowKind::Toggle, L"Quota only warns", L"An untagged NO [OVERQUOTA], the command still succeeds.", nullptr, 0, 0, 0, false, false, nullptr, nullptr, 0, kList9, 1}, {"limits.messageLimit", RowKind::Number, L"Messages per command", L"Needs MESSAGELIMIT or SAVELIMIT, the default is 1000.", L"messages", 1, 2147483647, 0, true, false, nullptr, nullptr, 0, kList10, 2}, {"limits.maxLiteralSize", RowKind::Number, L"Largest literal", L"The default is 67108864.", L"bytes", 0, 2147483647, 0, true, false, nullptr, nullptr, 0, nullptr, 0}};
-inline constexpr Row kList12[] = {{"id.enabled", RowKind::Toggle, L"Answer with these values instead of ID NIL", nullptr, nullptr, 0, 0, 0, false, false, nullptr, nullptr, 0, nullptr, 0}, {"id.values.name", RowKind::Text, L"name", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.version", RowKind::Text, L"version", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.os", RowKind::Text, L"os", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.os-version", RowKind::Text, L"os-version", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.vendor", RowKind::Text, L"vendor", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.support-url", RowKind::Text, L"support-url", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.address", RowKind::Text, L"address", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.date", RowKind::Text, L"date", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.command", RowKind::Text, L"command", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.arguments", RowKind::Text, L"arguments", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.environment", RowKind::Text, L"environment", nullptr, nullptr, 0, 0, 0, false, false, "id.enabled", nullptr, 0, nullptr, 0}};
-inline constexpr RowGroup kList13[] = {{"limits", nullptr, L"Limits", L"Empty sets no limit. Going over one gets the error a real server sends.", kList11, 6}, {"id", nullptr, L"ID response", L"What the server answers to ID (RFC 2971). Empty fields are left out.", kList12, 12}};
+inline constexpr Row kList11[] = {{"limits.appendLimit", RowKind::Number, L"Largest message to append", L"Needs APPENDLIMIT.", L"bytes", 0, 2147483647, 0, true, nullptr, false, nullptr, nullptr, 0, kList6, 1}, {"limits.quotaStorage", RowKind::Number, L"Quota, storage", L"Needs QUOTA.", L"KB", 0, 2147483647, 0, true, nullptr, false, nullptr, nullptr, 0, kList7, 1}, {"limits.quotaMessages", RowKind::Number, L"Quota, messages", L"Needs QUOTA.", L"messages", 0, 2147483647, 0, true, nullptr, false, nullptr, nullptr, 0, kList8, 1}, {"limits.quotaSoft", RowKind::Toggle, L"Quota only warns", L"An untagged NO [OVERQUOTA], the command still succeeds.", nullptr, 0, 0, 0, false, nullptr, false, nullptr, nullptr, 0, kList9, 1}, {"limits.messageLimit", RowKind::Number, L"Messages per command", L"Needs MESSAGELIMIT or SAVELIMIT. Empty uses the default, 1000.", L"messages", 1, 2147483647, 0, true, L"1000", false, nullptr, nullptr, 0, kList10, 2}, {"limits.maxLiteralSize", RowKind::Number, L"Largest literal", L"Empty uses the default, 64 MB.", L"bytes", 0, 2147483647, 0, true, L"67108864", false, nullptr, nullptr, 0, nullptr, 0}};
+inline constexpr Row kList12[] = {{"id.enabled", RowKind::Toggle, L"Answer with these values instead of ID NIL", nullptr, nullptr, 0, 0, 0, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"id.values.name", RowKind::Text, L"name", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.version", RowKind::Text, L"version", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.os", RowKind::Text, L"os", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.os-version", RowKind::Text, L"os-version", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.vendor", RowKind::Text, L"vendor", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.support-url", RowKind::Text, L"support-url", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.address", RowKind::Text, L"address", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.date", RowKind::Text, L"date", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.command", RowKind::Text, L"command", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.arguments", RowKind::Text, L"arguments", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}, {"id.values.environment", RowKind::Text, L"environment", nullptr, nullptr, 0, 0, 0, false, nullptr, false, "id.enabled", nullptr, 0, nullptr, 0}};
+inline constexpr RowGroup kList13[] = {{"limits", nullptr, L"Limits", L"Going over a limit gets the error a real server sends.", kList11, 6}, {"id", nullptr, L"ID response", L"What the server answers to ID (RFC 2971). Empty fields are left out.", kList12, 12}};
 inline constexpr RowGroup kList14[] = {{"quirks", "quirks", L"Quirks of known servers", nullptr, nullptr, 0}, {"script", "script", L"Script rules", L"Rules that refuse or delay commands, cut responses short or drop connections.", nullptr, 0}};
-inline constexpr Row kList15[] = {{"smtp.requireAuth", RowKind::Toggle, L"Require a login to send mail", L"Mail without one gets 530, so no mail counts as incoming.", nullptr, 0, 0, 0, false, false, nullptr, nullptr, 0, nullptr, 0}, {"smtp.maxSize", RowKind::Number, L"Largest message", L"Advertised with SIZE, larger mail gets 552.", L"bytes", 0, 2147483647, 0, true, false, nullptr, nullptr, 0, nullptr, 0}};
+inline constexpr Row kList15[] = {{"smtp.requireAuth", RowKind::Toggle, L"Require a login to send mail", L"Mail sent without logging in is refused with 530.", nullptr, 0, 0, 0, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"smtp.maxSize", RowKind::Number, L"Largest message to send", L"Advertised with SIZE, larger mail gets 552.", L"bytes", 0, 2147483647, 0, true, nullptr, false, nullptr, nullptr, 0, nullptr, 0}};
 inline constexpr RowGroup kList16[] = {{"smtp", nullptr, L"Sending", nullptr, kList15, 2}, {"rejected", "rejected_recipients", L"Rejected recipients", L"RCPT TO for a matching address gets the reply code and text, * matches anything.", nullptr, 0}};
-inline constexpr Choice kList17[] = {{"prompt", L"Ask: show the consent page in the browser"}, {"approve", L"Always allow: redirect with a code right away"}, {"deny", L"Always deny: redirect with access_denied"}};
-inline constexpr Row kList18[] = {{"oauth.enabled", RowKind::Toggle, L"Enable the OAuth provider", L"Turns on the XOAUTH2 and OAUTHBEARER extensions too.", nullptr, 0, 0, 0, false, false, nullptr, nullptr, 0, nullptr, 0}, {"oauth.port", RowKind::Port, L"Port", nullptr, nullptr, 0, 0, 8085, false, false, "oauth.enabled", nullptr, 0, nullptr, 0}, {"oauth.consent", RowKind::Choice, L"Sign-ins", nullptr, nullptr, 0, 0, 0, false, false, "oauth.enabled", kList17, 3, nullptr, 0}, {"oauth.tokenLifetime", RowKind::Number, L"Access tokens last", L"A short time tests the refresh of a client.", L"seconds", 1, 31536000, 0, false, false, "oauth.enabled", nullptr, 0, nullptr, 0}, {"oauth.alwaysRefresh", RowKind::Toggle, L"Give a refresh token to every sign-in", L"Like Google. Otherwise only for the offline_access scope.", nullptr, 0, 0, 0, false, false, "oauth.enabled", nullptr, 0, nullptr, 0}};
+inline constexpr Choice kList17[] = {{"prompt", L"Ask on a consent page"}, {"approve", L"Always allow"}, {"deny", L"Always deny"}};
+inline constexpr Row kList18[] = {{"oauth.enabled", RowKind::Toggle, L"Enable the OAuth provider", L"Turns on the XOAUTH2 and OAUTHBEARER extensions too.", nullptr, 0, 0, 0, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"oauth.port", RowKind::Port, L"Port", nullptr, nullptr, 0, 0, 8085, false, nullptr, false, "oauth.enabled", nullptr, 0, nullptr, 0}, {"oauth.consent", RowKind::Choice, L"Sign-ins", L"Always allow redirects with a code right away, always deny with access_denied.", nullptr, 0, 0, 0, false, nullptr, false, "oauth.enabled", kList17, 3, nullptr, 0}, {"oauth.tokenLifetime", RowKind::Number, L"Access tokens last", L"Set it short to test how a client refreshes its token.", L"seconds", 1, 31536000, 0, false, nullptr, false, "oauth.enabled", nullptr, 0, nullptr, 0}, {"oauth.alwaysRefresh", RowKind::Toggle, L"Give a refresh token to every sign-in", L"Like Google. Otherwise only for the offline_access scope.", nullptr, 0, 0, 0, false, nullptr, false, "oauth.enabled", nullptr, 0, nullptr, 0}};
 inline constexpr RowGroup kList19[] = {{"provider", nullptr, L"Provider", nullptr, kList18, 5}, {"next_sign_in", "oauth_queue", L"Next sign-in", nullptr, nullptr, 0}, {"clients", "oauth_clients", L"Clients", L"Redirects go to loopback (127.0.0.1, localhost) on any port.", nullptr, 0}, {"tokens", "oauth_tokens", L"Issued tokens", nullptr, nullptr, 0}};
-inline constexpr Row kList20[] = {{"rest.enabled", RowKind::Toggle, L"Enable the REST API", nullptr, nullptr, 0, 0, 0, false, false, nullptr, nullptr, 0, nullptr, 0}, {"rest.port", RowKind::Port, L"Port", nullptr, nullptr, 0, 0, 8143, false, false, "rest.enabled", nullptr, 0, nullptr, 0}, {"rest.token", RowKind::Text, L"Token", L"Optional. Requests then need Authorization: Bearer with it.", nullptr, 0, 0, 0, false, true, "rest.enabled", nullptr, 0, nullptr, 0}};
-inline constexpr RowGroup kList21[] = {{"rest", nullptr, L"REST API", nullptr, kList20, 3}, {"rest_address", "rest_address", L"Address", nullptr, nullptr, 0}};
+inline constexpr Row kList20[] = {{"rest.enabled", RowKind::Toggle, L"Enable the REST API", nullptr, nullptr, 0, 0, 0, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"rest.port", RowKind::Port, L"Port", nullptr, nullptr, 0, 0, 8143, false, nullptr, false, "rest.enabled", nullptr, 0, nullptr, 0}, {"rest.token", RowKind::Text, L"Token", L"Optional. With a token, every request needs Authorization: Bearer <token>.", nullptr, 0, 0, 0, false, nullptr, true, "rest.enabled", nullptr, 0, nullptr, 0}};
+inline constexpr RowGroup kList21[] = {{"rest", nullptr, L"Server", nullptr, kList20, 3}, {"rest_address", "rest_address", L"Address", nullptr, nullptr, 0}, {"rest_reference", "rest_reference", L"Reference", nullptr, nullptr, 0}};
 inline constexpr Page kPages[] = {
-    {Section::Overview, kList3, 3},
+    {Section::Overview, kList3, 2},
     {Section::Accounts, kList4, 1},
     {Section::Extensions, kList5, 1},
     {Section::Limits, kList13, 2},
     {Section::Faults, kList14, 2},
     {Section::Smtp, kList16, 2},
     {Section::Oauth, kList19, 4},
-    {Section::Rest, kList21, 2},
+    {Section::Rest, kList21, 3},
 };
+
+namespace messages_layout {
+inline constexpr int kWideFrom = 1000;
+inline constexpr int kMiddleFrom = 700;
+inline constexpr int kHysteresis = 16;
+inline constexpr int kFoldersWidth = 200;
+inline constexpr int kFoldersMin = 160;
+inline constexpr int kFoldersMax = 280;
+inline constexpr int kListWidth = 320;
+inline constexpr int kListMin = 260;
+inline constexpr int kListMax = 480;
+inline constexpr int kMiddleListWidth = 300;
+inline constexpr int kReaderMin = 420;
+inline constexpr int kPickerMaxHeight = 520;
+inline constexpr int kBottomListPercent = 50;
+inline constexpr int kBottomReaderMin = 240;
+}  // namespace messages_layout
 
 namespace words {
 inline constexpr const wchar_t* AppName = L"ImapKit Desktop";
@@ -167,7 +209,21 @@ inline constexpr const wchar_t* AppearanceLight = L"Light";
 inline constexpr const wchar_t* AppearanceDark = L"Dark";
 inline constexpr const wchar_t* Search = L"Search";
 inline constexpr const wchar_t* NoLimit = L"No limit";
-inline constexpr const wchar_t* ComingSoon = L"This section is being built.";
+inline constexpr const wchar_t* DefaultAccount = L"receives mail that names no account";
+inline constexpr const wchar_t* LastAccount = L"At least one account is required.";
+inline constexpr const wchar_t* OauthQueueOff = L"Turn on the OAuth provider and restart the server to queue outcomes.";
+inline constexpr const wchar_t* ScriptEmpty = L"No script rules. Load a JSON file to add some.";
+inline constexpr const wchar_t* RuleReference = L"Rule reference";
+inline constexpr const wchar_t* RuleReferenceUrl = L"https://imapkit.com/docs/faults/scripted-faults";
+inline constexpr const wchar_t* ApiReference = L"API reference";
+inline constexpr const wchar_t* ApiReferenceUrl = L"https://imapkit.com/docs/rest-api/endpoints";
+inline constexpr const wchar_t* OpenapiDocument = L"OpenAPI document";
+inline constexpr const wchar_t* ClientEmpty = L"Choose a preset and connect, then type commands below.";
+inline constexpr const wchar_t* AfterRestart = L"After restart: {value}";
+inline constexpr const wchar_t* AfterRestartGroup = L"After the restart";
+inline constexpr const wchar_t* OpenapiOff = L"Turn on the REST API and restart the server to open it.";
+inline constexpr const wchar_t* AccountExists = L"An account named {name} already exists.";
+inline constexpr const wchar_t* ClientTls = L"SSL/TLS";
 inline constexpr const wchar_t* About = L"A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
 inline constexpr const wchar_t* MessagesAsSentNote = L"Messages keep their own colors in dark mode.";
 inline constexpr const wchar_t* ImportTitle = L"Import mailboxes?";
@@ -182,6 +238,34 @@ inline constexpr const wchar_t* UpdateLatest = L"ImapKit Desktop {current} is th
 inline constexpr const wchar_t* UpdateFailed = L"Could not check for updates: {error}";
 inline constexpr const wchar_t* Download = L"Download";
 inline constexpr const wchar_t* Later = L"Later";
+inline constexpr const wchar_t* UserNameSpaces = L"A user name has no spaces, like alice@example.com.";
+inline constexpr const wchar_t* UserNameMissing = L"Enter a user name, like alice@example.com.";
+inline constexpr const wchar_t* PasswordMissing = L"The account needs a password.";
+inline constexpr const wchar_t* AddressMissing = L"Enter an address, * matches anything.";
+inline constexpr const wchar_t* ReplyCode = L"The reply code is a 4xx or 5xx code.";
+inline constexpr const wchar_t* ClientIdMissing = L"Enter the client ID of your app.";
+inline constexpr const wchar_t* ClientExists = L"There is already a client {id}.";
+inline constexpr const wchar_t* TokensEmpty = L"No tokens yet. They show up here when a client signs in.";
+inline constexpr const wchar_t* RestAddressOff = L"Turn on the REST API and restart the server to get its address.";
+inline constexpr const wchar_t* NoSubject = L"(no subject)";
+inline constexpr const wchar_t* MessagesEmpty = L"No messages. Drop .eml files here to import them.";
+inline constexpr const wchar_t* OutboxEmpty = L"No mail sent yet. Mail that clients send after logging in shows here.";
+inline constexpr const wchar_t* EmptyOutboxTitle = L"Empty the Outbox?";
+inline constexpr const wchar_t* EmptyOutboxText = L"Every message mail clients sent is deleted.";
+inline constexpr const wchar_t* EmptyOutboxAction = L"Empty Outbox";
+inline constexpr const wchar_t* DeleteFolderTitle = L"Delete the folder \u201c{name}\u201d?";
+inline constexpr const wchar_t* DeleteFolderText = L"Every message in it is deleted too. Clients that have it open are told it went away.";
+inline constexpr const wchar_t* DeleteAction = L"Delete";
+inline constexpr const wchar_t* CopyBodystructure = L"Copy BODYSTRUCTURE";
+inline constexpr const wchar_t* SaveEml = L"Save as .eml";
+inline constexpr const wchar_t* NoMessageSelected = L"No message selected";
+inline constexpr const wchar_t* ShowStructure = L"Show structure";
+inline constexpr const wchar_t* ShowSource = L"Show source";
+inline constexpr const wchar_t* ViewMessage = L"Message";
+inline constexpr const wchar_t* ViewStructure = L"Structure";
+inline constexpr const wchar_t* ViewSource = L"Source";
+inline constexpr const wchar_t* SortBy = L"Sort by {key}";
+inline constexpr const wchar_t* ComposeNote = L"The message is added to the folder as it is, nothing is sent.";
 }  // namespace words
 
 }  // namespace gen
