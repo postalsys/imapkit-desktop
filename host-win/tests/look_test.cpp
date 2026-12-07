@@ -52,6 +52,10 @@ void Mode(bool dark) {
     Check(fill::Button(dark) != fill::ButtonHot(dark) && fill::ButtonHot(dark) != fill::ButtonPressed(dark),
           dark ? "dark: a button's states differ" : "a button's states differ");
 
+    // Start, the accent button: its words read on the accent at rest, under the mouse (90 percent) and pressed (85)
+    for (int alpha : {0xFF, 0xE6, 0xD9}) {
+        Check(Contrast(TextOnAccent(dark), Over(Argb(alpha, accent), mica)) >= 4.5, dark ? "dark: words on the accent button" : "words on the accent button");
+    }
     // the state's dot shows on Mica (3 to 1), and each state has its own color
     Status states[] = {Status::Running, Status::Starting, Status::Failed, Status::Stopped};
     for (Status state : states) {

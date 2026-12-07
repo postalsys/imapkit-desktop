@@ -15,7 +15,7 @@ constexpr int kStatusHeight = 64;
 constexpr int kHeaderHeight = 32;
 constexpr int kRowHeight = 34;
 constexpr int kIconSize = 16;
-constexpr int kButtonHeight = 28;
+constexpr int kButtonHeight = 32;
 // the button's window is this much larger on every side than the button, for the focus ring around it
 constexpr int kRingSpace = 3;
 
@@ -112,27 +112,26 @@ void Sidebar::LayoutStatus() {
     ReleaseDC(button_, dc);
     int buttonWidth = std::max(Px(64), words + Px(28));
     int buttonHeight = Px(kButtonHeight);
-    int buttonLeft = width - Px(12) - buttonWidth;
+    // its right edge where the selection of the rows under it ends
+    int buttonLeft = width - Px(4) - buttonWidth;
     int band = Px(kStatusHeight);
     int ring = Px(kRingSpace);
     MoveWindow(button_, buttonLeft - ring, (band - buttonHeight) / 2 - ring, buttonWidth + 2 * ring, buttonHeight + 2 * ring, TRUE);
 
-    // the dot and the state on one line, where IMAP listens under it; the state alone in the middle of the band
-    bool detail = GetWindowTextLengthW(detail_) > 0;
+    // the dot and the state on one line, where IMAP listens (or that nothing does) under it, in every state the same
     int lineHeight = Px(20);
     int left = Px(16);
-    int stateTop = detail ? Px(12) : (band - lineHeight) / 2;
+    int stateTop = (band - lineHeight - Px(18)) / 2;
     MoveWindow(state_, left, stateTop, buttonLeft - Px(8) - left, lineHeight, TRUE);
     int textLeft = left + Px(18);
     MoveWindow(detail_, textLeft, stateTop + lineHeight, buttonLeft - Px(8) - textLeft, Px(18), TRUE);
-    ShowWindow(detail_, detail ? SW_SHOWNA : SW_HIDE);
 }
 
 void Sidebar::Update(const AppState& state) {
     bool changed = state.server != server_;
     server_ = state.server;
     SetWindowTextW(state_, StateLabel(state.server));
-    std::wstring detail;
+    std::wstring detail = gen::words::StateNotListening;
     if (state.server == ServerState::Failed) {
         detail = state.error;
     } else if (state.server == ServerState::Running) {
@@ -293,7 +292,7 @@ void Sidebar::DrawRow(const DRAWITEMSTRUCT& item) {
         words.right -= look::TextWidth(canvas.dc(), fonts_.text, number) + Px(8);
     }
     canvas.Text(gen::kSections[row.index].title, words, ink, fonts_.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && !listPointer_) {
         // around the row, so its tint and the accent's bar stay as they are
         RECT ring = pill;
         InflateRect(&ring, Px(2), Px(2));
@@ -324,17 +323,30 @@ void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
     InflateRect(&rect, -Px(kRingSpace), -Px(kRingSpace));
     bool disabled = (item.itemState & ODS_DISABLED) != 0;
     bool pressed = (item.itemState & ODS_SELECTED) != 0;
+    bool hot = buttonHot_ && !disabled;
     int radius = Px(4);
-    uint32_t face = pressed ? look::fill::ButtonPressed(dark) : (buttonHot_ && !disabled) ? look::fill::ButtonHot(dark) : look::fill::Button(dark);
-    canvas.Fill(rect, face, radius);
-    // WinUI's control edge: a faint line around, a stronger one at the bottom in light
-    canvas.Stroke(rect, dark ? look::Argb(0x12, RGB(0xFF, 0xFF, 0xFF)) : look::Argb(0x0F, RGB(0, 0, 0)), radius);
-    if (!dark && !pressed) {
-        canvas.BottomEdge(rect, look::fill::ButtonEdge(dark), radius);
+    COLORREF ink;
+    if (server_ != ServerState::Running) {
+        // Start is what to do while the server does not listen: WinUI's accent button
+        COLORREF accent = disabled ? look::Color(look::Role::GrayText) : look::Color(look::Role::Accent);
+        canvas.Fill(rect, look::Argb(pressed ? 0xD9 : hot ? 0xE6 : 0xFF, accent), radius);
+        canvas.Stroke(rect, dark ? look::Argb(0x14, RGB(0, 0, 0)) : look::Argb(0x14, RGB(0xFF, 0xFF, 0xFF)), radius);
+        if (!pressed) {
+            canvas.BottomEdge(rect, look::Argb(0x66, RGB(0, 0, 0)), radius);
+        }
+        ink = look::TextOnAccent(dark);
+    } else {
+        uint32_t face = pressed ? look::fill::ButtonPressed(dark) : hot ? look::fill::ButtonHot(dark) : look::fill::Button(dark);
+        canvas.Fill(rect, face, radius);
+        // WinUI's control edge: a faint line around, a stronger one at the bottom in light
+        canvas.Stroke(rect, dark ? look::Argb(0x12, RGB(0xFF, 0xFF, 0xFF)) : look::Argb(0x0F, RGB(0, 0, 0)), radius);
+        if (!dark && !pressed) {
+            canvas.BottomEdge(rect, look::fill::ButtonEdge(dark), radius);
+        }
+        ink = look::Color(disabled || pressed ? look::Role::GrayText : look::Role::Text);
     }
-    COLORREF ink = look::Color(disabled || pressed ? look::Role::GrayText : look::Role::Text);
     canvas.Text(GetWindowString(item.hwndItem), rect, ink, fonts_.text, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && Keyboard(item.hwndItem)) {
+    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT) && Keyboard(item.hwndItem) && !buttonPointer_) {
         FocusRing(canvas, item.rcItem, radius + Px(kRingSpace));
     }
 }
@@ -368,6 +380,16 @@ LRESULT CALLBACK Sidebar::ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
             invalidate(sidebar->hot_);
             sidebar->hot_ = -1;
             break;
+        case WM_LBUTTONDOWN:
+        case WM_KEYDOWN:
+        case WM_SETFOCUS:
+            // the focus ring only while the keyboard moved the focus, as Fluent's focus visuals
+            if (bool pointer = message == WM_LBUTTONDOWN || (message == WM_SETFOCUS && GetKeyState(VK_LBUTTON) < 0);
+                pointer != sidebar->listPointer_) {
+                sidebar->listPointer_ = pointer;
+                invalidate(static_cast<int>(SendMessageW(hwnd, LB_GETCURSEL, 0, 0)));
+            }
+            break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(hwnd, ListProc, 0);
             break;
@@ -388,6 +410,12 @@ LRESULT CALLBACK Sidebar::ButtonProc(HWND hwnd, UINT message, WPARAM wParam, LPA
             break;
         case WM_MOUSELEAVE:
             sidebar->buttonHot_ = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+            break;
+        case WM_LBUTTONDOWN:
+        case WM_KEYDOWN:
+        case WM_SETFOCUS:
+            sidebar->buttonPointer_ = message == WM_LBUTTONDOWN || (message == WM_SETFOCUS && GetKeyState(VK_LBUTTON) < 0);
             InvalidateRect(hwnd, nullptr, FALSE);
             break;
         case WM_NCDESTROY:

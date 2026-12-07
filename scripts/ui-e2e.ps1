@@ -166,7 +166,7 @@ function MenuItems([IntPtr]$menu) {
         $text = New-Object System.Text.StringBuilder 256
         [void][Native.Win]::GetMenuString($menu, [uint32]$_, $text, 256, 0x400)
         $state = [Native.Win]::GetMenuState($menu, [uint32]$_, 0x400)
-        [pscustomobject]@{ Text = ($text.ToString() -split "`t")[0].Replace('&', ''); Checked = ($state -band 0x8) -ne 0; Grayed = ($state -band 0x3) -ne 0 }
+        [pscustomobject]@{ Raw = $text.ToString(); Text = ($text.ToString() -split "`t")[0].Replace('&', ''); Checked = ($state -band 0x8) -ne 0; Grayed = ($state -band 0x3) -ne 0 }
     })
 }
 # the mouse off the sidebar and its button, onto the section, so no row is drawn as under the mouse
@@ -240,6 +240,12 @@ foreach ($appearance in 'light', 'dark') {
         $names = [Native.Win]::AccessibleNames($list)
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq 'Running' })) "the sidebar says Running ($(StateText))"
+        # a client logged in for the whole pass, the count after Connections
+        $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $imap
+        $stream = $client.GetStream()
+        $login = [System.Text.Encoding]::ASCII.GetBytes("a LOGIN testuser testpass`r`n")
+        $stream.Write($login, 0, $login.Length)
+        Start-Sleep -Milliseconds 500
 
         foreach ($section in $sections) {
             if (-not (ClickRow $section.Title)) {
@@ -269,16 +275,36 @@ foreach ($appearance in 'light', 'dark') {
         [void](Shot "win-$appearance-menu-file" -Keep)
         [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
         # View > Appearance with the appearance of the pass checked
+        # (Alt+V, then A for Appearance)
+        $view = [Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 1)
         [Native.Win]::Press(0x56, 0x12)
         Start-Sleep -Milliseconds 300
-        [Native.Win]::Press(0x27, 0)
+        $items = @(MenuItems $view)
+        $words = @($items | ForEach-Object { $_.Raw })
+        Check (($words[0..3] -join '|') -eq "&Overview`tCtrl+1|&Connections`tCtrl+2|M&essages`tCtrl+3|C&lient`tCtrl+4") "View has the sections with their keys ($($words[0..3] -join ', '))"
+        Check (($words -contains '&Appearance') -and ($words -contains 'Show &messages as sent')) "View has the access keys A and M ($($words -join ', '))"
+        [Native.Win]::Press(0x41, 0)
         Start-Sleep -Milliseconds 500
-        $view = [Native.Win]::GetSubMenu([Native.Win]::GetMenu($script:main), 1)
-        $checked = @(MenuItems ([Native.Win]::GetSubMenu($view, 0)) | Where-Object { $_.Checked } | ForEach-Object { $_.Text })
+        $appearanceMenu = [Native.Win]::GetSubMenu($view, [array]::IndexOf(@($items | ForEach-Object { $_.Text }), 'Appearance'))
+        $checked = @(MenuItems $appearanceMenu | Where-Object { $_.Checked } | ForEach-Object { $_.Text })
         Check (($checked -join ',') -eq (Get-Culture).TextInfo.ToTitleCase($appearance)) "View > Appearance has $appearance checked ($($checked -join ','))"
         [void](Shot "win-$appearance-menu-view" -Keep)
         [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
         Start-Sleep -Milliseconds 300
+        # Show messages as sent (Alt+V, M) is a check item: checked while on, off again
+        foreach ($on in $true, $false) {
+            [Native.Win]::Press(0x56, 0x12)
+            Start-Sleep -Milliseconds 300
+            [Native.Win]::Press(0x4D, 0)
+            Start-Sleep -Milliseconds 700
+            [Native.Win]::Press(0x56, 0x12)
+            Start-Sleep -Milliseconds 500
+            $asSent = @(MenuItems $view | Where-Object { $_.Text -eq 'Show messages as sent' })
+            Check ($asSent.Count -eq 1 -and $asSent[0].Checked -eq $on) "Show messages as sent is checked: $on"
+            if ($on) { [void](Shot "win-$appearance-menu-view-as-sent" -Keep) }
+            [Native.Win]::Press(0x1B, 0); [Native.Win]::Press(0x1B, 0)
+            Start-Sleep -Milliseconds 300
+        }
 
         if ($appearance -eq 'light') {
             Say '-- the keyboard'
@@ -316,6 +342,7 @@ foreach ($appearance in 'light', 'dark') {
         [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
         Check ($process.WaitForExit(15000)) 'the app ends when its window is closed'
     } finally {
+        if ($client) { $client.Dispose(); $client = $null }
         if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $data
     }
