@@ -288,12 +288,14 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private func layoutKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader)
-        if back, (modifiers.isEmpty && event.keyCode == 53) || (modifiers == [.command] && event.charactersIgnoringModifiers == "[") {
+        // Escape in the Structure filter closes the filter first
+        if back, (modifiers.isEmpty && event.keyCode == 53 && !reader.structure.filterActive)
+            || (modifiers == [.command] && event.charactersIgnoringModifiers == "[") {
             goBack()
             return true
         }
         if layout.focus, modifiers.isEmpty || modifiers == [.function] || modifiers == [.numericPad],
-           !(view.window?.firstResponder is NSTextView) {
+           !(view.window?.firstResponder is NSTextView), !reader.structure.hasKeys {
             switch event.keyCode {
             case 126: step(-1); return true
             case 125: step(1); return true
@@ -765,6 +767,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             let empty = menu.addItem(withTitle: Words.emptyOutboxAction + "\u{2026}", action: nil, keyEquivalent: "")
             empty.onSelect { [weak self] in self?.emptyOutbox() }
             empty.isEnabled = outboxTotal > 0
+            menu.addItem(withTitle: Words.importSamples, action: nil, keyEquivalent: "").onSelect { [weak self] in self?.importSamples(into: outboxPath) }
             return
         }
         let mailbox = mailboxes.first { $0.path == path }
@@ -772,6 +775,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         menu.addItem(withTitle: parent.map { "New folder in \u{201C}\($0.name)\u{201D}\u{2026}" } ?? "New folder\u{2026}", action: nil, keyEquivalent: "")
             .onSelect { [weak self] in self?.newFolder(parent: parent) }
         guard let mailbox else { return }
+        // the sample messages of Structure (shell/fixtures/structure), for a look at many kinds of messages
+        menu.addItem(withTitle: Words.importSamples, action: nil, keyEquivalent: "").onSelect { [weak self] in self?.importSamples(into: mailbox.path) }
         menu.addItem(.separator())
         let rename = menu.addItem(withTitle: "Rename\u{2026}", action: nil, keyEquivalent: "")
         rename.onSelect { [weak self] in self?.renameFolder(mailbox) }
@@ -779,6 +784,11 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let delete = menu.addItem(withTitle: "Delete\u{2026}", action: nil, keyEquivalent: "")
         delete.onSelect { [weak self] in self?.deleteFolder(mailbox) }
         delete.isEnabled = mailbox.canDelete
+    }
+
+    /// Messages > Import sample messages: the sidecar adds the samples of the Structure view to the folder
+    func importSamples(into path: String) {
+        call("importSamples", ["path": path])
     }
 
     func newFolder(parent: MailboxInfo?) {

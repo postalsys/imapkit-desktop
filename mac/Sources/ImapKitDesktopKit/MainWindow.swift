@@ -71,10 +71,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     private var keyMonitor: Any?
 
-    /// Focus to the sidebar's list, or from there to the first control of the section
+    /// Focus to the sidebar's list, or from there to the first control of the section (only the section while the
+    /// sidebar is hidden)
     func toggleFocus() {
         guard let window else { return }
-        if let responder = window.firstResponder as? NSView, responder.isDescendant(of: sidebar.view) {
+        // a hidden sidebar is skipped: F6 stays in the section
+        if !sidebarShown || sidebar.view.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(content.firstKeyView)
+        } else if let responder = window.firstResponder as? NSView, responder.isDescendant(of: sidebar.view) {
             window.makeFirstResponder(content.firstKeyView)
         } else {
             window.makeFirstResponder(sidebar.list)

@@ -131,6 +131,8 @@ jobs:
                   key: mac-${{ hashFiles('mac/Package.swift', 'mac/Sources/**', 'scripts/node-version') }}
                   restore-keys: mac-
             - run: brew install librsvg
+            # the Structure tests read the fixtures through a sidecar started from the checkout
+            - run: npm ci --prefix sidecar
             - name: Unit tests
               run: swift test --package-path mac --scratch-path build/swift
             # a debug build, which reuses what the unit tests built

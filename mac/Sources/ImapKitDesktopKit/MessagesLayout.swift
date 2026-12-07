@@ -38,7 +38,7 @@ enum ReadingPane: String {
 }
 
 /// A view that says when it was laid out, for the layout to follow its width
-final class LayoutView: NSView {
+class LayoutView: NSView {
     var onLayout: ((NSView) -> Void)?
 
     override func layout() {
