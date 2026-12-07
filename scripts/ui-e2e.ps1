@@ -386,6 +386,7 @@ function MessagesSteps {
     $details = TextOf (& $item 482)
     Check ($details.Contains('RCPT TO: testuser@example.com, hidden@example.com')) "the header shows the SMTP envelope with the Bcc ($details)"
     Check ($details.Contains('Logged in as: testuser')) 'the header shows who logged in'
+    Check ([bool](WaitFor { @(& $rowsOf 461) | Where-Object { $_ -eq 'Outbox' } } 5)) "opening the message drops the Outbox's unread count ($((@(& $rowsOf 461) | Where-Object { $_.StartsWith('Outbox') }) -join ''))"
     MouseAway
     WaitPreview $loads
     [void](Shot 'win-light-messages-outbox')
@@ -482,6 +483,18 @@ function MessagesSteps {
     [void](Shot 'win-light-messages-picker' -Keep)
     [void](& $clickRow 461 'Inbox')
     Check ([bool](WaitFor { -not (& $visible 461) } 5)) 'choosing a folder closes the flyout'
+
+    # Source of a message with long lines, in this narrower reading pane: wrapped lines get the marker in the gutter
+    $long = 'Long lines'
+    Deliver $long ('<p>' + (('The quick brown fox jumps over the lazy dog, ' * 10).Trim()) + '</p>')
+    Check ([bool](WaitFor { (& $rowOf 462 $long) -ge 0 } 10)) 'the message with long lines arrives'
+    & $open $long
+    $loads = PreviewLoads
+    ClickWindow (& $item 459)
+    WaitPreview $loads
+    MouseAway
+    [void](Shot 'win-light-messages-source-wrap')
+    ClickWindow (& $item 457)
 
     # one pane: the list, and a message with back
     WindowSize 760 600
