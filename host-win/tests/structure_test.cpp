@@ -1,7 +1,7 @@
 // The Structure editor's rows (src/structure_model.cpp) for every fixture of shell/fixtures/structure: the Outline
-// rows built from the sidecar's messageStructure (written as JSON by scripts/win-structure-json.mjs) must give the
-// golden <name>.outline.txt, and Wire must lay out every part with its brackets. Run by scripts/win-build.cmd:
-// structure_test <folder of the JSON files> <shell/fixtures/structure>
+// rows read from the sidecar's messageStructure (written as JSON by scripts/structure-json.mjs) must give the golden
+// <name>.outline.txt, every part must open and close in Wire, and Wire's pieces without the hints must give the
+// BODYSTRUCTURE back. Run by scripts/win-build.cmd: structure_test <folder of the JSON files> <shell/fixtures/structure>
 #include "structure_model.h"
 
 #include <algorithm>
@@ -50,31 +50,30 @@ int main(int argc, char** argv) {
             failed++;
             continue;
         }
-        // Wire: every part has a line with its number (its opening bracket) and one where it ends, hints or not
-        for (bool hints : {true, false}) {
-            std::vector<structure::WireLine> lines = structure::WireLines(model, hints);
-            for (size_t i = 0; i < model.parts.size(); i++) {
-                bool opens = false, closes = false;
-                for (const structure::WireLine& line : lines) {
-                    opens = opens || (line.part == static_cast<int>(i) && line.opens);
-                    closes = closes || (line.part == static_cast<int>(i) && line.closes);
-                }
-                if (!opens || !closes) {
-                    std::cerr << "FAIL " << name << ": Wire has no " << (opens ? "end" : "start") << " of part " << model.parts[i].number << " (" << model.parts[i].type
-                              << ")\n";
-                    failed++;
-                }
+        // Wire: every part has the line of its opening bracket and the one where it ends
+        for (size_t i = 0; i < model.parts.size(); i++) {
+            bool opens = false, closes = false;
+            for (const structure::WireLine& line : model.wireLines) {
+                opens = opens || (line.part == static_cast<int>(i) && line.opens);
+                closes = closes || (line.part == static_cast<int>(i) && line.closes);
             }
-            // the plain text of the lines has the BODYSTRUCTURE's tokens: as many brackets
-            std::string plain;
-            for (const structure::WireLine& line : lines) {
-                plain += structure::PlainText(line);
-            }
-            auto count = [](const std::string& text, char c) { return std::count(text.begin(), text.end(), c); };
-            if (count(plain, '(') != count(plain, ')')) {
-                std::cerr << "FAIL " << name << ": Wire's brackets do not pair\n";
+            if (!opens || !closes) {
+                std::cerr << "FAIL " << name << ": Wire has no " << (opens ? "end" : "start") << " of part " << model.parts[i].number << " (" << model.parts[i].type << ")\n";
                 failed++;
             }
+        }
+        // and its pieces, the hints left out, are the BODYSTRUCTURE as the server sent it
+        std::string plain;
+        for (const structure::WireLine& line : model.wireLines) {
+            for (const structure::Piece& piece : line.pieces) {
+                if (piece.kind != structure::Token::Hint) {
+                    plain += piece.text;
+                }
+            }
+        }
+        if (plain != model.bodystructure) {
+            std::cerr << "FAIL " << name << ": Wire's pieces do not give the BODYSTRUCTURE back\n";
+            failed++;
         }
     }
     if (checked == 0) {

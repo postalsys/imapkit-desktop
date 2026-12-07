@@ -62,22 +62,9 @@ COLORREF FamilyColor(Family family) {
     return Theme(gen::structure_colors::Multipart);
 }
 
-std::vector<std::pair<std::string, std::string>> ProblemWords() {
-    std::vector<std::pair<std::string, std::string>> words;
-    for (const gen::StructureProblem& problem : gen::kStructureProblems) {
-        words.push_back({problem.id, Narrow(problem.text)});
-    }
-    return words;
-}
-
+// a problem in words, its detail after a colon (the sidecar's)
 std::wstring ProblemText(const structure::Problem& problem) {
-    std::wstring words = Widen(problem.id);
-    for (const gen::StructureProblem& known : gen::kStructureProblems) {
-        if (problem.id == known.id) {
-            words = known.text;
-        }
-    }
-    return problem.detail.empty() ? words : words + L": " + Widen(problem.detail);
+    return Widen(problem.text);
 }
 
 std::wstring LowerW(std::wstring text) {
@@ -140,16 +127,43 @@ HBITMAP DecodePicture(const std::vector<uint8_t>& octets, SIZE& size) {
     return bitmap;
 }
 
+// the Headers tab: the header fields in their order, in a list view (Name, Value)
+HWND MakeHeadersList(HWND parent, int id, UINT dpi) {
+    HWND list = CreateWindowExW(0, WC_LISTVIEWW, L"Headers", WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER, 0, 0,
+                                0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
+    const wchar_t* titles[] = {L"Name", L"Value"};
+    int widths[] = {150, 400};
+    for (int i = 0; i < 2; i++) {
+        LVCOLUMNW column = {};
+        column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+        column.fmt = LVCFMT_LEFT;
+        column.cx = look::Scale(widths[i], dpi);
+        column.pszText = const_cast<wchar_t*>(titles[i]);
+        ListView_InsertColumn(list, i, &column);
+    }
+    return list;
+}
+
 // a row of Outline: a part, the Envelope heading of an embedded message, or one of its fields
 struct OutlineRow {
     int part = -1;
     int field = -1;  // -1: the part's row, -2: the Envelope heading, else the index of the envelope field
 };
 
-// a laid out line of Wire: the pieces of one line of WireLines that fit the width
+// a piece of Wire as it is drawn: its words (a literal's CRLF as a mark), its kind and color, and the part whose own
+// bracket it is (the pair highlighted around the selection), else -1
+struct Drawn {
+    std::wstring text;
+    Token kind = Token::Space;
+    Family family = Family::Multipart;
+    int bracketOf = -1;
+};
+
+// a laid out row of Wire: the pieces of one of the sidecar's lines that fit the width
 struct VisualLine {
     int line = -1;
-    std::vector<structure::Piece> pieces;
+    std::vector<Drawn> pieces;
     bool first = true;  // the first row of its line (the number and the problem mark)
     bool last = true;   // its last row (the end rule)
 };
@@ -182,7 +196,6 @@ struct StructureEditor::Impl {
     std::set<int> folded;        // parts folded
     std::set<int> envelopeOpen;  // embedded messages with their envelope unfolded
     std::vector<OutlineRow> rows;
-    std::vector<structure::WireLine> wireLines;
     std::vector<VisualLine> visual;
     std::vector<int> partStart, partEnd;  // the WireLines of each part: its opening and its closing line
     int selected = -1;
@@ -242,7 +255,7 @@ struct StructureEditor::Impl {
         ui::Tip(filter, gen::words::StructureFilter);
         SetWindowTextW(filter, L"");
         problems = Button(gen::words::ProblemsNone, IDC_STRUCT_PROBLEMS, look::ButtonKind::Subtle);
-        ui::Tip(problems, L"Show problems");
+        ui::Tip(problems, gen::words::ShowProblems);
         // rows of their own heights: in a narrow pane the details wrap on the second line
         outline = List(IDC_STRUCT_OUTLINE, gen::words::StructureOutline, LBS_OWNERDRAWVARIABLE);
         wire = List(IDC_STRUCT_WIRE, gen::words::StructureWire);
@@ -250,7 +263,7 @@ struct StructureEditor::Impl {
         SetWindowSubclass(headers, ListProc, IDC_MSG_HEADERS, reinterpret_cast<DWORD_PTR>(this));
         noMatch = ui::Label(host, gen::words::StructureNoMatch, IDC_STRUCT_NO_MATCH, SS_CENTER);
         // drawn here: the number dim, the type in its color, the details
-        title = ui::Label(host, L"", IDC_STRUCT_INSPECTOR_TITLE, SS_OWNERDRAW);
+        title = ui::Label(host, L"", IDC_STRUCT_INSPECTOR_TITLE, SS_OWNERDRAW | SS_NOPREFIX);
         close = ui::IconButton(host, "dismiss", gen::words::CloseInspector, IDC_STRUCT_INSPECTOR_CLOSE);
         for (int i = 0; i < 4; i++) {
             fetch[i] = ui::Label(host, L"", IDC_STRUCT_FETCH + i, SS_LEFT | SS_NOPREFIX);
@@ -295,10 +308,12 @@ struct StructureEditor::Impl {
         SendMessageW(content, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.mono), FALSE);
         SendMessageW(outline, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
         SendMessageW(wire, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.mono), FALSE);
+        MeasureCharacter();
         UpdateRowHeights();
     }
 
     void ThemeChanged() {
+        MeasureCharacter();
         COLORREF color = Theme(gen::structure_colors::Background);
         if (color != surfaceColor) {
             if (surface) {
@@ -363,6 +378,7 @@ struct StructureEditor::Impl {
             gutter = std::max(gutter, look::TextWidth(dc, fonts.mono, Widen(part.number)) + Px(6));
         }
         ReleaseDC(host, dc);
+        IndexWire();
         FillHeaders(result);
         SetWindowTextW(problems, ProblemCountText().c_str());
         FillProblems();
@@ -405,8 +421,7 @@ struct StructureEditor::Impl {
 
     // "2 warnings, 1 info", or No problems
     std::wstring ProblemCountText() const {
-        int warnings = 0, infos = 0;
-        structure::CountProblems(model, warnings, infos);
+        int warnings = model.warnings, infos = model.infos;
         auto count = [](int n, const wchar_t* one, const wchar_t* many) {
             return n == 1 ? std::wstring(one) : Words(many, {{L"{n}", std::to_wstring(n)}});
         };
@@ -429,7 +444,7 @@ struct StructureEditor::Impl {
             for (size_t p = 0; p < part.problems.size(); p++) {
                 problemEntries.push_back({static_cast<int>(i), static_cast<int>(p)});
                 const structure::Problem& problem = part.problems[p];
-                std::wstring words = (part.number.empty() ? std::wstring(L"message body") : Widen(part.number)) + L", " +
+                std::wstring words = (part.number.empty() ? std::wstring(gen::words::MessageBody) : Widen(part.number)) + L", " +
                                      (problem.level == "warning" ? gen::words::ProblemWarning : gen::words::ProblemInfo) + L", " + ProblemText(problem);
                 SendMessageW(problemRows, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(words.c_str()));
             }
@@ -479,9 +494,10 @@ struct StructureEditor::Impl {
 
     bool Filtering() const { return GetWindowTextLengthW(filter) > 0; }
 
+    // the rows again after a fold or the filter: Outline's, and Wire laid out from the sidecar's lines
     void Rebuild() {
         RebuildOutline();
-        RebuildWire();
+        LayoutWire();
         bool none = Filtering() && rows.empty();
         ShowWindow(noMatch, none && g_mode != Mode::Headers ? SW_SHOWNA : SW_HIDE);
     }
@@ -528,12 +544,11 @@ struct StructureEditor::Impl {
         typeColumn = std::min<int>(widest + Px(16), std::max<int>(Px(160), client.right - client.left - fixed));
         SendMessageW(outline, WM_SETREDRAW, FALSE, 0);
         SendMessageW(outline, LB_RESETCONTENT, 0, 0);
-        auto words = ProblemWords();
         for (const OutlineRow& row : rows) {
             const structure::Part& part = model.parts[static_cast<size_t>(row.part)];
             std::wstring text;
             if (row.field == -1) {
-                text = Widen(structure::Spoken(part, words));
+                text = Widen(part.label);
             } else if (row.field == -2) {
                 text = gen::words::StructureEnvelope;
             } else {
@@ -553,48 +568,52 @@ struct StructureEditor::Impl {
     int ContentLeft() const { return ChevronX() + Px(16) + Px(6); }
     int Indent(int depth) const { return ContentLeft() + depth * Px(16); }
 
-    void RebuildWire() {
-        wireLines = structure::WireLines(model, g_hints);
+    // the sidecar's Wire lines of each part: its opening and its closing line
+    void IndexWire() {
         partStart.assign(model.parts.size(), -1);
         partEnd.assign(model.parts.size(), -1);
-        for (size_t i = 0; i < wireLines.size(); i++) {
-            int part = wireLines[i].part;
+        for (size_t i = 0; i < model.wireLines.size(); i++) {
+            int part = model.wireLines[i].part;
             if (part < 0) {
                 continue;
             }
-            if (wireLines[i].opens && partStart[static_cast<size_t>(part)] < 0) {
+            if (model.wireLines[i].opens && partStart[static_cast<size_t>(part)] < 0) {
                 partStart[static_cast<size_t>(part)] = static_cast<int>(i);
             }
-            if (wireLines[i].closes) {
+            if (model.wireLines[i].closes) {
                 partEnd[static_cast<size_t>(part)] = static_cast<int>(i);
             }
         }
-        LayoutWire();
     }
 
-    // the width of a character of the monospace font
-    int Character() const {
+    // the width of a character of the monospace font, measured when the fonts or the look change
+    int charWidth = 8;
+    void MeasureCharacter() {
+        if (!host || !fonts.mono) {
+            return;
+        }
         HDC dc = GetDC(host);
         HGDIOBJ old = SelectObject(dc, fonts.mono);
         SIZE one = {};
         GetTextExtentPoint32W(dc, L"0", 1, &one);
         SelectObject(dc, old);
         ReleaseDC(host, dc);
-        return std::max<int>(1, one.cx);
+        charWidth = std::max<int>(1, one.cx);
     }
+    int Character() const { return charWidth; }
 
     // a line's pieces as units that never break: a hint with its value, a string, a number, a list of a value (unless
     // it is longer than a row); the spaces between units are where a line may wrap
     struct Unit {
-        std::vector<structure::Piece> pieces;
+        std::vector<Drawn> pieces;
         int length = 0;
     };
 
-    static std::vector<Unit> Units(const std::vector<structure::Piece>& pieces) {
+    static std::vector<Unit> Units(const std::vector<Drawn>& pieces) {
         std::vector<Unit> units(1);
         int depth = 0;  // inside a value's list
         bool afterHint = false;
-        for (const structure::Piece& piece : pieces) {
+        for (const Drawn& piece : pieces) {
             if (piece.kind == Token::Space) {
                 if (depth == 0 && !afterHint && !units.back().pieces.empty()) {
                     units.emplace_back();
@@ -602,11 +621,11 @@ struct StructureEditor::Impl {
                 }
             }
             if (piece.kind == Token::Bracket && piece.bracketOf < 0) {
-                depth += piece.text == "(" ? 1 : -1;
+                depth += piece.text == L"(" ? 1 : -1;
             }
             afterHint = piece.kind == Token::Hint;
             units.back().pieces.push_back(piece);
-            units.back().length += static_cast<int>(Widen(piece.text).size());
+            units.back().length += static_cast<int>(piece.text.size());
         }
         if (units.back().pieces.empty()) {
             units.pop_back();
@@ -624,25 +643,45 @@ struct StructureEditor::Impl {
         std::vector<bool> shown = ShownParts();
         int character = Character();
         int indentWidth = character * 2;
-        for (size_t i = 0; i < wireLines.size(); i++) {
-            const structure::WireLine& line = wireLines[i];
+        for (size_t i = 0; i < model.wireLines.size(); i++) {
+            const structure::WireLine& line = model.wireLines[i];
             int part = line.part;
-            // inside a folded part, or a part the filter leaves out: skipped
+            // a part the filter leaves out, or a line between the opening and the closing line of a folded part
             bool hidden = part >= 0 && !shown[static_cast<size_t>(part)];
-            for (int at = part >= 0 ? model.parts[static_cast<size_t>(part)].parent : -1; at >= 0 && !hidden; at = model.parts[static_cast<size_t>(at)].parent) {
-                hidden = !Filtering() && folded.count(at) > 0;
-            }
-            if (part >= 0 && !line.opens && folded.count(part) && !Filtering()) {
-                hidden = true;
+            if (!Filtering()) {
+                for (int at = part; at >= 0 && !hidden; at = model.parts[static_cast<size_t>(at)].parent) {
+                    hidden = folded.count(at) > 0 && static_cast<int>(i) > partStart[static_cast<size_t>(at)] && static_cast<int>(i) < partEnd[static_cast<size_t>(at)];
+                }
             }
             if (hidden) {
                 continue;
             }
-            std::vector<structure::Piece> pieces = line.pieces;
-            if (part >= 0 && line.opens && folded.count(part) && !Filtering() && !line.closes) {
-                pieces.push_back({" ", Token::Space});
-                pieces.push_back({"…", Token::Nil});
-                pieces.push_back({")", Token::Bracket, Family::Multipart, part});
+            // the pieces to draw: without the hints when they are off, a literal's CRLF as a mark, the part's own
+            // brackets (the first on its opening line, the last on its closing line) marked
+            std::vector<Drawn> pieces;
+            int firstBracket = -1, lastBracket = -1;
+            for (size_t k = 0; k < line.pieces.size(); k++) {
+                if (line.pieces[k].kind == Token::Bracket) {
+                    firstBracket = firstBracket < 0 ? static_cast<int>(k) : firstBracket;
+                    lastBracket = static_cast<int>(k);
+                }
+            }
+            for (size_t k = 0; k < line.pieces.size(); k++) {
+                const structure::Piece& piece = line.pieces[k];
+                if (piece.kind == Token::Hint && !g_hints) {
+                    continue;
+                }
+                std::wstring text = Widen(piece.text);
+                for (size_t at = text.find(L"\r\n"); at != std::wstring::npos; at = text.find(L"\r\n", at)) {
+                    text.replace(at, 2, L"\u21B5");
+                }
+                bool own = (line.opens && static_cast<int>(k) == firstBracket) || (line.closes && static_cast<int>(k) == lastBracket);
+                pieces.push_back({text, piece.kind, piece.family, own ? part : -1});
+            }
+            // a folded part: its opening line ends in a mark that more lies folded
+            if (part >= 0 && line.opens && !line.closes && folded.count(part) && !Filtering()) {
+                pieces.push_back({L" ", Token::Space});
+                pieces.push_back({L"\u2026", Token::Nil});
             }
             int columns = std::max(12, (room - line.indent * indentWidth) / character);
             VisualLine row;
@@ -659,10 +698,10 @@ struct StructureEditor::Impl {
             auto add = [&](const Unit& unit) {
                 bool start = row.pieces.empty();
                 if (!start) {
-                    row.pieces.push_back({" ", Token::Space});
+                    row.pieces.push_back({L" ", Token::Space});
                     used++;
                 }
-                for (const structure::Piece& piece : unit.pieces) {
+                for (const Drawn& piece : unit.pieces) {
                     row.pieces.push_back(piece);
                 }
                 used += unit.length;
@@ -695,7 +734,7 @@ struct StructureEditor::Impl {
                     token = Unit();
                 };
                 bool afterHint = false;
-                for (const structure::Piece& piece : unit.pieces) {
+                for (const Drawn& piece : unit.pieces) {
                     // a hint stays with its value: the space after it is no place to break
                     if (piece.kind == Token::Space && !afterHint) {
                         place();
@@ -703,7 +742,7 @@ struct StructureEditor::Impl {
                     }
                     afterHint = piece.kind == Token::Hint;
                     token.pieces.push_back(piece);
-                    token.length += static_cast<int>(Widen(piece.text).size());
+                    token.length += static_cast<int>(piece.text.size());
                 }
                 place();
             }
@@ -715,11 +754,11 @@ struct StructureEditor::Impl {
         for (const VisualLine& row : visual) {
             // what screen readers read: the row without its hints, one space between tokens
             std::wstring words;
-            for (const structure::Piece& piece : row.pieces) {
+            for (const Drawn& piece : row.pieces) {
                 if (piece.kind == Token::Hint || (piece.kind == Token::Space && (words.empty() || words.back() == L' ' || words.back() == L'('))) {
                     continue;
                 }
-                words += Widen(piece.text);
+                words += piece.text;
             }
             SendMessageW(wire, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(words.c_str()));
         }
@@ -908,9 +947,11 @@ struct StructureEditor::Impl {
         }
         std::string text = part->wire;
         if (!part->hasWire && partStart.size() > static_cast<size_t>(selected) && partStart[static_cast<size_t>(selected)] >= 0) {
-            // past the 1 MB of slices: the part's lines without their hints
+            // past the 1 MB of slices: the part's lines without their hints, which give its BODYSTRUCTURE
             for (int i = partStart[static_cast<size_t>(selected)]; i <= std::max(partStart[static_cast<size_t>(selected)], partEnd[static_cast<size_t>(selected)]); i++) {
-                text += (text.empty() ? "" : " ") + structure::PlainText(wireLines[static_cast<size_t>(i)]);
+                for (const structure::Piece& piece : model.wireLines[static_cast<size_t>(i)].pieces) {
+                    text += piece.kind == structure::Token::Hint ? std::string() : piece.text;
+                }
             }
         }
         CopyToClipboard(MainWindow(), Widen(text));
@@ -1020,10 +1061,8 @@ struct StructureEditor::Impl {
         }
         std::string kind = result.value("kind", std::string());
         long long size = result.value("size", 0LL);
-        // BINARY[1.2.2], 70 bytes, image/png, and a picture's size
-        std::wstring note = Words(gen::words::InspectorCaption, {{L"{fetch}", Widen(result.value("fetch", std::string()))},
-                                                                 {L"{size}", SizeText(size)},
-                                                                 {L"{type}", Widen(result.value("type", std::string()))}});
+        // the sidecar's caption (BINARY[1.2.2], 70 bytes, image/png), and a picture's size
+        std::wstring note = JsonText(result, "caption");
         if (result.value("truncated", false)) {
             note += L", " + std::wstring(gen::words::PartTruncated);
         }
@@ -1054,11 +1093,7 @@ struct StructureEditor::Impl {
         } else if (kind == "hex") {
             std::wstring lines;
             for (const json& row : result.value("rows", json::array())) {
-                wchar_t offset[16];
-                swprintf_s(offset, L"%08llx", row.value("offset", 0LL));
-                std::wstring hex = JsonText(row, "hex");
-                hex.resize(std::max<size_t>(hex.size(), 47), L' ');
-                lines += std::wstring(offset) + L"  " + hex + L"  " + JsonText(row, "text") + L"\r\n";
+                lines += JsonText(row, "line") + L"\r\n";
             }
             SetWindowTextW(content, lines.c_str());
         }
@@ -1193,7 +1228,7 @@ struct StructureEditor::Impl {
     void ShowWireSelection() {
         for (size_t i = 0; i < visual.size(); i++) {
             int line = visual[i].line;
-            if (line >= 0 && wireLines[static_cast<size_t>(line)].part == selected && wireLines[static_cast<size_t>(line)].opens && visual[i].first) {
+            if (line >= 0 && model.wireLines[static_cast<size_t>(line)].part == selected && model.wireLines[static_cast<size_t>(line)].opens && visual[i].first) {
                 SendMessageW(wire, LB_SETCURSEL, i, 0);
                 return;
             }
@@ -1324,12 +1359,12 @@ struct StructureEditor::Impl {
         std::wstring encoding = Widen(part.encoding), size = part.size >= 0 ? SizeText(part.size) : L"";
         int barWidth = Px(40);
         auto bar = [&](int x, int top) {
-            if (part.size < 0 || part.multipart() || model.total <= 0) {
+            if (part.multipart() || model.total <= 0) {
                 return;
             }
             RECT track = {x, top - Px(2), x + barWidth, top + Px(2)};
             canvas.Fill(track, look::Argb(dark ? 40 : 28, color), Px(2));
-            int filled = std::max(Px(2), static_cast<int>(barWidth * std::min(1.0, static_cast<double>(part.size) / static_cast<double>(model.total))));
+            int filled = std::max(Px(2), static_cast<int>(barWidth * std::clamp(part.share, 0.0, 1.0)));
             RECT used = {x, top - Px(2), x + filled, top + Px(2)};
             canvas.Fill(used, look::Argb(255, color), Px(2));
         };
@@ -1381,7 +1416,7 @@ struct StructureEditor::Impl {
             return;
         }
         const VisualLine& row = visual[item.itemID];
-        const structure::WireLine& line = wireLines[static_cast<size_t>(row.line)];
+        const structure::WireLine& line = model.wireLines[static_cast<size_t>(row.line)];
         bool dark = look::Dark();
         COLORREF quiet = Theme(gen::structure_colors::Nil), ink = look::Color(look::Role::Text);
         // the selected part's own lines lightly marked
@@ -1406,19 +1441,16 @@ struct StructureEditor::Impl {
                           row.line <= partEnd[static_cast<size_t>(selected)];
         RECT extent = {edge, box.top, edge + Px(2), box.bottom};
         canvas.Fill(extent, look::Argb(255, inSelected ? look::Color(look::Role::Accent) : look::Color(look::Role::Divider)));
-        HDC dc = canvas.dc();
         int character = Character();
         // the rows a line goes on on start under the first token after its bracket
         int x = WireLeft() + line.indent * character * 2 + (row.first ? 0 : character);
         COLORREF bracketFill = look::Color(look::Role::Accent);
         double alpha = dark ? gen::structure_colors::Bracket.dark : gen::structure_colors::Bracket.light;
-        for (const structure::Piece& piece : row.pieces) {
-            std::wstring text = Widen(piece.text);
+        for (const Drawn& piece : row.pieces) {
+            const std::wstring& text = piece.text;
             HFONT font = piece.kind == Token::Hint ? hintFont : fonts.mono;
-            HGDIOBJ previous = SelectObject(dc, font);
-            SIZE size = {};
-            GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
-            SelectObject(dc, previous);
+            // monospace: a piece is as wide as its characters
+            SIZE size = {static_cast<LONG>(text.size()) * character, 0};
             COLORREF color = ink;
             switch (piece.kind) {
                 case Token::TypeString:
@@ -1492,8 +1524,7 @@ struct StructureEditor::Impl {
         if (!disabled && (pressed || hot)) {
             canvas.Fill(face, pressed ? look::fill::Selected(dark) : look::fill::Hot(dark), Px(4));
         }
-        int warnings = 0, infos = 0;
-        structure::CountProblems(model, warnings, infos);
+        int warnings = model.warnings, infos = model.infos;
         std::wstring words = GetWindowString(item.hwndItem);
         int glyph = warnings + infos > 0 ? Px(14) + Px(6) : 0;
         int x = face.left + Px(10);
@@ -1682,7 +1713,7 @@ struct StructureEditor::Impl {
                 return true;
             case IDC_STRUCT_HINTS:
                 g_hints = SendMessageW(hints, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                RebuildWire();
+                LayoutWire();
                 ShowWireSelection();
                 return true;
             case IDC_STRUCT_EXPAND:
@@ -1718,7 +1749,7 @@ struct StructureEditor::Impl {
                 if (code == LBN_SELCHANGE) {
                     int index = static_cast<int>(SendMessageW(wire, LB_GETCURSEL, 0, 0));
                     if (index >= 0 && static_cast<size_t>(index) < visual.size()) {
-                        int part = wireLines[static_cast<size_t>(visual[static_cast<size_t>(index)].line)].part;
+                        int part = model.wireLines[static_cast<size_t>(visual[static_cast<size_t>(index)].line)].part;
                         if (part >= 0 && part != selected) {
                             selected = part;
                             ShowSelection();
@@ -1853,7 +1884,7 @@ struct StructureEditor::Impl {
             }
         }
         if (list == wire && onChevron && static_cast<size_t>(index) < visual.size()) {
-            const structure::WireLine& line = wireLines[static_cast<size_t>(visual[static_cast<size_t>(index)].line)];
+            const structure::WireLine& line = model.wireLines[static_cast<size_t>(visual[static_cast<size_t>(index)].line)];
             if (line.part >= 0 && line.opens && visual[static_cast<size_t>(index)].first && !model.parts[static_cast<size_t>(line.part)].children.empty()) {
                 selected = line.part;
                 Fold(line.part, !folded.count(line.part));

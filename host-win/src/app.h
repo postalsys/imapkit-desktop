@@ -665,13 +665,10 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// ---- Structure of a message (structure.cpp, structure_editor.cpp) ----
+// ---- Structure of a message (structure_editor.cpp) ----
 
 // a key for the Structure editor that the main window's shortcuts would take (Ctrl+1, Ctrl+2); true when it took it
 bool MessagesTakeKey(const MSG& msg);
-
-// the Headers tab of the Structure editor: a list view (Name, Value)
-HWND MakeHeadersList(HWND parent, int id, UINT dpi);
 
 // ---- Client (client.cpp) ----
 

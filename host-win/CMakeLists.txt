@@ -41,7 +41,6 @@ add_executable(ImapKitDesktop WIN32
     src/connections.cpp
     src/client.cpp
     src/messages.cpp
-    src/structure.cpp
     src/structure_model.cpp
     src/structure_editor.cpp
     src/look.cpp
