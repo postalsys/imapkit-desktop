@@ -326,7 +326,7 @@ final class UITest {
         app.setPreferences(["appearance": "light"])
         await wait("the appearance is light") { app.state.appearance == .light }
         // the panes at their first widths, whatever an earlier run left
-        UserDefaults.standard.removeObject(forKey: "NSSplitView Subview Frames MessagesSplit")
+        for key in ["MessagesFoldersWidth", "MessagesListWidth", "MessagesListHeight"] { UserDefaults.standard.removeObject(forKey: key) }
         app.mainWindow.select(.messages)
         guard let view = app.mainWindow.fullSection as? MessagesView else {
             check(false, "Messages fills the section")
@@ -353,6 +353,10 @@ final class UITest {
         // the default window leaves the middle tier: the folders fold into the picker over the list
         await wait("the folders fold into the picker at 1040 points") { view.layout.tier == .middle && !view.picker.isHidden }
         check(view.picker.title.hasPrefix("testuser \u{00B7} Inbox"), "the picker says testuser \u{00B7} Inbox")
+        let listWidth = { view.table.enclosingScrollView?.superview?.frame.width ?? 0 }
+        await wait("the list is 300 points in the middle tier") { abs(listWidth() - 300) < 2 }
+        let toolbar = window.toolbar?.items.map(\.label) ?? []
+        check(toolbar.contains("New message") && toolbar.contains("Import .eml files"), "New message and Import are in the window's toolbar")
         await open(welcome)
         await wait("opening the message marks it read") { row(welcome).map { view.rows[$0].seen } == true }
         check(view.reader.remoteBar.isHidden, "a message without remote pictures has no bar")
@@ -489,6 +493,7 @@ final class UITest {
         window.setContentSize(NSSize(width: 760, height: 600))
         await wait("a narrow window folds the sidebar") { !app.mainWindow.sidebarShown }
         await wait("760 points keep the picker over the list") { view.layout.tier == .middle && !view.picker.isHidden }
+        await wait("the list stays 300 points at 760") { abs((view.table.enclosingScrollView?.superview?.frame.width ?? 0) - 300) < 2 }
         await shot(window, "mac-light-narrow-messages")
         // with the sidebar shown by hand the section is narrower still: one pane at a time
         if let toggle = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {

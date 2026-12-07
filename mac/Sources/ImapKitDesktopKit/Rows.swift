@@ -28,6 +28,9 @@ final class FormGroupView: NSStackView {
             top.setViews([accessory], in: .leading)
             accessory.widthAnchor.constraint(equalTo: top.widthAnchor).isActive = true
         } else if let accessory {
+            // the accessory keeps to its content at the trailing end (a stack of buttons would stretch and keep them
+            // at its leading edge)
+            (accessory as? NSStackView)?.setHuggingPriority(.defaultHigh, for: .horizontal)
             top.addView(accessory, in: .trailing)
         }
         addArrangedSubview(top)

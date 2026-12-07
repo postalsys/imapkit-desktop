@@ -177,8 +177,7 @@ final class MessageReader: NSObject {
         position.textColor = .secondaryLabelColor
         position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         navigation.setViews([backButton, position, upButton, downButton], in: .leading)
-        navigation.spacing = 6
-        navigation.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 0, right: 10)
+        navigation.spacing = 4
         navigation.isHidden = true
         let trailing = NSStackView(views: [wrapLines, copyBodystructure, expandButton])
         trailing.spacing = 4
@@ -189,9 +188,10 @@ final class MessageReader: NSObject {
         }
         // the switcher is centered when there is room, else it keeps clear of the actions and the buttons at the end
         let centered = modeSwitcher.centerXAnchor.constraint(equalTo: bar.centerXAnchor)
-        centered.priority = .defaultHigh - 1
-        // the gaps between them give way below the priority of a window resize: the bar never holds the window wider,
-        // a narrower section changes the layout instead (MessagesLayout)
+        centered.priority = NSLayoutConstraint.Priority(480)
+        // the centering and the gaps give way below the hold of the list (495) and of a window resize (500): the bar
+        // never makes the window or the reading pane wider, a narrower section changes the layout instead
+        // (MessagesLayout)
         func gap(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
             constraint.priority = NSLayoutConstraint.Priority(490)
             return constraint
@@ -208,10 +208,10 @@ final class MessageReader: NSObject {
             trailing.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
         ])
         let modeLine = SeparatorLine()
-        let barStack = NSStackView(views: [navigation, bar, modeLine])
+        let barStack = NSStackView(views: [bar, modeLine])
         barStack.orientation = .vertical
         barStack.spacing = 0
-        for item in [navigation, bar, modeLine] as [NSView] {
+        for item in [bar, modeLine] as [NSView] {
             item.widthAnchor.constraint(equalTo: barStack.widthAnchor).isActive = true
         }
         barStack.translatesAutoresizingMaskIntoConstraints = false
@@ -278,9 +278,11 @@ final class MessageReader: NSObject {
         updateMode()
     }
 
-    /// The message actions of the section, at the bar's leading edge
+    /// The message actions of the section, at the bar's leading edge after the way back of focus mode and of the
+    /// narrow tier
     func setActions(_ buttons: [NSView]) {
-        actions.setViews(buttons, in: .leading)
+        actions.setViews([navigation] + buttons, in: .leading)
+        actions.setCustomSpacing(10, after: navigation)
     }
 
     /// The line over the bar: `back` is the way back ("‹ Inbox"), `position` the place in the list ("3 of 12") with
@@ -639,11 +641,14 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
         let buttons = NSStackView(views: [NSView(), cancel, addButton])
         buttons.spacing = 8
 
-        let stack = NSStackView(views: [heading, note, grid, scroll, buttons])
+        // the body's label, as the fields above have theirs
+        let bodyLabel = NSTextField(labelWithString: "Message text:")
+        let stack = NSStackView(views: [heading, note, grid, bodyLabel, scroll, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.setCustomSpacing(4, after: heading)
+        stack.setCustomSpacing(4, after: bodyLabel)
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()

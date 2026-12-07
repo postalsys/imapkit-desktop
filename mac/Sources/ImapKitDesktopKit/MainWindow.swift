@@ -28,6 +28,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         sidebarItem.minimumThickness = 220
         sidebarItem.maximumThickness = 280
         sidebarItem.canCollapse = true
+        // the sidebar keeps its width, the section takes what the window gains or loses
+        sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
         split.addSplitViewItem(sidebarItem)
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.titlebarSeparatorStyle = .line
@@ -64,18 +66,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// the sidebar button over the sidebar, as in Mail and Finder, and the separator that follows the sidebar's edge
     private static let fixedItems: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
 
-    /// the section's items in the toolbar, after a flexible space so they sit at its trailing end
+    /// the section's items in the toolbar: next to the title, or after a flexible space at its trailing end
     private var sectionItems: [NSToolbarItem] = []
 
-    private func showToolbarItems(_ items: [NSToolbarItem]) {
+    private func showToolbarItems(_ items: [NSToolbarItem], afterTitle: Bool) {
         guard let toolbar = window?.toolbar else { return }
         let fixed = Self.fixedItems.count
         while toolbar.items.count > fixed { toolbar.removeItem(at: fixed) }
         sectionItems = items
         guard !items.isEmpty else { return }
-        toolbar.insertItem(withItemIdentifier: .flexibleSpace, at: fixed)
-        for (index, item) in items.enumerated() {
-            toolbar.insertItem(withItemIdentifier: item.itemIdentifier, at: fixed + index + 1)
+        // a flexible space before the items puts them at the trailing end; navigational items sit by the title
+        let ids = items.map(\.itemIdentifier)
+        let identifiers = afterTitle ? ids : [.flexibleSpace] + ids
+        for (index, identifier) in identifiers.enumerated() {
+            toolbar.insertItem(withItemIdentifier: identifier, at: fixed + index)
         }
     }
 
@@ -110,7 +114,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         guard let info = sections.first(where: { $0.id == section }) else { return }
         content.show(info, app: app)
         content.refresh()
-        showToolbarItems(content.fullSection?.toolbarItems ?? [])
+        showToolbarItems(content.fullSection?.toolbarItems ?? [], afterTitle: content.fullSection?.toolbarItemsAfterTitle ?? false)
         window?.title = info.title
         window?.subtitle = ""
     }
