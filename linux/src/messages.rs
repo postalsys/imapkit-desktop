@@ -112,7 +112,15 @@ fn compact_column() -> gtk::ColumnViewColumn {
             .margin_bottom(4)
             .build();
         cell.append(&top);
-        cell.append(&label(&[]));
+        // the subject, and the size under the time
+        let subject = label(&[]);
+        subject.set_hexpand(true);
+        let size = label(&["dim-label", "numeric", "caption"]);
+        size.set_xalign(1.0);
+        let bottom = gtk::Box::builder().spacing(6).build();
+        bottom.append(&subject);
+        bottom.append(&size);
+        cell.append(&bottom);
         item.downcast_ref::<gtk::ListItem>()
             .expect("a list item")
             .set_child(Some(&cell));
@@ -137,10 +145,19 @@ fn compact_column() -> gtk::ColumnViewColumn {
             .as_ref()
             .and_then(|top| top.last_child())
             .and_downcast::<gtk::Label>();
-        let subject = cell.last_child().and_downcast::<gtk::Label>();
-        let (Some(sender), Some(date), Some(subject)) = (sender, date, subject) else {
+        let bottom = cell.last_child();
+        let subject = bottom
+            .as_ref()
+            .and_then(|bottom| bottom.first_child())
+            .and_downcast::<gtk::Label>();
+        let size = bottom
+            .as_ref()
+            .and_then(|bottom| bottom.last_child())
+            .and_downcast::<gtk::Label>();
+        let (Some(sender), Some(date), Some(subject), Some(size)) = (sender, date, subject, size) else {
             return;
         };
+        size.set_label(&glib::format_size(message.size));
         sender.set_label(&COLUMNS[1].2(&message));
         subject.set_label(&message.subject);
         date.set_label(&list_date(&message.received));
@@ -992,6 +1009,7 @@ impl MessagesView {
         for (trigger, action) in [
             ("<Control>s", "msg.save"),
             ("<Control>u", "msg.source"),
+            ("<Control><Shift>u", "msg.structure"),
             ("<Control>f", "msg.search"),
         ] {
             keys.add_shortcut(gtk::Shortcut::new(
@@ -1181,6 +1199,10 @@ impl MessagesView {
                 _ => &mut state.list_width_picker,
             };
             *slot = Some(paned.position());
+            drop(state);
+            if view.tier() == Tier::Picker && paned.orientation() == gtk::Orientation::Horizontal {
+                view.cover_list(paned.position());
+            }
         });
         // Escape and Ctrl+[ go back, Ctrl+Shift+Return focuses, the arrows step through the list in focus mode
         let keys = gtk::ShortcutController::new();
@@ -1241,6 +1263,13 @@ impl MessagesView {
             self.split.set_sidebar(Some(&self.folder_pane));
         }
         self.picker.set_visible(!folders_beside && !focused);
+        // the picker's flyout covers the list whole, no strip of it beside the folders
+        let flyout = if tier == Tier::Picker {
+            in_range(app.messages.borrow().list_width_picker, 300, 260, 480)
+        } else {
+            280
+        };
+        self.cover_list(flyout);
         // the list and the reading pane: side by side, one over the other, or one of them alone
         let reader_alone = focused || (tier == Tier::Narrow && self.narrow_reader.get());
         let single = reader_alone || tier == Tier::Narrow || preferences.reading_pane == ReadingPane::Off;
@@ -1305,6 +1334,14 @@ impl MessagesView {
             .set_tooltip_text(Some(if focused { "Leave focus" } else { "Focus on message" }));
         self.arranging.set(false);
         self.update_position();
+    }
+
+    /// The folders' flyout `width` px wide
+    fn cover_list(&self, width: i32) {
+        let width = f64::from(width);
+        self.split.set_min_sidebar_width(width.min(220.0));
+        self.split.set_max_sidebar_width(width);
+        self.split.set_sidebar_width_fraction(1.0);
     }
 
     /// Focus mode on or off: the reading pane takes the whole width; on needs a message

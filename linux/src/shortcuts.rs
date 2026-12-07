@@ -33,8 +33,26 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
             None => rows.push((info.label.to_string(), accel)),
         }
     }
-    vec![("Sections", sections), ("Server", server), ("General", general)]
+    // the keys of Messages (messages.rs), apart from the table
+    let messages = MESSAGES_KEYS
+        .iter()
+        .map(|(title, accel)| (title.to_string(), accel.to_string()))
+        .collect();
+    vec![
+        ("Sections", sections),
+        ("Server", server),
+        ("Messages", messages),
+        ("General", general),
+    ]
 }
+
+/// The keys of Messages: focus mode, back to the list, Structure and Source (messages.rs)
+pub const MESSAGES_KEYS: &[(&str, &str)] = &[
+    ("Focus on message", "<Control><Shift>Return"),
+    ("Back", "Escape <Control>bracketleft"),
+    ("Show structure", "<Control><Shift>u"),
+    ("Show source", "<Control>u"),
+];
 
 /// F6 of the window (window.rs)
 const NEXT_PANE_TITLE: &str = "Move between the sidebar and the section";
@@ -74,7 +92,7 @@ mod tests {
     fn every_key_is_listed() {
         let groups = groups();
         let titles: Vec<&str> = groups.iter().map(|(title, _)| *title).collect();
-        assert_eq!(titles, ["Sections", "Server", "General"]);
+        assert_eq!(titles, ["Sections", "Server", "Messages", "General"]);
         let row = |group: usize, n: usize| (groups[group].1[n].0.as_str(), groups[group].1[n].1.as_str());
         assert_eq!(groups[0].1.len(), 4);
         assert_eq!(row(0, 0), ("Overview", "<Control>1"));
@@ -86,8 +104,9 @@ mod tests {
                 ("Stop server".to_string(), "<Control>period".to_string())
             ]
         );
-        assert_eq!(row(2, 0), ("Keyboard shortcuts", "<Control>question"));
-        assert_eq!(row(2, 2), ("Move between the sidebar and the section", "F6"));
-        assert_eq!(row(2, 3), ("Quit", "<Control>q"));
+        assert_eq!(row(2, 0), ("Focus on message", "<Control><Shift>Return"));
+        assert_eq!(row(3, 0), ("Keyboard shortcuts", "<Control>question"));
+        assert_eq!(row(3, 2), ("Move between the sidebar and the section", "F6"));
+        assert_eq!(row(3, 3), ("Quit", "<Control>q"));
     }
 }
