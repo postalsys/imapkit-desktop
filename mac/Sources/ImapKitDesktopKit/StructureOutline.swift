@@ -49,6 +49,33 @@ struct OutlineMetrics {
 
     /// Where a part of the depth starts, after the gutter and the indent guides
     func content(_ depth: Int) -> CGFloat { gutter + CGFloat(depth) * Self.indent }
+
+    /// the height of one line of the small font, and of a row of one line
+    static let smallLine = ceil(smallFont.ascender - smallFont.descender + smallFont.leading)
+    static let rowHeight: CGFloat = 26
+
+    /// The height of a text of the small font wrapped at a width
+    static func wrappedHeight(_ text: String, width: CGFloat) -> CGFloat {
+        ceil((text as NSString).boundingRect(with: NSSize(width: max(width, 40), height: 100_000), options: [.usesLineFragmentOrigin],
+                                             attributes: [.font: smallFont]).height)
+    }
+
+    /// Where the folded line under the type starts
+    func underX(_ node: StructureNode) -> CGFloat { content(node.depth) + Self.chip + 4 }
+
+    /// What goes on the line under the type: the encoding below 480 points, the details below 560
+    func under(_ node: StructureNode) -> String {
+        [foldEncoding ? node.encoding : nil, foldDetails && !node.details.isEmpty ? node.details : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The height of a part's row: the details are never cut off, they wrap in their column (or under the type)
+    func height(of node: StructureNode) -> CGFloat {
+        let under = under(node)
+        if !under.isEmpty { return Self.rowHeight - 4 + Self.wrappedHeight(under, width: width - 8 - underX(node)) + 4 }
+        guard !node.details.isEmpty else { return Self.rowHeight }
+        let details = Self.wrappedHeight(node.details, width: width - 8 - detailsX)
+        return Self.rowHeight + max(0, details - Self.smallLine)
+    }
 }
 
 /// The table of the rows: the keys of the editor (docs/structure-view-plan.md, Keyboard)
@@ -125,12 +152,10 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         guard let document = owner?.document else { return }
         let width = scroll.contentView.bounds.width
         guard abs(width - metrics.width) > 0.5 else { return }
-        let before = (metrics.foldDetails, metrics.foldEncoding)
         metrics = OutlineMetrics(document, width: width)
         table.tableColumns.first?.width = width
-        if before != (metrics.foldDetails, metrics.foldEncoding) {
-            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
-        }
+        // the wrapped details change the rows' heights with the width
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
         for row in 0..<rows.count {
             (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? StructureRowCell)?.metrics = metrics
         }
@@ -170,8 +195,7 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         guard case .part(let index) = rows[row], let node = owner?.document?.nodes[index] else { return 22 }
-        let under = (metrics.foldDetails && !node.details.isEmpty) || (metrics.foldEncoding && node.encoding != nil)
-        return under ? 40 : 26
+        return metrics.height(of: node)
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -348,13 +372,13 @@ final class StructureRowCell: NSTableCellView {
             NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: min(share, track.width), height: 3), xRadius: 1.5, yRadius: 1.5).fill()
         }
         // the details: on the line, or with the encoding on a second line under the type
-        let under = [metrics.foldEncoding ? node.encoding : nil, metrics.foldDetails && !node.details.isEmpty ? node.details : nil].compactMap { $0 }
+        // the details in their column, wrapped, or with the encoding under the type
+        let under = metrics.under(node)
         if !metrics.foldDetails, !node.details.isEmpty {
-            draw(node.details, x: metrics.detailsX, y: 0, height: lineHeight, font: OutlineMetrics.smallFont, color: .secondaryLabelColor, maxX: bounds.width - 8)
+            drawWrapped(node.details, x: metrics.detailsX, y: (lineHeight - OutlineMetrics.smallLine) / 2, maxX: bounds.width - 8)
         }
         if !under.isEmpty {
-            draw(under.joined(separator: ", "), x: typeX, y: lineHeight - 6, height: bounds.height - lineHeight + 6, font: OutlineMetrics.smallFont,
-                 color: .secondaryLabelColor, maxX: bounds.width - 8)
+            drawWrapped(under, x: metrics.underX(node), y: lineHeight - 4, maxX: bounds.width - 8)
         }
     }
 
@@ -363,6 +387,14 @@ final class StructureRowCell: NSTableCellView {
             .withSymbolConfiguration(.init(pointSize: 9, weight: .bold).applying(.init(paletteColors: [ink(.secondaryLabelColor)]))) else { return }
         let size = image.size
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: min(rect.height, 26) / 2 - size.height / 2, width: size.width, height: size.height).integral)
+    }
+
+    /// Text in the small font and the secondary color, wrapped at maxX, never cut off
+    private func drawWrapped(_ text: String, x: CGFloat, y: CGFloat, maxX: CGFloat) {
+        let width = max(40, maxX - x)
+        let attributes: [NSAttributedString.Key: Any] = [.font: OutlineMetrics.smallFont, .foregroundColor: ink(.secondaryLabelColor)]
+        (text as NSString).draw(with: NSRect(x: x, y: y, width: width, height: OutlineMetrics.wrappedHeight(text, width: width)),
+                                options: [.usesLineFragmentOrigin], attributes: attributes)
     }
 
     /// One line of text, vertically centered in its band and cut at maxX
