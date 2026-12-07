@@ -216,10 +216,12 @@ impl MainWindow {
             .title_widget(&title)
             .centering_policy(adw::CenteringPolicy::Strict)
             .build();
+        // active: the binding below gives the split view its state, and a wide window starts with the sidebar
         let show_sidebar = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
             .tooltip_text("Show sidebar")
             .visible(false)
+            .active(true)
             .build();
         crate::a11y::name(&show_sidebar, "Show sidebar");
         header.pack_start(&show_sidebar);
