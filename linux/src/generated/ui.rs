@@ -41,6 +41,8 @@ pub enum Command {
     ReadingPaneOff,
     ShowFolders,
     FocusMessage,
+    ShowStructure,
+    ShowSource,
     CheckUpdates,
     ThirdPartyNotices,
     About,
@@ -63,6 +65,16 @@ pub enum RowKind {
     Number,
     Text,
     Choice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SortKey {
+    Date,
+    Sender,
+    Subject,
+    Size,
+    Flagged,
+    Unread,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,6 +110,15 @@ pub struct CommandInfo {
     pub check_value: Option<&'static str>,
     pub needs: Option<&'static str>,
     pub key: Option<Key>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SortInfo {
+    pub id: SortKey,
+    pub name: &'static str,
+    pub label: &'static str,
+    pub access_key: Option<&'static str>,
+    pub ascending: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -177,10 +198,21 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { id: Command::ReadingPaneBottom, name: "reading_pane_bottom", label: "Bottom", access_key: None, submenu_access_key: Some("R"), menu: Menu::View, submenu: Some("Reading pane"), separator_before: false, check_preference: Some("readingPane"), check_value: Some("bottom"), needs: None, key: None },
     CommandInfo { id: Command::ReadingPaneOff, name: "reading_pane_off", label: "Off", access_key: None, submenu_access_key: Some("R"), menu: Menu::View, submenu: Some("Reading pane"), separator_before: false, check_preference: Some("readingPane"), check_value: Some("off"), needs: None, key: None },
     CommandInfo { id: Command::ShowFolders, name: "show_folders", label: "Show folders", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: Some("showFolders"), check_value: Some("true"), needs: None, key: None },
-    CommandInfo { id: Command::FocusMessage, name: "focus_message", label: "Focus on message", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::FocusMessage, name: "focus_message", label: "Focus on message", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "Enter" }) },
+    CommandInfo { id: Command::ShowStructure, name: "show_structure", label: "Show structure", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "U" }) },
+    CommandInfo { id: Command::ShowSource, name: "show_source", label: "Show source", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: false, name: "U" }) },
     CommandInfo { id: Command::CheckUpdates, name: "check_updates", label: "Check for updates\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::ThirdPartyNotices, name: "third_party_notices", label: "Third-party notices", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::About, name: "about", label: "About ImapKit Desktop", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
+];
+
+pub const SORT_KEYS: &[SortInfo] = &[
+    SortInfo { id: SortKey::Date, name: "date", label: "Date", access_key: Some("D"), ascending: false },
+    SortInfo { id: SortKey::Sender, name: "sender", label: "Sender", access_key: Some("S"), ascending: true },
+    SortInfo { id: SortKey::Subject, name: "subject", label: "Subject", access_key: Some("U"), ascending: true },
+    SortInfo { id: SortKey::Size, name: "size", label: "Size", access_key: Some("Z"), ascending: false },
+    SortInfo { id: SortKey::Flagged, name: "flagged", label: "Flagged", access_key: Some("F"), ascending: false },
+    SortInfo { id: SortKey::Unread, name: "unread", label: "Unread", access_key: Some("N"), ascending: false },
 ];
 
 pub const PAGES: &[Page] = &[
@@ -193,6 +225,23 @@ pub const PAGES: &[Page] = &[
     Page { section: Section::Oauth, groups: &[RowGroup { id: "provider", custom: None, title: "Provider", description: None, rows: &[Row { key: "oauth.enabled", kind: RowKind::Toggle, title: "Enable the OAuth provider", description: Some("Turns on the XOAUTH2 and OAUTHBEARER extensions too."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "oauth.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8085, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.consent", kind: RowKind::Choice, title: "Sign-ins", description: Some("Always allow redirects with a code right away, always deny with access_denied."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[Choice { value: "prompt", label: "Ask on a consent page" }, Choice { value: "approve", label: "Always allow" }, Choice { value: "deny", label: "Always deny" }], needs: &[] }, Row { key: "oauth.tokenLifetime", kind: RowKind::Number, title: "Access tokens last", description: Some("Set it short to test how a client refreshes its token."), unit: Some("seconds"), min: 1, max: 31536000, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }, Row { key: "oauth.alwaysRefresh", kind: RowKind::Toggle, title: "Give a refresh token to every sign-in", description: Some("Like Google. Otherwise only for the offline_access scope."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: Some("oauth.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "next_sign_in", custom: Some("oauth_queue"), title: "Next sign-in", description: None, rows: &[] }, RowGroup { id: "clients", custom: Some("oauth_clients"), title: "Clients", description: Some("Redirects go to loopback (127.0.0.1, localhost) on any port."), rows: &[] }, RowGroup { id: "tokens", custom: Some("oauth_tokens"), title: "Issued tokens", description: None, rows: &[] }] },
     Page { section: Section::Rest, groups: &[RowGroup { id: "rest", custom: None, title: "Server", description: None, rows: &[Row { key: "rest.enabled", kind: RowKind::Toggle, title: "Enable the REST API", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "rest.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8143, nullable: false, empty: None, secret: false, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }, Row { key: "rest.token", kind: RowKind::Text, title: "Token", description: Some("Optional. With a token, every request needs Authorization: Bearer <token>."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: true, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "rest_address", custom: Some("rest_address"), title: "Address", description: None, rows: &[] }, RowGroup { id: "rest_reference", custom: Some("rest_reference"), title: "Reference", description: None, rows: &[] }] },
 ];
+
+pub mod messages_layout {
+    pub const WIDE_FROM: i32 = 1000;
+    pub const MIDDLE_FROM: i32 = 700;
+    pub const HYSTERESIS: i32 = 16;
+    pub const FOLDERS_WIDTH: i32 = 200;
+    pub const FOLDERS_MIN: i32 = 160;
+    pub const FOLDERS_MAX: i32 = 280;
+    pub const LIST_WIDTH: i32 = 320;
+    pub const LIST_MIN: i32 = 260;
+    pub const LIST_MAX: i32 = 480;
+    pub const MIDDLE_LIST_WIDTH: i32 = 300;
+    pub const READER_MIN: i32 = 420;
+    pub const PICKER_MAX_HEIGHT: i32 = 520;
+    pub const BOTTOM_LIST_PERCENT: i32 = 50;
+    pub const BOTTOM_READER_MIN: i32 = 240;
+}
 
 pub mod words {
     pub const APP_NAME: &str = "ImapKit Desktop";
@@ -233,7 +282,6 @@ pub mod words {
     pub const OPENAPI_OFF: &str = "Turn on the REST API and restart the server to open it.";
     pub const ACCOUNT_EXISTS: &str = "An account named {name} already exists.";
     pub const CLIENT_TLS: &str = "SSL/TLS";
-    pub const COMING_SOON: &str = "This section is being built.";
     pub const ABOUT: &str = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
     pub const MESSAGES_AS_SENT_NOTE: &str = "Messages keep their own colors in dark mode.";
     pub const IMPORT_TITLE: &str = "Import mailboxes?";

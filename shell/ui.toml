@@ -227,6 +227,27 @@ check = { preference = "showFolders", value = true }
 id = "focus_message"
 label = "Focus on message"
 menu = "view"
+key = "mod+shift+Enter"
+
+# Ctrl+U is Mark as unread on Windows (as in Outlook) and Shift+Cmd+U Mark as read on the Mac; Alt and Option are not
+# modifiers of the table (Ctrl+Alt is AltGr on many layouts)
+[[commands]]
+id = "show_structure"
+label = "Show structure"
+menu = "view"
+key = "mod+shift+U"
+
+[commands.mac]
+key = "mod+shift+B"
+
+[[commands]]
+id = "show_source"
+label = "Show source"
+menu = "view"
+key = "mod+U"
+
+[commands.windows]
+key = "mod+shift+S"
 
 [[commands]]
 id = "check_updates"
@@ -249,6 +270,57 @@ separator_before = true
 
 [commands.mac]
 menu = "app"
+
+# The orders of the message list, the sort of the sidecar's messages method (SORT_KEYS of sidecar/src/defaults.js).
+# access_key is the letter in the Windows menu, ascending the direction a key starts in when it is picked
+[[sort_keys]]
+id = "date"
+label = "Date"
+access_key = "D"
+
+[[sort_keys]]
+id = "sender"
+label = "Sender"
+access_key = "S"
+ascending = true
+
+[[sort_keys]]
+id = "subject"
+label = "Subject"
+access_key = "U"
+ascending = true
+
+[[sort_keys]]
+id = "size"
+label = "Size"
+access_key = "Z"
+
+[[sort_keys]]
+id = "flagged"
+label = "Flagged"
+access_key = "F"
+
+[[sort_keys]]
+id = "unread"
+label = "Unread"
+access_key = "N"
+
+# The panes of Messages by the content width C (docs/design.md, Messages), in points on the Mac and DIPs on Windows
+# and Linux: three panes from wide_from, the folders folded into a picker from middle_from, one pane at a time under
+# it, with hysteresis of slack around each line so the layout does not flip back and forth there. Widths are a
+# default with its bounds; the reading pane takes the rest, at least reader_min, and the folder picker or flyout is
+# at most picker_max_height tall. With the reading pane at the bottom the list starts at list_percent of the height
+# and the reading pane keeps at least reader_min
+[messages_layout]
+wide_from = 1000
+middle_from = 700
+hysteresis = 16
+folders = { width = 200, min = 160, max = 280 }
+list = { width = 320, min = 260, max = 480 }
+middle_list_width = 300
+reader_min = 420
+picker_max_height = 520
+bottom = { list_percent = 50, reader_min = 240 }
 
 # Words every platform shows. Text composed from the server's data comes from the sidecar, not from here. {name}
 # marks a value the shell puts in.
@@ -291,7 +363,6 @@ after_restart_group = "After the restart"
 openapi_off = "Turn on the REST API and restart the server to open it."
 account_exists = "An account named {name} already exists."
 client_tls = "SSL/TLS"
-coming_soon = "This section is being built."
 about = "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com)."
 messages_as_sent_note = "Messages keep their own colors in dark mode."
 import_title = "Import mailboxes?"

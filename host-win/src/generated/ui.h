@@ -7,9 +7,10 @@ namespace gen {
 
 enum class Group { Server, Activity, Tools };
 enum class Section { Overview, Accounts, Extensions, Limits, Faults, Smtp, Oauth, Rest, Connections, Messages, Client };
-enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, CheckUpdates, ThirdPartyNotices, About };
+enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, ShowStructure, ShowSource, CheckUpdates, ThirdPartyNotices, About };
 enum class Menu { None, File, View, Help, App };
 enum class RowKind { Toggle, Port, OptionalPort, Number, Text, Choice };
+enum class SortKey { Date, Sender, Subject, Size, Flagged, Unread };
 
 struct Key {
     bool primary;
@@ -41,6 +42,14 @@ struct CommandInfo {
     const char* checkValue;
     const char* needs;
     Key key;
+};
+
+struct SortInfo {
+    SortKey id;
+    const char* name;
+    const wchar_t* label;
+    const char* accessKey;
+    bool ascending;
 };
 
 struct Choice {
@@ -112,10 +121,20 @@ inline constexpr CommandInfo kCommands[] = {
     {Command::ReadingPaneBottom, "reading_pane_bottom", L"Bottom", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "bottom", nullptr, {false, false, nullptr}},
     {Command::ReadingPaneOff, "reading_pane_off", L"Off", nullptr, "R", Menu::View, L"Reading pane", false, "readingPane", "off", nullptr, {false, false, nullptr}},
     {Command::ShowFolders, "show_folders", L"Show folders", nullptr, nullptr, Menu::View, nullptr, false, "showFolders", "true", nullptr, {false, false, nullptr}},
-    {Command::FocusMessage, "focus_message", L"Focus on message", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::FocusMessage, "focus_message", L"Focus on message", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "Enter"}},
+    {Command::ShowStructure, "show_structure", L"Show structure", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "U"}},
+    {Command::ShowSource, "show_source", L"Show source", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "S"}},
     {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ThirdPartyNotices, "third_party_notices", L"Third-party notices", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::About, "about", L"About ImapKit Desktop", nullptr, nullptr, Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
+};
+inline constexpr SortInfo kSortKeys[] = {
+    {SortKey::Date, "date", L"Date", "D", false},
+    {SortKey::Sender, "sender", L"Sender", "S", true},
+    {SortKey::Subject, "subject", L"Subject", "U", true},
+    {SortKey::Size, "size", L"Size", "Z", false},
+    {SortKey::Flagged, "flagged", L"Flagged", "F", false},
+    {SortKey::Unread, "unread", L"Unread", "N", false},
 };
 inline constexpr Choice kList1[] = {{"127.0.0.1", L"This computer only"}, {"0.0.0.0", L"All network interfaces"}};
 inline constexpr Row kList2[] = {{"host", RowKind::Choice, L"Listen on", L"Other computers can connect only when the server listens on all network interfaces.", nullptr, 0, 0, 0, false, nullptr, false, nullptr, kList1, 2, nullptr, 0}, {"imapPort", RowKind::Port, L"IMAP port", L"Plain IMAP that a client upgrades with STARTTLS.", nullptr, 0, 0, 1143, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"imapsPort", RowKind::OptionalPort, L"IMAPS port", L"IMAP with TLS from the first byte (SSL/TLS).", nullptr, 0, 0, 1993, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}, {"smtpPort", RowKind::OptionalPort, L"SMTP port", L"Mail sent after a login goes to the Outbox, mail without one is delivered to the test accounts.", nullptr, 0, 0, 1025, false, nullptr, false, nullptr, nullptr, 0, nullptr, 0}};
@@ -148,6 +167,23 @@ inline constexpr Page kPages[] = {
     {Section::Oauth, kList19, 4},
     {Section::Rest, kList21, 3},
 };
+
+namespace messages_layout {
+inline constexpr int kWideFrom = 1000;
+inline constexpr int kMiddleFrom = 700;
+inline constexpr int kHysteresis = 16;
+inline constexpr int kFoldersWidth = 200;
+inline constexpr int kFoldersMin = 160;
+inline constexpr int kFoldersMax = 280;
+inline constexpr int kListWidth = 320;
+inline constexpr int kListMin = 260;
+inline constexpr int kListMax = 480;
+inline constexpr int kMiddleListWidth = 300;
+inline constexpr int kReaderMin = 420;
+inline constexpr int kPickerMaxHeight = 520;
+inline constexpr int kBottomListPercent = 50;
+inline constexpr int kBottomReaderMin = 240;
+}  // namespace messages_layout
 
 namespace words {
 inline constexpr const wchar_t* AppName = L"ImapKit Desktop";
@@ -188,7 +224,6 @@ inline constexpr const wchar_t* AfterRestartGroup = L"After the restart";
 inline constexpr const wchar_t* OpenapiOff = L"Turn on the REST API and restart the server to open it.";
 inline constexpr const wchar_t* AccountExists = L"An account named {name} already exists.";
 inline constexpr const wchar_t* ClientTls = L"SSL/TLS";
-inline constexpr const wchar_t* ComingSoon = L"This section is being built.";
 inline constexpr const wchar_t* About = L"A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).";
 inline constexpr const wchar_t* MessagesAsSentNote = L"Messages keep their own colors in dark mode.";
 inline constexpr const wchar_t* ImportTitle = L"Import mailboxes?";

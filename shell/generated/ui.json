@@ -368,7 +368,47 @@
         "checkPreference": null,
         "checkValue": null,
         "needs": null,
-        "key": null
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "U"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "S"
+        }
       },
       {
         "id": "check_updates",
@@ -628,7 +668,47 @@
         "checkPreference": null,
         "checkValue": null,
         "needs": null,
-        "key": null
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "B"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": false,
+          "name": "U"
+        }
       },
       {
         "id": "check_updates",
@@ -912,7 +992,47 @@
         "checkPreference": null,
         "checkValue": null,
         "needs": null,
-        "key": null
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "Enter"
+        }
+      },
+      {
+        "id": "show_structure",
+        "name": "show_structure",
+        "label": "Show structure",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": true,
+          "name": "U"
+        }
+      },
+      {
+        "id": "show_source",
+        "name": "show_source",
+        "label": "Show source",
+        "accessKey": null,
+        "submenuAccessKey": null,
+        "menu": "view",
+        "submenu": null,
+        "separatorBefore": false,
+        "checkPreference": null,
+        "checkValue": null,
+        "needs": null,
+        "key": {
+          "primary": true,
+          "shift": false,
+          "name": "U"
+        }
       },
       {
         "id": "check_updates",
@@ -958,6 +1078,66 @@
       }
     ]
   },
+  "sortKeys": [
+    {
+      "id": "date",
+      "name": "date",
+      "label": "Date",
+      "accessKey": "D",
+      "ascending": false
+    },
+    {
+      "id": "sender",
+      "name": "sender",
+      "label": "Sender",
+      "accessKey": "S",
+      "ascending": true
+    },
+    {
+      "id": "subject",
+      "name": "subject",
+      "label": "Subject",
+      "accessKey": "U",
+      "ascending": true
+    },
+    {
+      "id": "size",
+      "name": "size",
+      "label": "Size",
+      "accessKey": "Z",
+      "ascending": false
+    },
+    {
+      "id": "flagged",
+      "name": "flagged",
+      "label": "Flagged",
+      "accessKey": "F",
+      "ascending": false
+    },
+    {
+      "id": "unread",
+      "name": "unread",
+      "label": "Unread",
+      "accessKey": "N",
+      "ascending": false
+    }
+  ],
+  "messagesLayout": {
+    "wide_from": 1000,
+    "middle_from": 700,
+    "hysteresis": 16,
+    "folders_width": 200,
+    "folders_min": 160,
+    "folders_max": 280,
+    "list_width": 320,
+    "list_min": 260,
+    "list_max": 480,
+    "middle_list_width": 300,
+    "reader_min": 420,
+    "picker_max_height": 520,
+    "bottom_list_percent": 50,
+    "bottom_reader_min": 240
+  },
   "words": {
     "app_name": "ImapKit Desktop",
     "state_running": "Running",
@@ -997,7 +1177,6 @@
     "openapi_off": "Turn on the REST API and restart the server to open it.",
     "account_exists": "An account named {name} already exists.",
     "client_tls": "SSL/TLS",
-    "coming_soon": "This section is being built.",
     "about": "A mock IMAP and SMTP server for testing email clients, powered by ImapKit (imapkit.com).",
     "messages_as_sent_note": "Messages keep their own colors in dark mode.",
     "import_title": "Import mailboxes?",
