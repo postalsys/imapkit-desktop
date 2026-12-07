@@ -3,7 +3,6 @@
 //! ([`ConnectionsStore`]) while another section shows, so nothing is lost.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -12,20 +11,22 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::sections::icon_button;
 use crate::window::SectionView;
 
 /// A session as the sidecar describes it (the session event)
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionInfo {
     pub id: String,
+    /// what the list and the log call it, "IMAP 3"
+    pub title: String,
     pub kind: String,
-    pub number: u64,
     pub user: Option<String>,
     pub state: String,
     pub mailbox: Option<String>,
     pub secure: bool,
     pub remote_address: Option<String>,
-    /// the ISO date it started
+    /// when it started, as the locale writes a time
     pub started: String,
     pub closed: bool,
 }
@@ -36,15 +37,13 @@ impl SessionInfo {
         let id = data.get("id")?.as_str()?.to_string();
         let text = |key: &str| data.get(key).and_then(Value::as_str).map(str::to_string);
         Some(SessionInfo {
+            title: text("title")
+                .or_else(|| previous.map(|p| p.title.clone()))
+                .unwrap_or_else(|| id.clone()),
             id,
             kind: text("kind")
                 .or_else(|| previous.map(|p| p.kind.clone()))
                 .unwrap_or_else(|| "imap".to_string()),
-            number: data
-                .get("number")
-                .and_then(Value::as_u64)
-                .or(previous.map(|p| p.number))
-                .unwrap_or(0),
             user: text("user").or_else(|| previous.and_then(|p| p.user.clone())),
             state: text("state")
                 .or_else(|| previous.map(|p| p.state.clone()))
@@ -57,25 +56,28 @@ impl SessionInfo {
                 .unwrap_or(false),
             remote_address: text("remoteAddress").or_else(|| previous.and_then(|p| p.remote_address.clone())),
             started: text("started")
+                .map(|iso| local_time(&iso, false))
                 .or_else(|| previous.map(|p| p.started.clone()))
                 .unwrap_or_default(),
             closed: data.get("type").and_then(Value::as_str) == Some("close"),
         })
-    }
-
-    pub fn title(&self) -> String {
-        format!("{} {}", self.kind.to_uppercase(), self.number)
     }
 }
 
 /// A line of the protocol log
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogLine {
+    /// its place among every line the log was given, counted from 1
+    pub number: u64,
     pub session: String,
+    /// the session's name in the log, "IMAP 3"
+    pub title: String,
     /// in (from the client), out (from the server) or ui (a change made in the app)
     pub direction: String,
     pub text: String,
-    /// the ISO time it came
+    /// the text in lower case, for the filter
+    pub lower: String,
+    /// the local time it came, 14:03:07.512
     pub time: String,
 }
 
@@ -94,15 +96,20 @@ impl LogLine {
 #[derive(Default)]
 pub struct ConnectionsStore {
     pub sessions: RefCell<Vec<SessionInfo>>,
+    /// grows with every change of the sessions, for a view to fill its list again only then
+    pub sessions_generation: Cell<u64>,
     pub lines: RefCell<Vec<LogLine>>,
-    /// grows with every change of the log, for a view to know it has to show it again
-    pub generation: Cell<u64>,
+    /// how many lines the log was given, the number of the last one
+    pub appended: Cell<u64>,
+    /// grows when lines are cleared, for a view to show its log again from the start
+    pub cleared: Cell<u64>,
     on_change: RefCell<Option<Rc<dyn Fn()>>>,
     scheduled: Cell<bool>,
 }
 
-/// At most this many lines, the oldest go first
+/// At most this many lines: past it, the oldest go down to TRIM_TO in one go
 const MAX_LINES: usize = 20_000;
+const TRIM_TO: usize = 18_000;
 
 impl ConnectionsStore {
     pub fn session(self: &Rc<Self>, data: &Value) {
@@ -118,6 +125,7 @@ impl ConnectionsStore {
                 None => sessions.push(info),
             }
         }
+        self.sessions_generation.set(self.sessions_generation.get() + 1);
         self.changed();
     }
 
@@ -126,27 +134,32 @@ impl ConnectionsStore {
         let (Some(id), Some(body)) = (text("id"), text("text")) else {
             return;
         };
+        let time = local_time(text("time").unwrap_or(""), true);
         {
             let mut lines = self.lines.borrow_mut();
             for line in body.split(['\r', '\n']).filter(|line| !line.is_empty()) {
+                self.appended.set(self.appended.get() + 1);
                 lines.push(LogLine {
+                    number: self.appended.get(),
                     session: id.to_string(),
+                    title: text("title").unwrap_or(id).to_string(),
                     direction: text("direction").unwrap_or("out").to_string(),
                     text: line.to_string(),
-                    time: text("time").unwrap_or("").to_string(),
+                    lower: line.to_lowercase(),
+                    time: time.clone(),
                 });
             }
             if lines.len() > MAX_LINES {
-                let extra = lines.len() - MAX_LINES;
+                let extra = lines.len() - TRIM_TO;
                 lines.drain(..extra);
             }
         }
-        self.generation.set(self.generation.get() + 1);
         self.changed();
     }
 
     pub fn clear_closed(self: &Rc<Self>) {
         self.sessions.borrow_mut().retain(|session| !session.closed);
+        self.sessions_generation.set(self.sessions_generation.get() + 1);
         self.changed();
     }
 
@@ -155,7 +168,7 @@ impl ConnectionsStore {
         self.lines
             .borrow_mut()
             .retain(|line| session.is_some_and(|session| line.session != session));
-        self.generation.set(self.generation.get() + 1);
+        self.cleared.set(self.cleared.get() + 1);
         self.changed();
     }
 
@@ -167,23 +180,15 @@ impl ConnectionsStore {
         open.chain(closed).cloned().collect()
     }
 
-    /// The sessions' titles by their IDs, as the list names them ("IMAP 3" for imap-3)
-    pub fn titles(&self) -> HashMap<String, String> {
-        self.sessions
-            .borrow()
-            .iter()
-            .map(|session| (session.id.clone(), session.title()))
-            .collect()
-    }
-
-    /// The lines of a session (all for None) that have `filter` in them, any case
-    pub fn shown_lines(&self, session: Option<&str>, filter: &str) -> Vec<LogLine> {
+    /// The lines after the line numbered `after` of a session (all for None) that have `filter` in them, any case
+    pub fn shown_lines(&self, session: Option<&str>, filter: &str, after: u64) -> Vec<LogLine> {
         let needle = filter.to_lowercase();
-        self.lines
-            .borrow()
+        let lines = self.lines.borrow();
+        let start = lines.partition_point(|line| line.number <= after);
+        lines[start..]
             .iter()
             .filter(|line| session.is_none_or(|session| line.session == session))
-            .filter(|line| needle.is_empty() || line.text.to_lowercase().contains(&needle))
+            .filter(|line| needle.is_empty() || line.lower.contains(&needle))
             .cloned()
             .collect()
     }
@@ -232,7 +237,7 @@ pub fn log_text(lines: &[LogLine], data_only: bool) -> String {
             if data_only {
                 line.text.clone()
             } else {
-                format!("{} {} {}", local_time(&line.time, true), line.who(), line.text)
+                format!("{} {} {}", line.time, line.who(), line.text)
             }
         })
         .collect::<Vec<_>>()
@@ -244,7 +249,7 @@ pub fn log_text(lines: &[LogLine], data_only: bool) -> String {
 type ColumnText = fn(&SessionInfo) -> String;
 
 const COLUMNS: &[(&str, ColumnText)] = &[
-    ("Session", |s| s.title()),
+    ("Session", |s| s.title.clone()),
     ("User", |s| s.user.clone().unwrap_or_default()),
     ("State", |s| {
         if s.closed {
@@ -256,7 +261,7 @@ const COLUMNS: &[(&str, ColumnText)] = &[
     ("Mailbox", |s| s.mailbox.clone().unwrap_or_default()),
     ("TLS", |s| if s.secure { "TLS".to_string() } else { String::new() }),
     ("Address", |s| s.remote_address.clone().unwrap_or_default()),
-    ("Started", |s| local_time(&s.started, false)),
+    ("Started", |s| s.started.clone()),
 ];
 
 pub struct ConnectionsView {
@@ -271,21 +276,15 @@ pub struct ConnectionsView {
     /// Disconnect and Send raw data in the header bar: with their words, and as icons on a narrow window
     disconnect: [gtk::Button; 2],
     inject: [gtk::Button; 2],
-    shown_generation: Cell<u64>,
+    /// the sessions' generation the list shows
+    shown_sessions: Cell<u64>,
+    /// what the log shows: through which line, after which clear, how wide its session column is and how many lines
+    shown_through: Cell<u64>,
+    shown_cleared: Cell<u64>,
+    shown_width: Cell<usize>,
+    rendered: Cell<usize>,
     /// set while the list is filled again, so the selection's signal does not show the log for each step
     reloading: Cell<bool>,
-}
-
-/// A flat icon button with its words as the tooltip and the name screen readers say
-fn icon(name: &str, words: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(name)
-        .tooltip_text(words)
-        .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
-    button
 }
 
 /// An item of a popover menu
@@ -306,7 +305,7 @@ impl ConnectionsView {
             .css_classes(["dim-label", "numeric", "caption"])
             .build();
         counters.update_property(&[gtk::accessible::Property::Label("IMAP counters")]);
-        let clear_closed = icon("edit-clear-all-symbolic", "Clear closed sessions");
+        let clear_closed = icon_button("edit-clear-all-symbolic", "Clear closed sessions", "");
         let session_bar = gtk::Box::builder().spacing(4).build();
         session_bar.append(&counters);
         session_bar.append(&clear_closed);
@@ -408,7 +407,7 @@ impl ConnectionsView {
             .width_chars(8)
             .hexpand(true)
             .build();
-        let copy = icon("edit-copy-symbolic", crate::generated::words::COPY);
+        let copy = icon_button("edit-copy-symbolic", crate::generated::words::COPY, "");
         let copy_data = menu_item("Copy data only");
         let save = menu_item("Save\u{2026}");
         let clear = menu_item("Clear the log");
@@ -516,7 +515,11 @@ impl ConnectionsView {
             selected_only,
             disconnect,
             inject,
-            shown_generation: Cell::new(u64::MAX),
+            shown_sessions: Cell::new(u64::MAX),
+            shown_through: Cell::new(0),
+            shown_cleared: Cell::new(u64::MAX),
+            shown_width: Cell::new(0),
+            rendered: Cell::new(0),
             reloading: Cell::new(false),
         });
         view.connect(app, &clear_closed, &copy, &copy_data, &save, &clear);
@@ -546,7 +549,6 @@ impl ConnectionsView {
         app.connections.on_change(Some(Rc::new(move || {
             if let Some(view) = weak.upgrade() {
                 view.refresh();
-                view.refresh_stats();
             }
         })));
         let on = |button: &gtk::Button, act: fn(&Rc<ConnectionsView>)| {
@@ -583,19 +585,28 @@ impl ConnectionsView {
                 && !view.reloading.get()
             {
                 view.update_buttons();
-                view.show_log();
+                if view.selected_only.is_active() {
+                    view.show_log(true);
+                }
             }
         });
+        // the search field waits 150 ms after the last key
         let weak = Rc::downgrade(self);
         self.filter.connect_search_changed(move |_| {
             if let Some(view) = weak.upgrade() {
-                view.show_log();
+                view.show_log(true);
             }
         });
         let weak = Rc::downgrade(self);
         self.selected_only.connect_toggled(move |_| {
             if let Some(view) = weak.upgrade() {
-                view.show_log();
+                view.show_log(true);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.show_log(true);
             }
         });
     }
@@ -616,9 +627,14 @@ impl ConnectionsView {
         }
     }
 
-    /// Shows the sessions again, keeping the selected one, and the log when it changed
+    /// Shows the sessions again when they changed, keeping the selected one, and the log's new lines
     pub fn refresh(&self) {
         let Some(app) = self.app.upgrade() else { return };
+        let generation = app.connections.sessions_generation.get();
+        if self.shown_sessions.replace(generation) == generation {
+            self.show_log(false);
+            return;
+        }
         let selected = self.selected().map(|session| session.id);
         let sessions = app.connections.ordered();
         self.reloading.set(true);
@@ -629,9 +645,7 @@ impl ConnectionsView {
             .set_selected(index.map_or(gtk::INVALID_LIST_POSITION, |index| index as u32));
         self.reloading.set(false);
         self.update_buttons();
-        if app.connections.generation.get() != self.shown_generation.get() {
-            self.show_log();
-        }
+        self.show_log(false);
     }
 
     fn update_buttons(&self) {
@@ -653,106 +667,113 @@ impl ConnectionsView {
         let weak = Rc::downgrade(self);
         sidecar.send("stats", json!({}), move |reply| {
             if let Some(view) = weak.upgrade() {
-                let line = match reply {
-                    Ok(stats) if stats.is_object() => crate::forms::stats_line(&stats),
-                    _ => String::new(),
-                };
+                let line = reply
+                    .ok()
+                    .and_then(|stats| stats.get("line").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_default();
                 view.counters.set_label(&line);
             }
         });
     }
 
-    fn shown_lines(&self) -> Vec<LogLine> {
+    /// The lines the log shows after the line numbered `after`
+    fn shown_lines(&self, after: u64) -> Vec<LogLine> {
         let Some(app) = self.app.upgrade() else {
             return Vec::new();
         };
         app.connections
-            .shown_lines(self.log_session().as_deref(), &self.filter.text())
+            .shown_lines(self.log_session().as_deref(), &self.filter.text(), after)
     }
 
     /// The log of the selected session or of all, the time and C: or S: quieter, the client's lines in the accent
-    /// color; it keeps to the end when it was there
-    fn show_log(&self) {
+    /// color; it keeps to the end when it was there. Only the lines that came since the last time are added, unless
+    /// `full` (another filter, scope or look), a clear, a session column that has to grow or a long log asks for all
+    fn show_log(&self, full: bool) {
         let Some(app) = self.app.upgrade() else { return };
-        self.shown_generation.set(app.connections.generation.get());
-        let lines = self.shown_lines();
+        let store = &app.connections;
+        let cleared = store.cleared.get();
+        let all = !self.selected_only.is_active();
+        let mut full = full || self.shown_cleared.replace(cleared) != cleared || self.rendered.get() > 6000;
+        let mut lines = self.shown_lines(if full { 0 } else { self.shown_through.get() });
+        // the session column as wide as its longest title, so every line's text starts in the same place
+        let width = |lines: &[LogLine]| lines.iter().map(|line| line.title.chars().count()).max().unwrap_or(0);
+        if !full && all && width(&lines) > self.shown_width.get() {
+            full = true;
+            lines = self.shown_lines(0);
+        }
+        self.shown_through.set(store.appended.get());
+        if !full && lines.is_empty() {
+            return;
+        }
+        let start = if full { lines.len().saturating_sub(5000) } else { 0 };
+        let lines = &lines[start..];
         let buffer = self.log.buffer();
-        let table = buffer.tag_table();
         let tag = |name: &str| {
+            let table = buffer.tag_table();
             table.lookup(name).unwrap_or_else(|| {
                 let tag = gtk::TextTag::new(Some(name));
                 table.add(&tag);
                 tag
             })
         };
-        let dark = adw::StyleManager::default().is_dark();
-        tag("meta").set_foreground_rgba(Some(&if dark {
-            gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 0.45)
-        } else {
-            gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.45)
-        }));
-        tag("in").set_foreground(Some(if dark { "#78aeed" } else { "#1c71d8" }));
-        tag("ui").set_foreground_rgba(Some(&if dark {
-            gtk::gdk::RGBA::new(1.0, 1.0, 1.0, 0.6)
-        } else {
-            gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.6)
-        }));
-        let all = !self.selected_only.is_active();
-        let start = lines.len().saturating_sub(5000);
-        let titles = app.connections.titles();
-        let session_title = |line: &LogLine| {
-            titles
-                .get(&line.session)
-                .cloned()
-                .unwrap_or_else(|| line.session.clone())
-        };
-        // the session column as wide as its longest title, so every line's text starts in the same place
-        let width = if all {
-            lines[start..]
-                .iter()
-                .map(|line| session_title(line).chars().count())
-                .max()
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        if full {
+            let dark = adw::StyleManager::default().is_dark();
+            let quiet = |alpha| {
+                if dark {
+                    gtk::gdk::RGBA::new(1.0, 1.0, 1.0, alpha)
+                } else {
+                    gtk::gdk::RGBA::new(0.0, 0.0, 0.0, alpha)
+                }
+            };
+            tag("meta").set_foreground_rgba(Some(&quiet(0.45)));
+            tag("in").set_foreground(Some(if dark { "#78aeed" } else { "#1c71d8" }));
+            tag("ui").set_foreground_rgba(Some(&quiet(0.6)));
+            self.shown_width.set(if all { width(lines).max(8) } else { 0 });
+            self.rendered.set(0);
+        }
+        let column = self.shown_width.get();
         let prefix = |line: &LogLine| {
             let session = if all {
-                format!(" {:<width$}", session_title(line))
+                format!(" {:<column$}", line.title)
             } else {
                 String::new()
             };
-            format!("{}{session} {} ", local_time(&line.time, true), line.who())
+            format!("{}{session} {} ", line.time, line.who())
         };
-        // the hanging indent: a wrapped line goes on under the text, not under the time
-        if let Some(first) = lines.get(start) {
-            let indent = self.log.create_pango_layout(Some(&prefix(first))).pixel_size().0;
-            let hanging = tag("hanging");
-            // Pango's hanging indent: a negative indent keeps the first line at the margin and indents the rest
-            hanging.set_indent(-indent);
-        }
         let scroll = self.log.parent().and_downcast::<gtk::ScrolledWindow>();
         let at_end = scroll.as_ref().is_none_or(|scroll| {
             let adjustment = scroll.vadjustment();
             adjustment.value() + adjustment.page_size() >= adjustment.upper() - 20.0
         });
-        buffer.set_text("");
-        if lines.is_empty() {
-            let mut end = buffer.end_iter();
-            buffer.insert_with_tags_by_name(&mut end, "No traffic yet.", &["meta"]);
-            return;
+        if full {
+            buffer.set_text("");
+            let Some(first) = lines.first() else {
+                let mut end = buffer.end_iter();
+                buffer.insert_with_tags_by_name(&mut end, "No traffic yet.", &["meta"]);
+                return;
+            };
+            // the hanging indent: a wrapped line goes on under the text, not under the time; Pango's negative
+            // indent keeps the first line at the margin and indents the rest
+            let indent = self.log.create_pango_layout(Some(&prefix(first))).pixel_size().0;
+            tag("hanging").set_indent(-indent);
+        } else if self.rendered.get() == 0 {
+            // the "No traffic yet." line goes
+            buffer.set_text("");
         }
-        for line in &lines[start..] {
+        for line in lines {
             let mut end = buffer.end_iter();
+            if buffer.char_count() > 0 {
+                buffer.insert(&mut end, "\n");
+            }
             buffer.insert_with_tags_by_name(&mut end, &prefix(line), &["hanging", "meta"]);
             let mut end = buffer.end_iter();
-            let text = format!("{}\n", line.text);
             match line.direction.as_str() {
-                "in" => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging", "in"]),
-                "ui" => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging", "ui"]),
-                _ => buffer.insert_with_tags_by_name(&mut end, &text, &["hanging"]),
+                "in" => buffer.insert_with_tags_by_name(&mut end, &line.text, &["hanging", "in"]),
+                "ui" => buffer.insert_with_tags_by_name(&mut end, &line.text, &["hanging", "ui"]),
+                _ => buffer.insert_with_tags_by_name(&mut end, &line.text, &["hanging"]),
             }
         }
+        self.rendered.set(self.rendered.get() + lines.len());
         if at_end {
             let mark = buffer.create_mark(None, &buffer.end_iter(), false);
             self.log.scroll_mark_onscreen(&mark);
@@ -763,28 +784,19 @@ impl ConnectionsView {
     fn copy(&self, data_only: bool) {
         self.root
             .clipboard()
-            .set_text(&log_text(&self.shown_lines(), data_only));
+            .set_text(&log_text(&self.shown_lines(0), data_only));
     }
 
     fn save(self: &Rc<Self>) {
-        let Some(window) = self.root.root().and_downcast::<gtk::Window>() else {
-            return;
-        };
-        let dialog = gtk::FileDialog::builder()
-            .title("Save the protocol log")
-            .initial_name("protocol-log.txt")
-            .modal(true)
-            .build();
-        let text = log_text(&self.shown_lines(), false);
-        let weak = self.app.clone();
-        dialog.save(Some(&window), gio::Cancellable::NONE, move |file| {
-            let Some(path) = file.ok().and_then(|file| file.path()) else {
-                return;
-            };
-            if let (Err(error), Some(app)) = (std::fs::write(&path, text), weak.upgrade()) {
-                app.alert("Could not save the log", Some(&error.to_string()));
-            }
-        });
+        if let Some(app) = self.app.upgrade() {
+            let text = log_text(&self.shown_lines(0), false);
+            app.save_text(
+                "Save the protocol log",
+                "protocol-log.txt",
+                text,
+                "Could not save the log",
+            );
+        }
     }
 
     fn disconnect_selected(&self) {
@@ -803,30 +815,20 @@ impl ConnectionsView {
         if session.closed {
             return;
         }
-        let dialog = adw::AlertDialog::new(
-            Some(&format!("Send raw data to {}", session.title())),
-            Some("The line goes to the client as it is, the server adds CRLF."),
-        );
-        let entry = gtk::Entry::builder()
-            .text("* OK [ALERT] Server maintenance in 5 minutes")
-            .activates_default(true)
-            .build();
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("send", "Send")]);
-        dialog.set_response_appearance("send", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("send"));
-        dialog.set_close_response("cancel");
         let target = app.clone();
-        dialog.connect_response(None, move |_, response| {
-            if response == "send" {
+        app.prompt(
+            &format!("Send raw data to {}", session.title),
+            Some("The line goes to the client as it is, the server adds CRLF."),
+            "* OK [ALERT] Server maintenance in 5 minutes",
+            "Send",
+            move |data| {
                 target.request(
                     "inject",
-                    json!({ "id": session.id, "data": entry.text().as_str() }),
+                    json!({ "id": session.id, "data": data }),
                     "Could not send the data",
-                );
-            }
-        });
-        dialog.present(Some(&app.main().window));
+                )
+            },
+        );
     }
 }
 
@@ -860,15 +862,20 @@ mod tests {
 
     #[test]
     fn sessions_keep_what_later_events_leave_out() {
-        let open = json!({ "type": "open", "id": "imap-1", "number": 1, "kind": "imap", "state": "Not Authenticated",
-            "remoteAddress": "127.0.0.1", "started": "2026-12-07T10:00:00.000Z", "secure": false });
+        let open = json!({ "type": "open", "id": "imap-1", "title": "IMAP 1", "kind": "imap",
+            "state": "Not Authenticated", "remoteAddress": "127.0.0.1", "started": "2026-12-07T10:00:00.000Z",
+            "secure": false });
         let first = SessionInfo::from_event(&open, None).unwrap();
-        assert_eq!(first.title(), "IMAP 1");
+        assert_eq!(first.title, "IMAP 1");
+        assert!(!first.started.is_empty());
         let login = json!({ "type": "login", "id": "imap-1", "user": "testuser", "state": "Authenticated" });
         let second = SessionInfo::from_event(&login, Some(&first)).unwrap();
         assert_eq!(second.user.as_deref(), Some("testuser"));
         assert_eq!(second.remote_address.as_deref(), Some("127.0.0.1"));
-        assert_eq!(second.started, first.started);
+        assert_eq!(
+            (second.started.as_str(), second.title.as_str()),
+            (first.started.as_str(), "IMAP 1")
+        );
         assert!(!second.closed);
         let close = SessionInfo::from_event(&json!({ "type": "close", "id": "imap-1" }), Some(&second)).unwrap();
         assert!(close.closed);
@@ -885,28 +892,42 @@ mod tests {
             ("imap-3", "open"),
             ("imap-1", "close"),
         ] {
-            store.session(&json!({ "type": kind, "id": id, "number": 1 }));
+            store.session(&json!({ "type": kind, "id": id }));
         }
         let ids: Vec<String> = store.ordered().into_iter().map(|session| session.id).collect();
         assert_eq!(ids, ["imap-3", "imap-2", "imap-1"]);
-        assert_eq!(store.titles().get("imap-2").map(String::as_str), Some("IMAP 1"));
+        assert_eq!(store.sessions_generation.get(), 4);
         store.clear_closed();
         assert_eq!(store.sessions.borrow().len(), 2);
 
-        store.trace(&json!({ "id": "imap-2", "direction": "in", "text": "a LOGIN testuser testpass\r\n", "time": "" }));
+        store.trace(&json!({ "id": "imap-2", "title": "IMAP 2", "direction": "in",
+            "text": "a LOGIN testuser testpass\r\n", "time": "" }));
         store.trace(&json!({ "id": "imap-3", "direction": "out", "text": "* OK ready\r\na OK done\r\n", "time": "" }));
         assert_eq!(store.lines.borrow().len(), 3);
-        assert_eq!(store.generation.get(), 2);
-        assert_eq!(store.shown_lines(Some("imap-3"), "").len(), 2);
-        assert_eq!(store.shown_lines(None, "login").len(), 1);
+        assert_eq!(store.appended.get(), 3);
+        assert_eq!(store.lines.borrow()[0].title, "IMAP 2");
+        assert_eq!(store.shown_lines(Some("imap-3"), "", 0).len(), 2);
+        assert_eq!(store.shown_lines(None, "LOGIN", 0).len(), 1);
+        // the lines after the second: the third only
+        assert_eq!(store.shown_lines(None, "", 2).len(), 1);
         assert_eq!(
-            log_text(&store.shown_lines(Some("imap-2"), ""), true),
+            log_text(&store.shown_lines(Some("imap-2"), "", 0), true),
             "a LOGIN testuser testpass"
         );
-        assert!(log_text(&store.shown_lines(Some("imap-2"), ""), false).ends_with("C: a LOGIN testuser testpass"));
+        assert!(log_text(&store.shown_lines(Some("imap-2"), "", 0), false).ends_with("C: a LOGIN testuser testpass"));
         store.clear_log(Some("imap-3"));
         assert_eq!(store.lines.borrow().len(), 1);
+        assert_eq!(store.cleared.get(), 1);
         store.clear_log(None);
         assert!(store.lines.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_long_log_is_cut_in_one_go() {
+        let store = Rc::new(ConnectionsStore::default());
+        let text = "x\n".repeat(MAX_LINES + 1);
+        store.trace(&json!({ "id": "imap-1", "text": text }));
+        assert_eq!(store.lines.borrow().len(), TRIM_TO);
+        assert_eq!(store.lines.borrow()[0].number, (MAX_LINES + 1 - TRIM_TO + 1) as u64);
     }
 }

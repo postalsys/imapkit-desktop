@@ -20,7 +20,7 @@ pub fn check_account_name(users: &[Value], index: Option<usize>, values: &Values
         return Some(None);
     }
     if name.chars().any(char::is_whitespace) {
-        return Some(Some("A user name has no spaces, like alice@example.com.".to_string()));
+        return Some(Some(words::USER_NAME_SPACES.to_string()));
     }
     let taken = users
         .iter()
@@ -32,10 +32,10 @@ pub fn check_account_name(users: &[Value], index: Option<usize>, values: &Values
 /// What is wrong with an account, None when it will do; `index` is the account edited, None for a new one
 pub fn check_account(users: &[Value], index: Option<usize>, values: &Values) -> Option<String> {
     if let Some(problem) = check_account_name(users, index, values) {
-        return Some(problem.unwrap_or_else(|| "Enter a user name, like alice@example.com.".to_string()));
+        return Some(problem.unwrap_or_else(|| words::USER_NAME_MISSING.to_string()));
     }
     if text(values, "password").is_empty() {
-        return Some("The account needs a password.".to_string());
+        return Some(words::PASSWORD_MISSING.to_string());
     }
     None
 }
@@ -43,11 +43,11 @@ pub fn check_account(users: &[Value], index: Option<usize>, values: &Values) -> 
 /// What is wrong with a rejected recipient
 pub fn check_rejected(values: &Values) -> Option<String> {
     if text(values, "address").is_empty() {
-        return Some("Enter an address, * matches anything.".to_string());
+        return Some(words::ADDRESS_MISSING.to_string());
     }
     match text(values, "code").trim().parse::<u32>() {
         Ok(code) if (400..=599).contains(&code) => None,
-        _ => Some("The reply code is a 4xx or 5xx code.".to_string()),
+        _ => Some(words::REPLY_CODE.to_string()),
     }
 }
 
@@ -55,13 +55,13 @@ pub fn check_rejected(values: &Values) -> Option<String> {
 pub fn check_client(clients: &[Value], index: Option<usize>, values: &Values) -> Option<String> {
     let id = text(values, "id");
     if id.is_empty() {
-        return Some("Enter the client ID of your app.".to_string());
+        return Some(words::CLIENT_ID_MISSING.to_string());
     }
     let taken = clients
         .iter()
         .enumerate()
         .any(|(at, client)| Some(at) != index && client.get("id").and_then(Value::as_str) == Some(id));
-    taken.then(|| format!("There is already a client {id}."))
+    taken.then(|| words::CLIENT_EXISTS.replace("{id}", id))
 }
 
 /// A value as a row shows it: strings as they are, other JSON as JSON
@@ -93,58 +93,6 @@ pub fn script_rule(rule: &Value) -> (String, String) {
 /// "1 message", "2 messages"
 pub fn plural(count: u64, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
-}
-
-/// A size in bytes as a person reads it: 512 bytes, 1.5 KB, 12 MB
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return plural(bytes, "byte");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if value < 10.0 {
-        format!("{value:.1} {}", UNITS[unit])
-    } else {
-        format!("{value:.0} {}", UNITS[unit])
-    }
-}
-
-/// The IMAP counters as one line after "IMAP:": sessions, logins, commands with NO and BAD, the latency, the traffic
-pub fn stats_line(stats: &Value) -> String {
-    let number = |path: &[&str]| {
-        path.iter()
-            .try_fold(stats, |value, key| value.get(key))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    };
-    let mut parts = vec![
-        plural(number(&["sessions"]), "session"),
-        plural(number(&["logins"]), "login"),
-        format!(
-            "{} ({} NO, {} BAD)",
-            plural(number(&["commands", "total"]), "command"),
-            number(&["commands", "NO"]),
-            number(&["commands", "BAD"])
-        ),
-    ];
-    if let Some(p95) = stats
-        .get("latency")
-        .and_then(|latency| latency.get("p95"))
-        .and_then(Value::as_f64)
-    {
-        parts.push(format!("p95 {p95:.2} ms"));
-    }
-    parts.push(format!(
-        "in {}, out {}",
-        size(number(&["bytes", "in"])),
-        size(number(&["bytes", "out"]))
-    ));
-    format!("IMAP: {}", parts.join("  \u{b7}  "))
 }
 
 #[cfg(test)]
@@ -216,15 +164,5 @@ mod tests {
         );
         assert_eq!(plural(1, "message"), "1 message");
         assert_eq!(plural(0, "session"), "0 sessions");
-        assert_eq!(size(512), "512 bytes");
-        assert_eq!(size(1536), "1.5 KB");
-        assert_eq!(size(20 * 1024 * 1024), "20 MB");
-        assert_eq!(
-            stats_line(&json!({
-                "sessions": 2, "logins": 1, "commands": { "total": 7, "NO": 1, "BAD": 0 },
-                "latency": { "p95": 1.234 }, "bytes": { "in": 100, "out": 2048 }
-            })),
-            "IMAP: 2 sessions  \u{b7}  1 login  \u{b7}  7 commands (1 NO, 0 BAD)  \u{b7}  p95 1.23 ms  \u{b7}  in 100 bytes, out 2.0 KB"
-        );
     }
 }

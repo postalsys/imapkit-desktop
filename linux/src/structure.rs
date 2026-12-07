@@ -9,7 +9,10 @@ use adw::prelude::*;
 use gtk::glib;
 use serde_json::Value;
 
-/// A part's row: its section number, its type, then what else a developer looks for
+use crate::forms::plural;
+
+/// A part's row of the sidecar's `flat` list: its section number, its type, then its encoding, size and lines before
+/// the sidecar's `details` (disposition, file name, charset, boundary, Content-ID)
 pub fn part_text(part: &Value) -> (String, String, String) {
     let text = |key: &str| part.get(key).and_then(Value::as_str).unwrap_or("");
     let number = |key: &str| part.get(key).and_then(Value::as_u64);
@@ -21,36 +24,12 @@ pub fn part_text(part: &Value) -> (String, String, String) {
         details.push(glib::format_size(size).to_string());
     }
     if let Some(lines) = number("lines") {
-        details.push(if lines == 1 {
-            "1 line".to_string()
-        } else {
-            format!("{lines} lines")
-        });
+        details.push(plural(lines, "line"));
     }
-    if !text("disposition").is_empty() {
-        details.push(text("disposition").to_string());
-    }
-    if !text("filename").is_empty() {
-        details.push(format!("\u{201c}{}\u{201d}", text("filename")));
-    }
-    let parameters = part.get("parameters");
-    for key in ["charset", "boundary"] {
-        if let Some(value) = parameters.and_then(|p| p.get(key)).and_then(Value::as_str) {
-            details.push(format!("{key} {value}"));
-        }
-    }
-    if !text("id").is_empty() {
-        details.push(format!("Content-ID {}", text("id")));
+    if !text("details").is_empty() {
+        details.push(text("details").to_string());
     }
     (text("part").to_string(), text("type").to_string(), details.join(", "))
-}
-
-/// The parts in tree order with their depth
-pub fn flatten(part: &Value, depth: usize, out: &mut Vec<(usize, Value)>) {
-    out.push((depth, part.clone()));
-    for child in part.get("parts").and_then(Value::as_array).into_iter().flatten() {
-        flatten(child, depth + 1, out);
-    }
 }
 
 fn boxed_list(name: &str) -> gtk::ListBox {
@@ -136,12 +115,9 @@ impl StructurePane {
     /// Shows the sidecar's messageStructure of a message, nothing for null
     pub fn show(&self, structure: &Value) {
         clear(&self.parts);
-        let mut flat = Vec::new();
-        if let Some(tree) = structure.get("structure") {
-            flatten(tree, 0, &mut flat);
-        }
-        for (depth, part) in flat {
-            let (section, kind, details) = part_text(&part);
+        for part in structure.get("flat").and_then(Value::as_array).into_iter().flatten() {
+            let depth = part.get("depth").and_then(Value::as_u64).unwrap_or(0);
+            let (section, kind, details) = part_text(part);
             let row = adw::ActionRow::builder()
                 .title(glib::markup_escape_text(&kind))
                 .subtitle(glib::markup_escape_text(&details))
@@ -189,30 +165,19 @@ mod tests {
 
     #[test]
     fn a_part_says_its_section_type_and_details() {
-        let part = json!({ "part": "2", "type": "application/pdf", "parameters": { "name": "a.pdf" }, "encoding": "base64",
-            "size": 2048, "lines": null, "disposition": "attachment", "filename": "a.pdf", "id": null });
+        let part = json!({ "part": "2", "depth": 1, "type": "application/pdf", "encoding": "base64", "size": 2048,
+            "lines": null, "details": "attachment, \u{201c}a.pdf\u{201d}" });
         let (section, kind, details) = part_text(&part);
         assert_eq!((section.as_str(), kind.as_str()), ("2", "application/pdf"));
         assert_eq!(details, "base64, 2.0\u{a0}kB, attachment, \u{201c}a.pdf\u{201d}");
         // a multipart body has no section number of its own
-        let body = json!({ "part": "", "type": "multipart/mixed", "parameters": { "boundary": "b1" } });
+        let body = json!({ "part": "", "type": "multipart/mixed", "details": "boundary b1" });
         assert_eq!(
             part_text(&body),
             (String::new(), "multipart/mixed".to_string(), "boundary b1".to_string())
         );
-        let text = json!({ "part": "1", "type": "text/plain", "parameters": { "charset": "utf-8" }, "encoding": "7bit", "lines": 1 });
+        let text =
+            json!({ "part": "1", "type": "text/plain", "encoding": "7bit", "lines": 1, "details": "charset utf-8" });
         assert_eq!(part_text(&text).2, "7bit, 1 line, charset utf-8");
-    }
-
-    #[test]
-    fn the_tree_is_listed_in_order_with_depths() {
-        let tree = json!({ "part": "", "parts": [{ "part": "1" }, { "part": "2", "parts": [{ "part": "2.1" }] }] });
-        let mut flat = Vec::new();
-        flatten(&tree, 0, &mut flat);
-        let seen: Vec<(usize, &str)> = flat
-            .iter()
-            .map(|(depth, part)| (*depth, part["part"].as_str().unwrap()))
-            .collect();
-        assert_eq!(seen, vec![(0, ""), (1, "1"), (1, "2"), (2, "2.1")]);
     }
 }

@@ -14,15 +14,15 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde_json::{Value, json};
 
-use crate::app::App;
-use crate::forms;
+use crate::app::{App, OneAtATime, local_date};
 use crate::generated::words;
 use crate::mail::{self, Folder, OUTBOX, Summary};
-use crate::sections::{Field, edit_dialog};
+use crate::sections::{Field, edit_dialog, icon_button};
 use crate::sidecar::Reply;
+use crate::state::ReadingPane;
 use crate::structure::StructurePane;
 use crate::web::DocumentView;
-use crate::window::SectionView;
+use crate::window::{SectionView, icon_name};
 
 /// What Messages shows, kept by the app so the section comes back where it was
 #[derive(Default)]
@@ -32,25 +32,26 @@ pub struct MessagesState {
     pub uid: Option<u64>,
     /// the messages whose pictures from the internet the user let in: account, path and UID
     pub pictures: HashSet<(String, String, u64)>,
+    /// the dividers as the user left them: the folders' width, the list's width (three panes, and the folder picker)
+    /// and its height (reading pane at the bottom)
+    pub folders_width: Option<i32>,
+    pub list_width: Option<i32>,
+    pub list_width_picker: Option<i32>,
+    pub list_height: Option<i32>,
 }
 
-fn flat_icon(icon: &str, words: &str) -> gtk::Button {
-    let button = gtk::Button::builder()
-        .icon_name(icon)
-        .tooltip_text(words)
-        .valign(gtk::Align::Center)
-        .css_classes(["flat"])
-        .build();
-    button.update_property(&[gtk::accessible::Property::Label(words.trim_end_matches('\u{2026}'))]);
-    button
+/// How wide the section is (docs/design.md, Messages): three panes from 1000, the folders in a picker from 700, one
+/// pane at a time under it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Wide,
+    Picker,
+    Narrow,
 }
 
 /// The date of a message as the list shows it: the time for today, else the date in the locale's format
 pub fn list_date(iso: &str) -> String {
-    let Some(time) = glib::DateTime::from_iso8601(iso, None)
-        .ok()
-        .and_then(|time| time.to_local().ok())
-    else {
+    let Some(time) = local_date(iso) else {
         return String::new();
     };
     let today = glib::DateTime::now_local()
@@ -63,9 +64,7 @@ pub fn list_date(iso: &str) -> String {
 
 /// The date of the reading pane: the day, the month's short name in the locale's language, the year and the time
 fn full_date(iso: &str) -> String {
-    glib::DateTime::from_iso8601(iso, None)
-        .ok()
-        .and_then(|time| time.to_local().ok())
+    local_date(iso)
         .and_then(|time| time.format("%-d %b %Y, %X").ok())
         .map(|text| text.to_string())
         .unwrap_or_default()
@@ -84,14 +83,113 @@ const COLUMNS: &[(&str, bool, CellText)] = &[
     }),
     ("Subject", true, |m| m.subject.clone()),
     ("Date", false, |m| list_date(&m.received)),
-    ("Size", false, |m| forms::size(m.size)),
+    ("Size", false, |m| glib::format_size(m.size).to_string()),
 ];
+
+/// The list's column beside the reading pane: the sender and the date over the subject
+fn compact_column() -> gtk::ColumnViewColumn {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let label = |classes: &[&str]| {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(classes.to_vec())
+                .build()
+        };
+        let sender = label(&[]);
+        sender.set_hexpand(true);
+        let date = label(&["dim-label", "numeric", "caption"]);
+        let top = gtk::Box::builder().spacing(6).build();
+        top.append(&sender);
+        top.append(&date);
+        let cell = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(4)
+            .margin_bottom(4)
+            .build();
+        cell.append(&top);
+        cell.append(&label(&[]));
+        item.downcast_ref::<gtk::ListItem>()
+            .expect("a list item")
+            .set_child(Some(&cell));
+    });
+    factory.connect_bind(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+        let (Some(cell), Some(object)) = (
+            item.child().and_downcast::<gtk::Box>(),
+            item.item().and_downcast::<glib::BoxedAnyObject>(),
+        ) else {
+            return;
+        };
+        let message = object.borrow::<Summary>();
+        // the row it is in, for the context menu to find
+        cell.set_widget_name(&format!("row-{}", item.position()));
+        let top = cell.first_child();
+        let sender = top
+            .as_ref()
+            .and_then(|top| top.first_child())
+            .and_downcast::<gtk::Label>();
+        let date = top
+            .as_ref()
+            .and_then(|top| top.last_child())
+            .and_downcast::<gtk::Label>();
+        let subject = cell.last_child().and_downcast::<gtk::Label>();
+        let (Some(sender), Some(date), Some(subject)) = (sender, date, subject) else {
+            return;
+        };
+        sender.set_label(&COLUMNS[1].2(&message));
+        subject.set_label(&message.subject);
+        date.set_label(&list_date(&message.received));
+        for label in [&sender, &subject] {
+            if message.seen() {
+                label.remove_css_class("unread");
+            } else {
+                label.add_css_class("unread");
+            }
+        }
+    });
+    gtk::ColumnViewColumn::builder()
+        .factory(&factory)
+        .expand(true)
+        .visible(false)
+        .build()
+}
 
 pub struct MessagesView {
     app: Weak<App>,
     me: Weak<MessagesView>,
     root: adw::BreakpointBin,
+    /// the folders over the rest when they are not a pane of their own (the picker's flyout)
     split: adw::OverlaySplitView,
+    /// the panes: the folders beside the rest, the list beside or over the reading pane, or one of them alone
+    folders_paned: gtk::Paned,
+    reading_paned: gtk::Paned,
+    area: gtk::Stack,
+    single: gtk::Box,
+    folder_pane: gtk::Box,
+    list_pane: gtk::Box,
+    reader: adw::BreakpointBin,
+    narrow_breakpoint: adw::Breakpoint,
+    /// the account and folder over the list when the folders fold away, which shows them
+    pub picker: gtk::ToggleButton,
+    picker_label: gtk::Label,
+    /// the reading pane's way back to the list (focus mode, a narrow section), and where it is in the list
+    back: gtk::Button,
+    back_label: gtk::Label,
+    position: gtk::Label,
+    step_up: gtk::Button,
+    step_down: gtk::Button,
+    expand: gtk::Button,
+    /// the list's two kinds of columns: one per field, or one with two lines beside the reading pane
+    wide_columns: Vec<gtk::ColumnViewColumn>,
+    compact_column: gtk::ColumnViewColumn,
+    /// focus mode, and the reading pane shown in a narrow section
+    pub focused: Cell<bool>,
+    pub narrow_reader: Cell<bool>,
+    /// set while the panes are put in place, so their dividers are not remembered
+    arranging: Cell<bool>,
     accounts: gtk::DropDown,
     account_names: RefCell<Vec<String>>,
     folder_list: gtk::ListBox,
@@ -101,7 +199,13 @@ pub struct MessagesView {
     pub selection: gtk::SingleSelection,
     table: gtk::ColumnView,
     list_stack: gtk::Stack,
+    /// what an empty folder or Outbox says
+    empty: adw::StatusPage,
     empty_outbox: gtk::Button,
+    /// the test accounts as the sidecar describes them (`accounts`)
+    account_info: RefCell<Vec<Value>>,
+    /// store events of the last moments, taken together
+    store_events: RefCell<Vec<Value>>,
     /// the folder's messages as the sidecar sent them
     messages: RefCell<Vec<Value>>,
     reading: gtk::Stack,
@@ -109,11 +213,15 @@ pub struct MessagesView {
     pub mode: adw::ToggleGroup,
     modes: gtk::Stack,
     pub copy_bodystructure: gtk::Button,
+    /// Source's Wrap lines, and the sidecar's source document it shows
+    pub wrap_lines: gtk::ToggleButton,
+    source_html: RefCell<String>,
     pub structure_pane: StructurePane,
-    pub source_web: DocumentView,
-    /// the message (account, folder and UID) Structure and Source show
-    structure_of: RefCell<Option<(String, String, u64)>>,
-    source_of: RefCell<Option<(String, String, u64)>>,
+    /// the header, the pictures bar and the attachments over the web view, hidden while it shows the source
+    message_header: gtk::Box,
+    /// the message (account, folder and UID) Structure shows, and the one whose source the web view shows
+    structure_of: RefCell<Option<MessageKey>>,
+    source_of: RefCell<Option<MessageKey>>,
     pub subject: gtk::Label,
     header: gtk::Grid,
     pub banner: adw::Banner,
@@ -125,11 +233,11 @@ pub struct MessagesView {
     pub shown: RefCell<Option<Value>>,
     /// set while the list is filled again, so the selection's signal does not open a message for each step
     reloading: Cell<bool>,
-    /// a reload asked for while one is out
-    reload_again: Cell<bool>,
-    loading: Cell<bool>,
-    /// Show messages as sent as the preview shows it
+    /// the folder's messages, one request at a time
+    list_requests: OneAtATime,
+    /// Show messages as sent as the preview shows it, and the reading pane and Show folders the panes are put for
     as_sent: Cell<bool>,
+    layout: Cell<(ReadingPane, bool)>,
 }
 
 impl MessagesView {
@@ -179,9 +287,17 @@ impl MessagesView {
         folder_pane.append(&folder_scroll);
         folder_pane.append(&new_folder);
 
-        // the list: its bar, then the messages
-        let show_folders = gtk::ToggleButton::builder()
-            .icon_name("sidebar-show-symbolic")
+        // the list: its bar (the folder picker when the folders fold away, the search, New mail, Import), then the
+        // messages
+        let picker_label = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(22)
+            .build();
+        let picker_content = gtk::Box::builder().spacing(4).build();
+        picker_content.append(&picker_label);
+        picker_content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+        let picker = gtk::ToggleButton::builder()
+            .child(&picker_content)
             .tooltip_text("Folders")
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
@@ -192,9 +308,9 @@ impl MessagesView {
             .width_chars(8)
             .hexpand(true)
             .build();
-        let new_mail = flat_icon("mail-message-new-symbolic", "New mail\u{2026}");
-        let import = flat_icon("document-open-symbolic", "Import messages\u{2026}");
-        let empty_outbox = flat_icon("user-trash-full-symbolic", "Empty Outbox\u{2026}");
+        let new_mail = icon_button("mail-message-new-symbolic", "New mail\u{2026}", "");
+        let import = icon_button("document-open-symbolic", "Import messages\u{2026}", "");
+        let empty_outbox = icon_button("user-trash-full-symbolic", "Empty Outbox\u{2026}", "");
         empty_outbox.set_visible(false);
         let list_bar = gtk::Box::builder()
             .spacing(4)
@@ -203,7 +319,6 @@ impl MessagesView {
             .margin_start(6)
             .margin_end(6)
             .build();
-        list_bar.append(&show_folders);
         list_bar.append(&search);
         list_bar.append(&new_mail);
         list_bar.append(&import);
@@ -220,6 +335,7 @@ impl MessagesView {
             .css_classes(["data-table", "message-list"])
             .build();
         table.update_property(&[gtk::accessible::Property::Label("Messages")]);
+        let mut wide_columns = Vec::new();
         for (index, (title, expand, text)) in COLUMNS.iter().enumerate() {
             let text = *text;
             let factory = gtk::SignalListItemFactory::new();
@@ -278,18 +394,25 @@ impl MessagesView {
                 column.set_fixed_width(24);
             }
             table.append_column(&column);
+            wide_columns.push(column);
         }
+        let compact_column = compact_column();
+        table.insert_column(1, &compact_column);
         let table_scroll = gtk::ScrolledWindow::builder().child(&table).vexpand(true).build();
         let empty = adw::StatusPage::builder()
             .icon_name("mail-read-symbolic")
-            .title("No messages")
-            .description("There are no messages in this folder.")
+            .description(words::MESSAGES_EMPTY)
             .css_classes(["compact"])
             .build();
         let list_stack = gtk::Stack::new();
         list_stack.add_named(&table_scroll, Some("list"));
         list_stack.add_named(&empty, Some("empty"));
         let list_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // the picker on a line of its own over the search, so the account and folder show whole
+        picker.set_halign(gtk::Align::Start);
+        picker.set_margin_start(6);
+        picker.set_margin_top(6);
+        list_pane.append(&picker);
         list_pane.append(&list_bar);
         list_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         list_pane.append(&list_stack);
@@ -299,38 +422,79 @@ impl MessagesView {
             .valign(gtk::Align::Center)
             .can_shrink(false)
             .build();
-        for (name, label) in [("message", "Message"), ("structure", "Structure"), ("source", "Source")] {
+        for (name, label) in [
+            ("message", words::VIEW_MESSAGE),
+            ("structure", words::VIEW_STRUCTURE),
+            ("source", words::VIEW_SOURCE),
+        ] {
             mode.add(adw::Toggle::builder().name(name).label(label).build());
         }
         mode.set_active_name(Some("message"));
         mode.upcast_ref::<gtk::Widget>()
             .update_property(&[gtk::accessible::Property::Label("View")]);
-        let copy_bodystructure = flat_icon("edit-copy-symbolic", "Copy BODYSTRUCTURE");
+        let copy_bodystructure = icon_button("edit-copy-symbolic", words::COPY_BODYSTRUCTURE, "");
         copy_bodystructure.set_visible(false);
+        let wrap_lines = gtk::ToggleButton::builder()
+            .icon_name("view-wrapped-symbolic")
+            .tooltip_text("Wrap lines")
+            .active(true)
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
+        wrap_lines.update_property(&[gtk::accessible::Property::Label("Wrap lines")]);
         let spacer = gtk::Box::builder().hexpand(true).build();
-        let flag_button = flat_icon("non-starred-symbolic", "Flag");
-        let read_button = flat_icon("mail-unread-symbolic", "Mark as unread");
-        let delete = flat_icon("user-trash-symbolic", "Delete");
+        let flag_button = icon_button("non-starred-symbolic", "Flag", "");
+        let read_button = icon_button("mail-unread-symbolic", "Mark as unread", "");
+        let delete = icon_button("user-trash-symbolic", "Delete", "");
         let more = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .tooltip_text("More")
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
+        // focus mode and a narrow section: back to the list ("‹ Inbox"), and where the message is in it
+        let back_label = gtk::Label::new(None);
+        let back_content = gtk::Box::builder().spacing(2).build();
+        back_content.append(&gtk::Image::from_icon_name("go-previous-symbolic"));
+        back_content.append(&back_label);
+        let back = gtk::Button::builder()
+            .child(&back_content)
+            .tooltip_text("Back to the list")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
+        back.update_property(&[gtk::accessible::Property::Label("Back to the list")]);
+        let position = gtk::Label::builder()
+            .css_classes(["dim-label", "numeric"])
+            .visible(false)
+            .build();
+        let step_up = icon_button("go-up-symbolic", "Previous message", "");
+        let step_down = icon_button("go-down-symbolic", "Next message", "");
+        step_up.set_visible(false);
+        step_down.set_visible(false);
+        let expand = icon_button("view-fullscreen-symbolic", "Focus on message", "");
         let pane_bar = gtk::Box::builder()
-            .spacing(4)
+            .spacing(2)
             .margin_top(6)
             .margin_bottom(6)
-            .margin_start(16)
-            .margin_end(10)
+            .margin_start(10)
+            .margin_end(8)
             .build();
+        pane_bar.append(&back);
+        pane_bar.append(&position);
+        pane_bar.append(&step_up);
+        pane_bar.append(&step_down);
         pane_bar.append(&mode);
         pane_bar.append(&spacer);
         pane_bar.append(&copy_bodystructure);
+        pane_bar.append(&wrap_lines);
         pane_bar.append(&flag_button);
         pane_bar.append(&read_button);
         pane_bar.append(&delete);
         pane_bar.append(&more);
+        pane_bar.append(&expand);
 
         // Message: the header, the pictures bar, the attachments, the web view; the lines of the header are cut
         // short after a few lines, so the pane keeps a small least height
@@ -370,30 +534,30 @@ impl MessagesView {
             .build();
         let web = DocumentView::new();
         web.inset();
+        let message_header = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        message_header.append(&header_box);
+        message_header.append(&banner);
+        message_header.append(&attachments);
+        message_header.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        // Message and Source share the web view: Source hides the header over it
         let message_view = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        message_view.append(&header_box);
-        message_view.append(&banner);
-        message_view.append(&attachments);
-        message_view.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        message_view.append(&message_header);
         message_view.append(&web.view);
         let structure_pane = StructurePane::new();
-        let source_web = DocumentView::new();
-        source_web.inset();
         // the web views draw only inside the pane, off the window's border and corner
         let modes = gtk::Stack::builder()
             .vexpand(true)
             .overflow(gtk::Overflow::Hidden)
             .build();
-        modes.add_named(&message_view, Some("message"));
+        modes.add_named(&message_view, Some("document"));
         modes.add_named(&structure_pane.root, Some("structure"));
-        modes.add_named(&source_web.view, Some("source"));
         let message_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
         message_pane.append(&pane_bar);
         message_pane.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         message_pane.append(&modes);
         let none = adw::StatusPage::builder()
             .icon_name("ic-mail-symbolic")
-            .title("No message selected")
+            .title(words::NO_MESSAGE_SELECTED)
             .css_classes(["compact"])
             .build();
         let reading = gtk::Stack::new();
@@ -401,43 +565,61 @@ impl MessagesView {
         reading.add_named(&message_pane, Some("message"));
         reading.set_visible_child_name("none");
 
-        let list_and_reading = gtk::Paned::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .start_child(&list_pane)
-            .end_child(&reading)
-            .position(230)
+        // the reading pane keeps its bar whole when it is narrow: Flag and Mark as unread stay in the list's menu and
+        // on S and M, the way back shows its arrow only
+        let reader = adw::BreakpointBin::builder()
+            .child(&reading)
+            .width_request(300)
+            .height_request(200)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let tight = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 500px").expect("a condition"));
+        tight.add_setter(&flag_button, "visible", Some(&false.to_value()));
+        tight.add_setter(&read_button, "visible", Some(&false.to_value()));
+        tight.add_setter(&back_label, "visible", Some(&false.to_value()));
+        reader.add_breakpoint(tight);
+
+        // the panes, filled by arrange(): the folders beside the rest, the list beside (or over) the reading pane, or
+        // one of them alone; the folders fold into the picker's flyout
+        let reading_paned = gtk::Paned::builder()
+            .resize_start_child(false)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .wide_handle(false)
+            .build();
+        let single = gtk::Box::builder().hexpand(true).vexpand(true).build();
+        let area = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        area.add_named(&reading_paned, Some("split"));
+        area.add_named(&single, Some("single"));
+        let folders_paned = gtk::Paned::builder()
+            .end_child(&area)
             .resize_start_child(false)
             .shrink_start_child(false)
             .shrink_end_child(false)
             .build();
         let split = adw::OverlaySplitView::builder()
-            .sidebar(&folder_pane)
-            .content(&list_and_reading)
-            .min_sidebar_width(170.0)
-            .max_sidebar_width(230.0)
-            .sidebar_width_fraction(0.26)
+            .content(&folders_paned)
+            .collapsed(true)
+            .show_sidebar(false)
+            .min_sidebar_width(220.0)
+            .max_sidebar_width(280.0)
             .build();
         let root = adw::BreakpointBin::builder()
             .child(&split)
             .width_request(300)
             .height_request(300)
             .build();
-        // a narrow section shows the folders over the list, with a button for them
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
-        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-        narrow.add_setter(&show_folders, "visible", Some(&true.to_value()));
-        narrow.add_setter(&split, "show-sidebar", Some(&false.to_value()));
-        // and the reading pane's bar keeps its views whole: Flag and Mark as unread stay in the list's menu and on S
-        // and M
-        narrow.add_setter(&flag_button, "visible", Some(&false.to_value()));
-        narrow.add_setter(&read_button, "visible", Some(&false.to_value()));
-        narrow.add_setter(&pane_bar, "margin-start", Some(&10.to_value()));
-        root.add_breakpoint(narrow);
-        show_folders.set_active(true);
-        show_folders
+        // the tiers: the picker from 999 down, one pane at a time under 700 (the later breakpoint wins)
+        let picker_breakpoint =
+            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 999px").expect("a condition"));
+        root.add_breakpoint(picker_breakpoint);
+        let narrow_breakpoint =
+            adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 699px").expect("a condition"));
+        root.add_breakpoint(narrow_breakpoint.clone());
+        picker
             .bind_property("active", &split, "show-sidebar")
             .bidirectional()
-            .sync_create()
             .build();
 
         let view = Rc::new_cyclic(|me| MessagesView {
@@ -445,6 +627,27 @@ impl MessagesView {
             me: me.clone(),
             root,
             split,
+            folders_paned,
+            reading_paned,
+            area,
+            single,
+            folder_pane,
+            list_pane,
+            reader,
+            narrow_breakpoint,
+            picker,
+            picker_label,
+            back,
+            back_label,
+            position,
+            step_up,
+            step_down,
+            expand,
+            wide_columns,
+            compact_column,
+            focused: Cell::new(false),
+            narrow_reader: Cell::new(false),
+            arranging: Cell::new(false),
             accounts,
             account_names: RefCell::default(),
             folder_list,
@@ -454,14 +657,19 @@ impl MessagesView {
             selection,
             table,
             list_stack,
+            empty,
             empty_outbox,
+            account_info: RefCell::default(),
+            store_events: RefCell::default(),
             messages: RefCell::default(),
             reading,
             mode,
             modes,
             copy_bodystructure,
+            wrap_lines,
+            source_html: RefCell::default(),
             structure_pane,
-            source_web,
+            message_header,
             structure_of: RefCell::default(),
             source_of: RefCell::default(),
             subject,
@@ -473,13 +681,18 @@ impl MessagesView {
             web,
             shown: RefCell::default(),
             reloading: Cell::new(false),
-            reload_again: Cell::new(false),
-            loading: Cell::new(false),
+            list_requests: OneAtATime::default(),
             as_sent: Cell::new(app.state.borrow().preferences.messages_as_sent),
+            layout: Cell::new({
+                let preferences = app.state.borrow().preferences;
+                (preferences.reading_pane, preferences.show_folders)
+            }),
         });
         view.add_actions();
         more.set_menu_model(Some(&view.more_menu()));
         view.wire(app, &new_folder, &new_mail, &import, &delete);
+        view.wire_layout();
+        view.arrange();
         view.load_accounts();
         view
     }
@@ -587,10 +800,10 @@ impl MessagesView {
                 state.uid = None;
             }
             view.empty_outbox.set_visible(folder.path == OUTBOX);
+            view.update_picker();
             view.reload_list();
-            if view.split.is_collapsed() {
-                view.split.set_show_sidebar(false);
-            }
+            // the picker's flyout goes once a folder is picked
+            view.picker.set_active(false);
         });
         let weak = Rc::downgrade(self);
         self.selection.connect_selected_notify(move |selection| {
@@ -606,6 +819,10 @@ impl MessagesView {
                 app.messages.borrow_mut().uid = uid;
             }
             view.open(uid);
+            // a narrow section shows the message in place of the list
+            if uid.is_some() && view.tier() == Tier::Narrow && !view.narrow_reader.replace(true) {
+                view.arrange();
+            }
         });
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |_| {
@@ -617,6 +834,15 @@ impl MessagesView {
         self.mode.connect_active_name_notify(move |_| {
             if let Some(view) = weak.upgrade() {
                 view.show_mode();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.wrap_lines.connect_toggled(move |_| {
+            if let Some(view) = weak.upgrade()
+                && view.mode_name() == "source"
+                && view.source_of.borrow().is_some()
+            {
+                view.show_source();
             }
         });
         let weak = Rc::downgrade(self);
@@ -761,9 +987,9 @@ impl MessagesView {
     fn more_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         menu.append_submenu(Some("Move to"), &self.move_menu());
-        menu.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
-        menu.append(Some("Structure"), Some("msg.structure"));
-        menu.append(Some("Source"), Some("msg.source"));
+        menu.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+        menu.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+        menu.append(Some(words::SHOW_SOURCE), Some("msg.source"));
         menu
     }
 
@@ -797,9 +1023,9 @@ impl MessagesView {
         menu.append_section(None, &marks);
         let others = gio::Menu::new();
         others.append_submenu(Some("Move to"), &self.move_menu());
-        others.append(Some("Save as .eml\u{2026}"), Some("msg.save"));
-        others.append(Some("Structure"), Some("msg.structure"));
-        others.append(Some("Source"), Some("msg.source"));
+        others.append(Some(&format!("{}\u{2026}", words::SAVE_EML)), Some("msg.save"));
+        others.append(Some(words::SHOW_STRUCTURE), Some("msg.structure"));
+        others.append(Some(words::SHOW_SOURCE), Some("msg.source"));
         menu.append_section(None, &others);
         let delete = gio::Menu::new();
         delete.append(Some("Delete"), Some("msg.delete"));
@@ -831,6 +1057,251 @@ impl MessagesView {
             .map(|object| object.borrow::<Summary>().clone())
     }
 
+    // The layout
+
+    /// The layout's controls: the tiers, the picker, the way back, the steps, focus mode, the dividers and the keys
+    fn wire_layout(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.root.connect_current_breakpoint_notify(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.arrange();
+            }
+        });
+        let on = |button: &gtk::Button, act: fn(&Rc<MessagesView>) -> bool| {
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    act(&view);
+                }
+            });
+        };
+        on(&self.back, |view| view.go_back());
+        on(&self.step_up, |view| view.step(-1));
+        on(&self.step_down, |view| view.step(1));
+        on(&self.expand, |view| view.focus(!view.focused.get()));
+        // a double click or Enter on a row: the message in focus mode
+        let weak = Rc::downgrade(self);
+        self.table.connect_activate(move |_, position| {
+            if let Some(view) = weak.upgrade() {
+                view.selection.set_selected(position);
+                view.focus(true);
+            }
+        });
+        // the dividers the user moves are remembered
+        let weak = Rc::downgrade(self);
+        self.folders_paned.connect_position_notify(move |paned| {
+            if let Some(view) = weak.upgrade()
+                && !view.arranging.get()
+                && paned.start_child().is_some()
+                && let Some(app) = view.app()
+            {
+                app.messages.borrow_mut().folders_width = Some(paned.position());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.reading_paned.connect_position_notify(move |paned| {
+            let Some(view) = weak.upgrade() else { return };
+            let Some(app) = view.app() else { return };
+            if view.arranging.get() || paned.end_child().is_none() {
+                return;
+            }
+            let mut state = app.messages.borrow_mut();
+            let slot = match (paned.orientation(), view.tier()) {
+                (gtk::Orientation::Vertical, _) => &mut state.list_height,
+                (_, Tier::Wide) => &mut state.list_width,
+                _ => &mut state.list_width_picker,
+            };
+            *slot = Some(paned.position());
+        });
+        // Escape and Ctrl+[ go back, Ctrl+Shift+Return focuses, the arrows step through the list in focus mode
+        let keys = gtk::ShortcutController::new();
+        keys.set_scope(gtk::ShortcutScope::Managed);
+        let key = |trigger: &str, act: fn(&Rc<MessagesView>) -> bool| {
+            let weak = Rc::downgrade(self);
+            gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string(trigger),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    let handled = weak.upgrade().is_some_and(|view| act(&view));
+                    if handled {
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
+                })),
+            )
+        };
+        keys.add_shortcut(key("Escape", |view| view.go_back()));
+        keys.add_shortcut(key("<Control>bracketleft", |view| view.go_back()));
+        keys.add_shortcut(key("<Control><Shift>Return", |view| view.focus(true)));
+        keys.add_shortcut(key("Up", |view| view.focused.get() && view.step(-1)));
+        keys.add_shortcut(key("Down", |view| view.focused.get() && view.step(1)));
+        self.root.add_controller(keys);
+    }
+
+    /// The tier of the section's width
+    pub fn tier(&self) -> Tier {
+        match self.root.current_breakpoint() {
+            Some(breakpoint) if breakpoint == self.narrow_breakpoint => Tier::Narrow,
+            Some(_) => Tier::Picker,
+            None => Tier::Wide,
+        }
+    }
+
+    /// Puts the panes in place for the tier, the reading pane preference, Show folders and focus mode
+    pub fn arrange(&self) {
+        let Some(app) = self.app() else { return };
+        let preferences = app.state.borrow().preferences;
+        let tier = self.tier();
+        let focused = self.focused.get();
+        if tier != Tier::Narrow {
+            self.narrow_reader.set(false);
+        }
+        self.arranging.set(true);
+        // the folders: their own pane when the section is wide, else in the picker's flyout
+        let folders_beside = tier == Tier::Wide && preferences.show_folders && !focused;
+        if folders_beside {
+            if self.folders_paned.start_child().is_none() {
+                self.split.set_show_sidebar(false);
+                self.split.set_sidebar(None::<&gtk::Widget>);
+                self.folders_paned.set_start_child(Some(&self.folder_pane));
+            }
+            let width = app.messages.borrow().folders_width.unwrap_or(200).clamp(160, 280);
+            self.folders_paned.set_position(width);
+        } else if self.split.sidebar().is_none() {
+            self.folders_paned.set_start_child(None::<&gtk::Widget>);
+            self.split.set_sidebar(Some(&self.folder_pane));
+        }
+        self.picker.set_visible(!folders_beside && !focused);
+        // the list and the reading pane: side by side, one over the other, or one of them alone
+        let reader_alone = focused || (tier == Tier::Narrow && self.narrow_reader.get());
+        let single = reader_alone || tier == Tier::Narrow || preferences.reading_pane == ReadingPane::Off;
+        detach(self.list_pane.upcast_ref());
+        detach(self.reader.upcast_ref());
+        if single {
+            self.single.append(if reader_alone {
+                self.reader.upcast_ref::<gtk::Widget>()
+            } else {
+                self.list_pane.upcast_ref()
+            });
+            self.area.set_visible_child_name("single");
+        } else {
+            let state = app.messages.borrow();
+            let (orientation, position) = match (preferences.reading_pane, tier) {
+                (ReadingPane::Bottom, _) => (gtk::Orientation::Vertical, state.list_height.unwrap_or(230).max(120)),
+                (_, Tier::Wide) => (
+                    gtk::Orientation::Horizontal,
+                    state.list_width.unwrap_or(320).clamp(260, 480),
+                ),
+                _ => (
+                    gtk::Orientation::Horizontal,
+                    state.list_width_picker.unwrap_or(300).clamp(260, 480),
+                ),
+            };
+            self.reading_paned.set_orientation(orientation);
+            self.reading_paned.set_start_child(Some(&self.list_pane));
+            self.reading_paned.set_end_child(Some(&self.reader));
+            self.reading_paned.set_position(position);
+            self.area.set_visible_child_name("split");
+        }
+        // the list's columns: two lines beside the reading pane or in a narrow section, one per field otherwise
+        let compact = tier == Tier::Narrow || (!single && preferences.reading_pane == ReadingPane::Right);
+        self.compact_column.set_visible(compact);
+        for column in self.wide_columns.iter().skip(1) {
+            column.set_visible(!compact);
+        }
+        // the two-line column needs no heading (the column view's first child is its header)
+        if let Some(header) = self.table.first_child() {
+            header.set_visible(!compact);
+        }
+        // the reading pane's bar: the way back and the steps in focus mode, the way back in a narrow section
+        self.back.set_visible(reader_alone);
+        for widget in [
+            self.position.upcast_ref::<gtk::Widget>(),
+            self.step_up.upcast_ref(),
+            self.step_down.upcast_ref(),
+        ] {
+            widget.set_visible(focused);
+        }
+        self.expand.set_visible(tier != Tier::Narrow || focused);
+        self.expand.set_icon_name(if focused {
+            "view-restore-symbolic"
+        } else {
+            "view-fullscreen-symbolic"
+        });
+        self.expand
+            .set_tooltip_text(Some(if focused { "Leave focus" } else { "Focus on message" }));
+        self.arranging.set(false);
+        self.update_position();
+    }
+
+    /// Focus mode on or off: the reading pane takes the whole width; on needs a message
+    pub fn focus(&self, on: bool) -> bool {
+        if on && self.selected().is_none() {
+            return false;
+        }
+        if self.focused.replace(on) != on {
+            self.arrange();
+        }
+        true
+    }
+
+    /// Back to the list: out of focus mode, or from the message in a narrow section; false when already there
+    pub fn go_back(&self) -> bool {
+        if self.focused.get() {
+            self.focus(false);
+            return true;
+        }
+        if self.narrow_reader.replace(false) {
+            // the message is let go, so picking it again opens it
+            self.selection.set_selected(gtk::INVALID_LIST_POSITION);
+            self.arrange();
+            return true;
+        }
+        false
+    }
+
+    /// The message before (-1) or after (1) the open one in the list
+    pub fn step(&self, by: i32) -> bool {
+        let count = self.model.n_items() as i64;
+        let Some(at) = Some(self.selection.selected()).filter(|at| *at != gtk::INVALID_LIST_POSITION) else {
+            return false;
+        };
+        let next = at as i64 + i64::from(by);
+        if next < 0 || next >= count {
+            return false;
+        }
+        self.selection.set_selected(next as u32);
+        true
+    }
+
+    /// "Inbox" on the way back, "3 of 12" beside it, the steps enabled where there is a message to go to
+    fn update_position(&self) {
+        let folder = self.path().map(|path| self.folder_name(&path)).unwrap_or_default();
+        self.back_label.set_label(&folder);
+        let count = self.model.n_items();
+        let at = self.selection.selected();
+        let known = at != gtk::INVALID_LIST_POSITION;
+        self.position.set_label(&if known {
+            format!("{} of {count}", at + 1)
+        } else {
+            String::new()
+        });
+        self.step_up.set_sensitive(known && at > 0);
+        self.step_down.set_sensitive(known && at + 1 < count);
+    }
+
+    /// The picker's words: the account and the folder, "testuser · Inbox"
+    fn update_picker(&self) {
+        let account = self.account().unwrap_or_default();
+        let folder = self.path().map(|path| self.folder_name(&path)).unwrap_or_default();
+        self.picker_label.set_label(&format!("{account}  \u{b7}  {folder}"));
+    }
+
+    /// Whether the folder list has a folder of this name (the UI test)
+    pub fn has_folder(&self, name: &str) -> bool {
+        self.folders.borrow().iter().any(|folder| folder.name == name)
+    }
+
     // Accounts and folders
 
     fn load_accounts(self: &Rc<Self>) {
@@ -853,6 +1324,7 @@ impl MessagesView {
                 .unwrap_or(0);
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
             view.account_names.replace(names.clone());
+            view.account_info.replace(list.clone());
             view.accounts.set_model(Some(&gtk::StringList::new(&labels)));
             {
                 let mut state = app.messages.borrow_mut();
@@ -867,32 +1339,47 @@ impl MessagesView {
         });
     }
 
-    /// The account's folders with their unread counts, then the Outbox with its own
+    /// The account's folders with their unread counts, then the Outbox with its own, both asked at once
     fn load_folders(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.call("mailboxes", json!({}), move |reply| {
-            let (Some(view), Ok(Value::Array(list))) = (weak.upgrade(), reply) else {
-                return;
-            };
-            let weak = Rc::downgrade(&view);
-            view.call("outboxStatus", json!({}), move |outbox| {
-                let Some(view) = weak.upgrade() else { return };
-                let mut folders = mail::folders(&list);
+        type Answers = (Option<Vec<Value>>, Option<u64>);
+        let answers: Rc<RefCell<Answers>> = Rc::default();
+        let show = {
+            let (weak, answers) = (Rc::downgrade(self), answers.clone());
+            move || {
+                let (Some(view), (Some(list), Some(unseen))) = (weak.upgrade(), answers.borrow().clone()) else {
+                    return;
+                };
+                let mut folders: Vec<Folder> = list.iter().filter_map(Folder::from_value).collect();
                 folders.push(Folder {
                     path: OUTBOX.to_string(),
                     name: "Outbox".to_string(),
+                    icon: "mail_arrow_up".to_string(),
                     depth: 0,
-                    unseen: outbox
-                        .ok()
-                        .and_then(|status| status.get("unseen").and_then(Value::as_u64))
-                        .unwrap_or(0),
-                    special_use: None,
+                    unseen,
                     selectable: true,
                     can_rename: false,
                     can_delete: false,
                 });
                 view.show_folders(folders);
+            }
+        };
+        let show = Rc::new(show);
+        let (got, then) = (answers.clone(), show.clone());
+        self.call("mailboxes", json!({}), move |reply| {
+            got.borrow_mut().0 = Some(match reply {
+                Ok(Value::Array(list)) => list,
+                _ => Vec::new(),
             });
+            then();
+        });
+        self.call("outboxStatus", json!({}), move |outbox| {
+            answers.borrow_mut().1 = Some(
+                outbox
+                    .ok()
+                    .and_then(|status| status.get("unseen").and_then(Value::as_u64))
+                    .unwrap_or(0),
+            );
+            show();
         });
     }
 
@@ -906,7 +1393,7 @@ impl MessagesView {
             self.folder_list.remove(&row);
         }
         for folder in &folders {
-            let icon = gtk::Image::from_icon_name(mail::folder_icon(folder.special_use.as_deref(), &folder.path));
+            let icon = gtk::Image::from_icon_name(&icon_name(&folder.icon));
             let name = gtk::Label::builder()
                 .label(&folder.name)
                 .xalign(0.0)
@@ -941,6 +1428,7 @@ impl MessagesView {
         if let Some(row) = index.and_then(|index| self.folder_list.row_at_index(index as i32)) {
             self.folder_list.select_row(Some(&row));
         }
+        self.update_picker();
     }
 
     // The list
@@ -948,14 +1436,13 @@ impl MessagesView {
     /// Reads the folder's messages again, keeping the selection
     pub fn reload_list(self: &Rc<Self>) {
         let Some(path) = self.path() else { return };
-        if self.loading.replace(true) {
-            self.reload_again.set(true);
+        if !self.list_requests.start() {
             return;
         }
         let weak = Rc::downgrade(self);
         self.call("messages", json!({ "path": path }), move |reply| {
             let Some(view) = weak.upgrade() else { return };
-            view.loading.set(false);
+            let again = view.list_requests.done();
             if view.path().as_deref() == Some(&path) {
                 match reply {
                     Ok(Value::Array(list)) => view.messages.replace(list),
@@ -963,7 +1450,7 @@ impl MessagesView {
                 };
                 view.fill_list();
             }
-            if view.reload_again.replace(false) {
+            if again {
                 view.reload_list();
             }
         });
@@ -982,6 +1469,12 @@ impl MessagesView {
         self.reloading.set(false);
         self.list_stack
             .set_visible_child_name(if list.is_empty() { "empty" } else { "list" });
+        self.empty
+            .set_description(Some(if self.path().as_deref() == Some(OUTBOX) {
+                words::OUTBOX_EMPTY
+            } else {
+                words::MESSAGES_EMPTY
+            }));
         match index {
             Some(_) => {
                 // the message open: its flags in the list may have changed, the pane follows
@@ -1000,19 +1493,81 @@ impl MessagesView {
         }
     }
 
-    /// A store event: the counts of the folders, and the list when it is of the open folder
+    /// A store event of the account: taken together with those of the next 120 ms
     fn store_event(self: &Rc<Self>, event: &Value) {
         if let (Some(account), Some(own)) = (event.get("account").and_then(Value::as_str), self.account())
             && account != own
         {
             return;
         }
-        self.load_folders();
-        let path = event.get("path").and_then(Value::as_str);
-        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-        if path.is_none() || path == self.path().as_deref() || kind == "reset" || kind == "mailbox" {
-            self.reload_list();
+        let first = {
+            let mut events = self.store_events.borrow_mut();
+            events.push(event.clone());
+            events.len() == 1
+        };
+        if first {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
+                if let Some(view) = weak.upgrade() {
+                    view.apply_store_events();
+                }
+            });
         }
+    }
+
+    /// The store events taken together: the counts of the folders, then the flags of the open folder's messages in
+    /// place, or the whole list for anything else that touched it
+    fn apply_store_events(self: &Rc<Self>) {
+        let events = self.store_events.take();
+        self.load_folders();
+        let open = self.path();
+        let mut reload = false;
+        let mut flags: Vec<Value> = Vec::new();
+        for event in &events {
+            let path = event.get("path").and_then(Value::as_str);
+            let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+            if kind == "reset" || kind == "mailbox" || path.is_none() {
+                reload = true;
+            } else if path == open.as_deref() {
+                match event.get("messages").and_then(Value::as_array) {
+                    Some(changes) if kind == "flags" => flags.extend(changes.iter().cloned()),
+                    _ => reload = true,
+                }
+            }
+        }
+        if reload {
+            self.reload_list();
+        } else if !flags.is_empty() {
+            self.update_flags(&flags);
+        }
+    }
+
+    /// New flags of messages of the open folder, `[{ uid, flags }]`: their rows change in place
+    fn update_flags(&self, changes: &[Value]) {
+        for message in self.messages.borrow_mut().iter_mut() {
+            let uid = message.get("uid").and_then(Value::as_u64);
+            if let Some(change) = changes
+                .iter()
+                .find(|change| change.get("uid").and_then(Value::as_u64) == uid)
+            {
+                message["flags"] = change.get("flags").cloned().unwrap_or(Value::Null);
+            }
+        }
+        let selected = self.selection.selected();
+        self.reloading.set(true);
+        for position in 0..self.model.n_items() {
+            let Some(object) = self.model.item(position).and_downcast::<glib::BoxedAnyObject>() else {
+                continue;
+            };
+            let mut summary = object.borrow::<Summary>().clone();
+            if summary.take_flags(changes) {
+                // a new item, so the row is bound again
+                self.model.splice(position, 1, &[glib::BoxedAnyObject::new(summary)]);
+            }
+        }
+        self.selection.set_selected(selected);
+        self.reloading.set(false);
+        self.update_buttons();
     }
 
     // The reading pane
@@ -1057,14 +1612,19 @@ impl MessagesView {
     fn show_message(&self, message: Value) {
         let text = |key: &str| message.get(key).and_then(Value::as_str).unwrap_or("").to_string();
         let subject = text("subject");
-        self.subject
-            .set_label(if subject.is_empty() { "(no subject)" } else { &subject });
+        self.subject.set_label(if subject.is_empty() {
+            words::NO_SUBJECT
+        } else {
+            &subject
+        });
         while let Some(child) = self.header.first_child() {
             self.header.remove(&child);
         }
         let mut lines: Vec<(String, String)> = Vec::new();
-        for (label, key) in [("From", "from"), ("To", "to"), ("Cc", "cc")] {
-            let value = text(key);
+        let from = mail::address_text(&text("fromName"), &text("fromAddress"));
+        let to = mail::addresses_text(message.get("toList"));
+        let cc = mail::addresses_text(message.get("ccList"));
+        for (label, value) in [("From", from), ("To", to), ("Cc", cc)] {
             if !value.is_empty() {
                 lines.push((label.to_string(), value));
             }
@@ -1073,14 +1633,10 @@ impl MessagesView {
         if !date.is_empty() {
             lines.push(("Date".to_string(), date));
         }
-        if let Some(envelope) = message.get("envelope") {
-            for (label, value) in mail::envelope_lines(envelope) {
-                lines.push((label.to_string(), value));
-            }
-            let user = text("user");
-            if !user.is_empty() {
-                lines.push(("Logged in as".to_string(), user));
-            }
+        // an Outbox message's SMTP envelope and login
+        for detail in message.get("details").and_then(Value::as_array).into_iter().flatten() {
+            let text = |key: &str| detail.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            lines.push((text("label"), text("value")));
         }
         for (row, (label, value)) in lines.iter().enumerate() {
             let name = gtk::Label::builder()
@@ -1121,6 +1677,12 @@ impl MessagesView {
         let Some(message) = self.shown.borrow().clone() else {
             return;
         };
+        // the web view shows the source: it is loaded again instead
+        self.source_of.replace(None);
+        if self.mode_name() == "source" {
+            self.show_mode();
+            return;
+        }
         let html = message.get("previewHtml").and_then(Value::as_str).unwrap_or("");
         let as_sent = self
             .app()
@@ -1164,7 +1726,7 @@ impl MessagesView {
                 .unwrap_or("attachment");
             let size = attachment.get("size").and_then(Value::as_u64).unwrap_or(0);
             let button = gtk::Button::builder()
-                .label(format!("{name}  \u{b7}  {}", forms::size(size)))
+                .label(format!("{name}  \u{b7}  {}", glib::format_size(size)))
                 .tooltip_text(format!("Save {name}\u{2026}"))
                 .build();
             let me = self.me.clone();
@@ -1192,6 +1754,7 @@ impl MessagesView {
     }
 
     fn update_buttons(&self) {
+        self.update_position();
         let selected = self.selected();
         let flagged = selected.as_ref().is_some_and(Summary::flagged);
         let seen = selected.as_ref().is_none_or(Summary::seen);
@@ -1280,14 +1843,14 @@ impl MessagesView {
         let (Some(path), Some(selected), Some(window)) = (self.path(), self.selected(), self.window()) else {
             return;
         };
-        let name = if selected.subject.trim().is_empty() {
-            "message".to_string()
+        let name = if selected.eml_name.is_empty() {
+            "message.eml".to_string()
         } else {
-            selected.subject.replace(['/', '\\', ':'], "-")
+            selected.eml_name.clone()
         };
         let dialog = gtk::FileDialog::builder()
             .title("Save the message")
-            .initial_name(format!("{name}.eml"))
+            .initial_name(name)
             .modal(true)
             .build();
         let me = self.me.clone();
@@ -1358,69 +1921,93 @@ impl MessagesView {
     }
 
     /// The message open: its account, folder and UID
-    fn shown_key(&self) -> Option<(String, String, u64)> {
+    fn shown_key(&self) -> Option<MessageKey> {
         let uid = self.shown.borrow().as_ref()?.get("uid")?.as_u64()?;
         Some((self.account().unwrap_or_default(), self.path()?, uid))
     }
 
-    /// Shows the view of the reading pane picked; Structure and Source load for the message open when they show
-    /// another one
-    fn show_mode(&self) {
-        let mode = self
-            .mode
+    /// Message, Structure or Source
+    fn mode_name(&self) -> String {
+        self.mode
             .active_name()
-            .map_or_else(|| "message".to_string(), |name| name.to_string());
-        self.modes.set_visible_child_name(&mode);
+            .map_or_else(|| "message".to_string(), |name| name.to_string())
+    }
+
+    /// Shows the view of the reading pane picked; Structure and Source load for the message open when they show
+    /// another one, Message shows the preview again after the source
+    fn show_mode(&self) {
+        let mode = self.mode_name();
+        self.modes
+            .set_visible_child_name(if mode == "structure" { "structure" } else { "document" });
+        self.message_header.set_visible(mode != "source");
         self.copy_bodystructure.set_visible(mode == "structure");
+        self.wrap_lines.set_visible(mode == "source");
         let Some(key) = self.shown_key() else { return };
         match mode.as_str() {
-            "structure" if self.structure_of.borrow().as_ref() != Some(&key) => self.load_structure(key),
-            "source" if self.source_of.borrow().as_ref() != Some(&key) => self.load_source(key),
+            "structure" if self.structure_of.borrow().as_ref() != Some(&key) => {
+                self.structure_pane.show(&Value::Null);
+                self.load_view(
+                    key,
+                    "messageStructure",
+                    |view| &view.structure_of,
+                    |view, structure| view.structure_pane.show(&structure),
+                );
+            }
+            "source" if self.source_of.borrow().as_ref() != Some(&key) => {
+                self.web.clear();
+                self.load_view(
+                    key,
+                    "messageSource",
+                    |view| &view.source_of,
+                    |view, source| {
+                        let html = source.get("sourceHtml").and_then(Value::as_str).unwrap_or("");
+                        view.source_html.replace(html.to_string());
+                        view.show_source();
+                    },
+                );
+            }
+            "message" if self.source_of.borrow().is_some() => self.show_document(),
             _ => {}
         }
     }
 
-    fn load_structure(&self, key: (String, String, u64)) {
-        self.structure_of.replace(Some(key.clone()));
-        self.structure_pane.show(&Value::Null);
-        let me = self.me.clone();
-        let params = json!({ "path": key.1, "uid": key.2 });
-        self.call("messageStructure", params, move |reply| {
-            let Some(view) = me.upgrade() else { return };
-            if view.structure_of.borrow().as_ref() != Some(&key) {
-                return;
-            }
-            match reply {
-                Ok(structure) => view.structure_pane.show(&structure),
-                Err(error) => {
-                    view.structure_of.replace(None);
-                    if let Some(app) = view.app() {
-                        app.alert("Could not show the structure", Some(&error.message));
-                    }
-                }
-            }
-        });
+    /// The source in the desktop's monospace font, a line each, wrapped as Wrap lines says
+    fn show_source(&self) {
+        let font = gtk::pango::FontDescription::from_string(&adw::StyleManager::default().monospace_font_name());
+        let size = match font.size() {
+            0 => 10.0,
+            size => f64::from(size) / f64::from(gtk::pango::SCALE),
+        };
+        let family = font
+            .family()
+            .map_or_else(|| "monospace".to_string(), |family| family.to_string());
+        let html = mail::source_lines(&self.source_html.borrow(), &family, size, self.wrap_lines.is_active());
+        self.web.show(&html, false);
     }
 
-    /// The source in a locked-down web view of its own
-    fn load_source(&self, key: (String, String, u64)) {
-        self.source_of.replace(Some(key.clone()));
-        self.source_web.clear();
+    /// Asks the sidecar for Structure or Source of a message (`method`), remembered in `slot` as shown; `show` puts
+    /// the answer in the pane unless another message was picked meanwhile
+    fn load_view(
+        &self,
+        key: MessageKey,
+        method: &'static str,
+        slot: fn(&MessagesView) -> &RefCell<Option<MessageKey>>,
+        show: fn(&MessagesView, Value),
+    ) {
+        slot(self).replace(Some(key.clone()));
         let me = self.me.clone();
         let params = json!({ "path": key.1, "uid": key.2 });
-        self.call("messageSource", params, move |reply| {
+        self.call(method, params, move |reply| {
             let Some(view) = me.upgrade() else { return };
-            if view.source_of.borrow().as_ref() != Some(&key) {
+            if slot(&view).borrow().as_ref() != Some(&key) {
                 return;
             }
             match reply {
-                Ok(source) => view
-                    .source_web
-                    .show(source.get("sourceHtml").and_then(Value::as_str).unwrap_or(""), false),
+                Ok(answer) => show(&view, answer),
                 Err(error) => {
-                    view.source_of.replace(None);
+                    slot(&view).replace(None);
                     if let Some(app) = view.app() {
-                        app.alert("Could not show the source", Some(&error.message));
+                        app.alert("Could not show the message", Some(&error.message));
                     }
                 }
             }
@@ -1433,7 +2020,16 @@ impl MessagesView {
     pub fn compose(&self) -> Option<adw::Dialog> {
         let app = self.app()?;
         let path = self.path()?;
-        let from = mail::account_address(&self.account().unwrap_or_else(|| "testuser".to_string()));
+        // the account's address, as the sidecar gives it
+        let account = self.account().unwrap_or_default();
+        let from = self
+            .account_info
+            .borrow()
+            .iter()
+            .find(|info| info.get("user").and_then(Value::as_str) == Some(account.as_str()))
+            .and_then(|info| info.get("address").and_then(Value::as_str))
+            .unwrap_or("testuser@imapkit.local")
+            .to_string();
         let values = json!({ "from": from, "to": from, "subject": "", "cc": "" })
             .as_object()
             .cloned()
@@ -1494,10 +2090,7 @@ impl MessagesView {
         dialog.set_content_width(560);
         // under the title: what New Mail does, and does not
         if let Some(header) = descendant::<adw::HeaderBar>(dialog.upcast_ref()) {
-            header.set_title_widget(Some(&adw::WindowTitle::new(
-                &dialog.title(),
-                "The message is added to the folder as it is, nothing is sent.",
-            )));
+            header.set_title_widget(Some(&adw::WindowTitle::new(&dialog.title(), words::COMPOSE_NOTE)));
         }
         Some(dialog)
     }
@@ -1651,67 +2244,59 @@ impl MessagesView {
 
     fn delete_folder(&self, folder: &Folder) {
         let Some(app) = self.app() else { return };
-        let dialog = adw::AlertDialog::new(
-            Some(&format!("Delete {}?", folder.name)),
-            Some("The folder and every message in it are deleted."),
-        );
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("delete", "Delete")]);
-        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
         let me = self.me.clone();
         let path = folder.path.clone();
-        dialog.connect_response(None, move |_, response| {
-            if response == "delete"
-                && let Some(view) = me.upgrade()
-            {
-                view.change("deleteMailbox", json!({ "path": path }), "Could not delete the folder");
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        app.confirm(
+            &words::DELETE_FOLDER_TITLE.replace("{name}", &folder.name),
+            words::DELETE_FOLDER_TEXT,
+            words::DELETE_ACTION,
+            move || {
+                if let Some(view) = me.upgrade() {
+                    view.change("deleteMailbox", json!({ "path": path }), "Could not delete the folder");
+                }
+            },
+        );
     }
 
     fn empty_outbox(&self) {
         let Some(app) = self.app() else { return };
-        let dialog = adw::AlertDialog::new(
-            Some("Empty the Outbox?"),
-            Some("Every message the clients sent is deleted."),
-        );
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("empty", "Empty")]);
-        dialog.set_response_appearance("empty", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
         let me = self.me.clone();
-        dialog.connect_response(None, move |_, response| {
-            if response == "empty"
-                && let Some(view) = me.upgrade()
-            {
-                view.change("emptyOutbox", json!({}), "Could not empty the Outbox");
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        app.confirm(
+            words::EMPTY_OUTBOX_TITLE,
+            words::EMPTY_OUTBOX_TEXT,
+            words::EMPTY_OUTBOX_ACTION,
+            move || {
+                if let Some(view) = me.upgrade() {
+                    view.change("emptyOutbox", json!({}), "Could not empty the Outbox");
+                }
+            },
+        );
     }
 
     /// A dialog with a name field
     fn ask_name(&self, heading: &str, current: &str, verb: &str, done: impl Fn(String) + 'static) {
-        let Some(app) = self.app() else { return };
-        let entry = gtk::Entry::builder().text(current).activates_default(true).build();
-        entry.update_property(&[gtk::accessible::Property::Label("Name")]);
-        let dialog = adw::AlertDialog::new(Some(heading), None);
-        dialog.set_extra_child(Some(&entry));
-        dialog.add_responses(&[("cancel", crate::generated::words::CANCEL), ("ok", verb)]);
-        dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("ok"));
-        dialog.set_close_response("cancel");
-        dialog.connect_response(None, move |_, response| {
-            let name = entry.text().trim().to_string();
-            if response == "ok" && !name.is_empty() {
-                done(name);
-            }
-        });
-        dialog.present(Some(&app.main().window));
+        if let Some(app) = self.app() {
+            app.prompt(heading, None, current, verb, done);
+        }
     }
 }
+
+/// Takes a widget out of the pane or box it is in
+fn detach(widget: &gtk::Widget) {
+    let Some(parent) = widget.parent() else { return };
+    if let Some(paned) = parent.downcast_ref::<gtk::Paned>() {
+        if paned.start_child().as_ref() == Some(widget) {
+            paned.set_start_child(None::<&gtk::Widget>);
+        } else {
+            paned.set_end_child(None::<&gtk::Widget>);
+        }
+    } else if let Some(container) = parent.downcast_ref::<gtk::Box>() {
+        container.remove(widget);
+    }
+}
+
+/// A message by its account, folder and UID
+type MessageKey = (String, String, u64);
 
 /// What an item of the folder list's menu does
 type FolderAction = Box<dyn Fn(&Rc<MessagesView>)>;
@@ -1738,11 +2323,15 @@ impl SectionView for MessagesView {
 
     /// The app's state changed: when Show messages as sent did, the preview shows again
     fn refresh(&self) {
-        let as_sent = self
-            .app()
-            .is_some_and(|app| app.state.borrow().preferences.messages_as_sent);
-        if self.as_sent.replace(as_sent) != as_sent {
+        let Some(app) = self.app() else { return };
+        let preferences = app.state.borrow().preferences;
+        if self.as_sent.replace(preferences.messages_as_sent) != preferences.messages_as_sent {
             self.show_document();
+        }
+        // Reading pane and Show folders of the View menu
+        let layout = (preferences.reading_pane, preferences.show_folders);
+        if self.layout.replace(layout) != layout {
+            self.arrange();
         }
     }
 }

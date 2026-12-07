@@ -18,13 +18,20 @@ export const DEFAULT_PLUGINS = [
 
 export const APPEARANCES = ['system', 'light', 'dark'];
 
+// where Messages shows the open message: beside the list, under it, or only in focus mode
+export const READING_PANES = ['right', 'bottom', 'off'];
+
 // preferences of the app, which apply at once: kept apart from the settings of the server (preferences.json,
 // setPreferences), as changing them restarts nothing
 export const DEFAULT_PREFERENCES = {
     // the appearance of the app, one of APPEARANCES
     appearance: 'system',
     // keeps message previews light in a dark window: the shells set the preview's color scheme to light
-    messagesAsSent: false
+    messagesAsSent: false,
+    // where Messages shows the open message, one of READING_PANES
+    readingPane: 'right',
+    // Messages shows the folder pane when the window is wide enough; off, the folders are only in the picker
+    showFolders: true
 };
 
 export const DEFAULT_CONFIG = {
