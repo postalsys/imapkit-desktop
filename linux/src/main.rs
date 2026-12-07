@@ -3,6 +3,7 @@
 //! (docs/protocol.md); the window shows what it reports.
 
 mod app;
+mod client;
 mod connections;
 #[cfg(feature = "e2e")]
 mod e2e;

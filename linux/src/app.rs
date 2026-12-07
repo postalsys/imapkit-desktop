@@ -11,6 +11,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
+use crate::client::{ClientStore, ClientView};
 use crate::connections::{ConnectionsStore, ConnectionsView};
 use crate::generated::{COMMANDS, Command, Menu, PAGES, SECTIONS, Section, words};
 use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
@@ -61,6 +62,8 @@ pub struct App {
     overview_again: Cell<bool>,
     /// The sessions and the protocol log, kept while other sections show
     pub connections: Rc<ConnectionsStore>,
+    /// The plaintext client's session, kept while other sections show
+    pub client: Rc<ClientStore>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -80,6 +83,7 @@ impl App {
             overview_pending: Cell::new(false),
             overview_again: Cell::new(false),
             connections: Rc::default(),
+            client: Rc::default(),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -141,6 +145,9 @@ impl App {
             let app = weak.upgrade()?;
             if info.id == Section::Connections {
                 return Some(ConnectionsView::new(&app) as Rc<dyn SectionView>);
+            }
+            if info.id == Section::Client {
+                return Some(ClientView::new(&app) as Rc<dyn SectionView>);
             }
             PAGES
                 .iter()
@@ -284,6 +291,7 @@ impl App {
             }
             "trace" => self.connections.trace(data),
             "session" => self.connections.session(data),
+            "client" => self.client.event(data),
             "counts" => {
                 self.state.borrow_mut().counts = Counts::from_value(data);
                 self.refresh_counts();

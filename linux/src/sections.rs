@@ -353,6 +353,12 @@ impl SectionContent {
     fn status_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let toggle = button(words::START);
         let head = adw::ActionRow::builder().css_classes(["status-head"]).build();
+        let dot = gtk::Box::builder()
+            .css_classes(["status-dot"])
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Center)
+            .build();
+        head.add_prefix(&dot);
         head.add_suffix(&toggle);
         form.add(&head);
         self.connect(&toggle, |_, app| {
@@ -372,6 +378,10 @@ impl SectionContent {
                 other => other.label().to_string(),
             };
             head.set_title(&glib::markup_escape_text(&title));
+            for class in ["running", "stopped", "starting", "failed"] {
+                dot.remove_css_class(class);
+            }
+            dot.add_css_class(state.server.dot_class());
             let running = state.server == ServerState::Running;
             toggle.set_label(if running { words::STOP } else { words::START });
             if running {
@@ -481,8 +491,9 @@ impl SectionContent {
     fn extensions_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let search = gtk::SearchEntry::builder()
             .placeholder_text(words::SEARCH)
-            .width_chars(14)
+            .hexpand(true)
             .build();
+        search.update_property(&[gtk::accessible::Property::Label("Search the extensions")]);
         let presets_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let presets = gtk::MenuButton::builder()
             .label("Presets")
@@ -494,11 +505,22 @@ impl SectionContent {
             )
             .valign(gtk::Align::Center)
             .build();
-        let defaults = button(words::RESTORE_DEFAULTS);
-        Self::header(
-            form,
-            &[search.upcast_ref(), presets.upcast_ref(), defaults.upcast_ref()],
-        );
+        // Restore defaults first in the presets' menu, the presets of the sidecar under it
+        let defaults = gtk::Button::builder()
+            .label(words::RESTORE_DEFAULTS)
+            .css_classes(["flat"])
+            .build();
+        if let Some(child) = defaults.child().and_downcast::<gtk::Label>() {
+            child.set_xalign(0.0);
+        }
+        presets_box.append(&defaults);
+        presets_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        // the table's group is only the search and the presets over the catalog's groups, without a title of its own
+        form.set_title("");
+        let tools = gtk::Box::builder().spacing(6).build();
+        tools.append(&search);
+        tools.append(&presets);
+        form.add(&tools);
         let menu = presets.clone();
         self.connect(&defaults, move |_, app| {
             menu.popdown();

@@ -302,6 +302,65 @@ impl Test {
         self.wait("the session closes", || self.shows("Closed")).await;
     }
 
+    /// Client: the app's own IMAP preset, Connect, a command and its answer, STARTTLS, Disconnect
+    async fn client(&self) {
+        let main = self.app.main().clone();
+        main.select(Section::Client);
+        let port = self.port().to_string();
+        let entries = || descendants::<gtk::Entry>(main.window.upcast_ref());
+        self.wait("the IMAP preset fills host and port", || {
+            entries().iter().any(|entry| entry.text() == port)
+        })
+        .await;
+        let button = |label: &str| {
+            descendants::<gtk::Button>(main.window.upcast_ref())
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+        };
+        let session = || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .next()
+                .map(|view| {
+                    let buffer = view.buffer();
+                    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+                })
+                .unwrap_or_default()
+        };
+        let Some(connect) = button("Connect") else {
+            self.check(false, "Client has Connect");
+            return;
+        };
+        connect.emit_clicked();
+        self.wait("the server greets the client", || session().contains("S: * OK"))
+            .await;
+        let command = entries()
+            .into_iter()
+            .find(|entry| entry.placeholder_text().as_deref() == Some("Type an IMAP or SMTP command"));
+        let (Some(command), Some(send)) = (command, button("Send")) else {
+            self.check(false, "Client has a command line with Send");
+            return;
+        };
+        command.set_text("a CAPABILITY");
+        send.emit_clicked();
+        self.wait("the command and its answer show", || {
+            let text = session();
+            text.contains("C: a CAPABILITY") && text.contains("S: a OK")
+        })
+        .await;
+        command.set_text("b STARTTLS");
+        command.emit_activate();
+        self.wait("STARTTLS upgrades the connection", || {
+            self.texts().iter().any(|text| text.ends_with("with TLS"))
+        })
+        .await;
+        self.shot("linux-light-client-session").await;
+        if let Some(disconnect) = button("Disconnect") {
+            disconnect.emit_clicked();
+        }
+        self.wait("Disconnect closes it", || self.shows("Not connected")).await;
+    }
+
     async fn run(self: Rc<Self>) {
         // the interface font of a GNOME desktop on Debian 13, which Xvfb has no settings daemon to give
         if let Some(settings) = gtk::Settings::default() {
@@ -336,6 +395,7 @@ impl Test {
         self.extensions().await;
         self.accounts().await;
         self.connections().await;
+        self.client().await;
 
         // a client logged in through the pictures, so Connections shows its count
         let mut client = TcpStream::connect(("127.0.0.1", self.port())).ok();
