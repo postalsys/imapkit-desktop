@@ -124,3 +124,76 @@ jobs:
                   name: ui-e2e-mac
                   path: build/ui-e2e-mac
                   if-no-files-found: ignore
+
+    windows-ui:
+        name: Windows app UI test
+        needs: changes
+        if: needs.changes.outputs.windows == 'true'
+        runs-on: windows-latest
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  cache: npm
+                  cache-dependency-path: sidecar/package-lock.json
+            - name: Build
+              shell: cmd
+              run: scripts\win-build.cmd
+            - name: UI end-to-end test
+              shell: powershell
+              run: powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-win
+                  path: build/ui-e2e-win
+                  if-no-files-found: ignore
+
+    linux:
+        name: Linux app (${{ matrix.arch }})
+        needs: changes
+        if: needs.changes.outputs.linux == 'true'
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - arch: x86_64
+                      runner: ubuntu-24.04
+                    - arch: arm64
+                      runner: ubuntu-24.04-arm
+        runs-on: ${{ matrix.runner }}
+        container: debian:13
+        timeout-minutes: 40
+        steps:
+            - name: Packages
+              run: |
+                  apt-get update
+                  apt-get install -y --no-install-recommends build-essential pkg-config ca-certificates curl xz-utils git \
+                      libarchive-tools libgtk-4-dev libadwaita-1-dev librsvg2-common xvfb xauth dbus dbus-x11 \
+                      fonts-cantarell fonts-dejavu-core adwaita-icon-theme
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: scripts/node-version
+            - name: Rust
+              run: |
+                  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy --component rustfmt
+                  echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+            - name: Format, clippy and unit tests
+              run: LINUX_NATIVE=1 scripts/linux-test.sh
+            - name: Build with the UI test
+              run: LINUX_NATIVE=1 TEST=1 scripts/linux-build.sh
+            - name: UI end-to-end test
+              run: LINUX_NATIVE=1 NO_BUILD=1 scripts/linux-ui-e2e.sh
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
+              with:
+                  name: ui-e2e-linux-${{ matrix.arch }}
+                  path: build/ui-e2e-linux
+                  if-no-files-found: ignore
