@@ -9,10 +9,12 @@ prefix=${PREFIX:-$HOME/.local}
 
 # the runtime libraries, and the packages that have them on the common distributions
 missing=""
+cache=$(/sbin/ldconfig -p 2>/dev/null || ldconfig -p 2>/dev/null || true)
 for lib in libgtk-4.so.1 libadwaita-1.so.0 libwebkitgtk-6.0.so.4; do
-    if ! /sbin/ldconfig -p 2>/dev/null | grep -q "$lib" && ! ldconfig -p 2>/dev/null | grep -q "$lib"; then
-        missing="$missing $lib"
-    fi
+    case $cache in
+    *"$lib"*) ;;
+    *) missing="$missing $lib" ;;
+    esac
 done
 if [ -n "$missing" ]; then
     echo "ImapKit Desktop needs these libraries, which are not installed:$missing" >&2
