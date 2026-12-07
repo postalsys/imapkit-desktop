@@ -913,6 +913,17 @@ impl Test {
         main.select(Section::Connections);
         self.wait("a section takes the narrow window", || !main.split.shows_sidebar())
             .await;
+        self.wait("a narrow log drops the milliseconds", || {
+            descendants::<gtk::TextView>(main.window.upcast_ref())
+                .into_iter()
+                .find(|view| view.is_mapped())
+                .is_some_and(|view| {
+                    let buffer = view.buffer();
+                    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+                    text.lines().next().is_some_and(|line| line.get(8..9) == Some(" "))
+                })
+        })
+        .await;
         self.shot("linux-dark-narrow-section").await;
         // Messages one pane at a time: the list, then the message with the way back
         main.select(Section::Messages);

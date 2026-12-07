@@ -99,6 +99,12 @@ row.conflict .subtitle {
     opacity: 1;
 }
 
+/* The sessions of Connections on the card's background, as the log under them */
+.sessions-table,
+.sessions-table > listview {
+    background-color: transparent;
+}
+
 /* The protocol log of Connections */
 .protocol-log {
     font-size: 0.9em;

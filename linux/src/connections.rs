@@ -282,6 +282,8 @@ pub struct ConnectionsView {
     shown_through: Cell<u64>,
     shown_cleared: Cell<u64>,
     shown_width: Cell<usize>,
+    /// the log's times without their milliseconds, in a narrow log
+    short_times: Cell<bool>,
     rendered: Cell<usize>,
     /// set while the list is filled again, so the selection's signal does not show the log for each step
     reloading: Cell<bool>,
@@ -341,7 +343,7 @@ impl ConnectionsView {
             .model(&selection)
             .show_column_separators(false)
             .reorderable(false)
-            .css_classes(["data-table"])
+            .css_classes(["data-table", "sessions-table"])
             .build();
         table.update_property(&[gtk::accessible::Property::Label("Sessions")]);
         let mut columns = Vec::new();
@@ -500,16 +502,22 @@ impl ConnectionsView {
         root.add_breakpoint(wide);
         root.add_breakpoint(widest);
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 560px").expect("a condition"));
+        // a log under about 480 px drops the milliseconds of its times (the later breakpoint wins, so it hides the
+        // columns too)
+        let tight = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 504px").expect("a condition"));
         for column in columns.iter().filter(|column| {
             column
                 .title()
                 .is_some_and(|title| ["Mailbox", "TLS", "Address"].contains(&title.as_str()))
         }) {
             narrow.add_setter(column, "visible", Some(&false.to_value()));
+            tight.add_setter(column, "visible", Some(&false.to_value()));
         }
         root.add_breakpoint(narrow);
+        root.add_breakpoint(tight.clone());
 
         let view = Rc::new(ConnectionsView {
+            short_times: Cell::new(false),
             app: Rc::downgrade(app),
             root,
             counters,
@@ -528,6 +536,21 @@ impl ConnectionsView {
             reloading: Cell::new(false),
         });
         view.connect(app, &clear_closed, &copy, &copy_data, &save, &clear);
+        for (breakpoint, short) in [(tight.clone(), true), (tight, false)] {
+            let weak = Rc::downgrade(&view);
+            let changed = move |_: &adw::Breakpoint| {
+                if let Some(view) = weak.upgrade()
+                    && view.short_times.replace(short) != short
+                {
+                    view.show_log(true);
+                }
+            };
+            if short {
+                breakpoint.connect_apply(changed);
+            } else {
+                breakpoint.connect_unapply(changed);
+            }
+        }
         view.refresh();
         view.refresh_stats();
         let weak = Rc::downgrade(&view);
@@ -750,7 +773,13 @@ impl ConnectionsView {
             } else {
                 String::new()
             };
-            format!("{}{session} {} ", line.time, line.who())
+            // the time without its milliseconds (".512") in a narrow log
+            let time = if self.short_times.get() {
+                line.time.get(..8).unwrap_or(&line.time)
+            } else {
+                &line.time
+            };
+            format!("{time}{session} {} ", line.who())
         };
         let scroll = self.log.parent().and_downcast::<gtk::ScrolledWindow>();
         let at_end = scroll.as_ref().is_none_or(|scroll| {
