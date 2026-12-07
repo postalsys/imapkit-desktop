@@ -621,6 +621,32 @@ function StructureSteps {
     ClickWindow (& $item 458)
     [void](WaitFor { & $visible 909 } 5)
 
+    # Wire with a multipart folded (1.2, Left): its opening and closing lines, nothing between
+    [void](& $clickRow 909 '1.2, multipart/related')
+    [void](WaitFor { (& $selectedRow 909).StartsWith('1.2, multipart/related') } 5)
+    ClickWindow (& $item 901)
+    [void](WaitFor { & $visible 910 } 5)
+    $unfolded = @(& $rowsOf 910).Count
+    [Native.Win]::Press(0x25, 0)
+    Check ([bool](WaitFor { $rows = @(& $rowsOf 910); $rows.Count -lt $unfolded -and -not ($rows | Where-Object { $_.Contains('"TEXT" "HTML"') }) -and ($rows | Where-Object { $_.Contains('"RELATED"') }) } 5)) "Left folds 1.2 in Wire to its opening and closing lines ($(@(& $rowsOf 910).Count) of $unfolded rows)"
+    MouseAway
+    [void](Shot 'win-light-structure-wire-folded')
+    [Native.Win]::Press(0x27, 0)
+    [void](WaitFor { @(& $rowsOf 910).Count -eq $unfolded } 5)
+    ClickWindow (& $item 900)
+    [void](WaitFor { & $visible 909 } 5)
+
+    # a fold that hides the selected part selects the folded one, and the inspector follows; unfolding leaves it there
+    [void](& $clickRow 909 $logo)
+    [Native.Win]::Press(0x0D, 0)
+    [void](WaitFor { (TextOf (& $item 911)).StartsWith('1.2.2') } 5)
+    ClickWindow (& $item 905)
+    Check ([bool](WaitFor { (& $selectedRow 909).StartsWith('1, multipart/alternative') -and (TextOf (& $item 911)).StartsWith('1  multipart/alternative') } 5)) "a fold over the selected part selects the folded one ($(& $selectedRow 909); the inspector: $(TextOf (& $item 911)))"
+    ClickWindow (& $item 904)
+    Check ([bool](WaitFor { @(& $rowsOf 909).Count -eq $all } 5) -and (& $selectedRow 909).StartsWith('1, multipart/alternative')) "unfolding leaves the selection on the folded part ($(& $selectedRow 909))"
+    ClickWindow (& $item 912)
+    [void](WaitFor { -not (& $visible 911) } 5)
+
     # the inspector of the picture: its FETCH names, the command, the picture decoded, then Raw
     [void](& $clickRow 909 $logo)
     Check ([bool](WaitFor { (& $selectedRow 909) -eq $logo } 5)) "a click selects the picture's row ($(& $selectedRow 909))"
