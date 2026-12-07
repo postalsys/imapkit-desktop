@@ -9,7 +9,7 @@ import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { freePort, startSidecar } from './helpers.js';
-import { accountStorage } from '../src/mail-server.js';
+import { accountStorage, sessionTitle } from '../src/mail-server.js';
 
 const USERS = [
     { username: 'testuser', password: 'testpass' },
@@ -76,6 +76,7 @@ describe('test accounts', () => {
         assert.ok(list.some(mailbox => mailbox.path === 'Projects'));
         const session = await sidecar.waitFor(item => item.event === 'session' && item.data.kind === 'imap' && item.data.user === 'alice');
         assert.strictEqual(session.data.store, 'alice');
+        assert.ok((await sidecar.call('sessions')).every(item => item.title === item.kind.toUpperCase() + ' ' + item.number));
         await client.logout();
         const stats = await sidecar.call('stats');
         assert.ok(stats.commands.total > 0);
@@ -112,5 +113,11 @@ describe('storage of older versions', () => {
         assert.deepStrictEqual(accountStorage(old, USERS), { accounts: { testuser: old } });
         assert.deepStrictEqual(accountStorage({ accounts: { alice: old } }, USERS), { accounts: { alice: old } });
         assert.deepStrictEqual(accountStorage(null, USERS), { accounts: {} });
+    });
+});
+
+describe('sessionTitle', () => {
+    it('names a session the way the shells show it', () => {
+        assert.deepStrictEqual(['imap-3', 'smtp-12', 'app', 'oauth', 'imap-x'].map(sessionTitle), ['IMAP 3', 'SMTP 12', 'app', 'oauth', 'imap-x']);
     });
 });

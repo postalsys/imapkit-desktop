@@ -34,6 +34,17 @@ export function accountAddress(user) {
 }
 
 /**
+ * What the shells call a session: "IMAP 3" for imap-3. The app's and the OAuth provider's own lines keep their names
+ *
+ * @param {String} id Session id
+ * @return {String}
+ */
+export function sessionTitle(id) {
+    const match = /^([a-z]+)-(\d+)$/.exec(id);
+    return match ? match[1].toUpperCase() + ' ' + Number(match[2]) : id;
+}
+
+/**
  * The path of the mailbox with a special use, deleted messages go to the Trash first like in Outlook Express
  *
  * @param {Array} mailboxes Mailboxes of control.listMailboxes()
@@ -458,6 +469,7 @@ export class MailServer extends EventEmitter {
         const known = this.sessionInfo.get(id);
         const info = {
             id,
+            title: sessionTitle(id),
             number,
             kind: 'imap',
             user: event.session.user,
@@ -478,7 +490,7 @@ export class MailServer extends EventEmitter {
     }
 
     emitTrace(id, direction, data) {
-        this.emit('trace', { id, direction, text: traceText(data), time: new Date().toISOString() });
+        this.emit('trace', { id, title: sessionTitle(id), direction, text: traceText(data), time: new Date().toISOString() });
     }
 
     /**
@@ -539,6 +551,7 @@ export class MailServer extends EventEmitter {
                 const number = ++this.smtpCounter;
                 const info = {
                     id: 'smtp-' + number,
+                    title: 'SMTP ' + number,
                     number,
                     kind: 'smtp',
                     cid: session.id,

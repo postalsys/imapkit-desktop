@@ -41,7 +41,10 @@ describe('sidecar', () => {
         await transport.sendMail({ from: 'alice@example.com', to: 'bob@example.com', subject: 'Hello over SMTP', text: 'Hi Bob!' });
         await sidecar.waitFor(event => event.event === 'store' && event.data.type === 'append');
         const smtpOpen = await sidecar.waitFor(event => event.event === 'session' && event.data.kind === 'smtp' && event.data.type === 'open');
-        await sidecar.waitFor(event => event.event === 'trace' && event.data.id === smtpOpen.data.id && /^MAIL FROM/.test(event.data.text));
+        const trace = await sidecar.waitFor(event => event.event === 'trace' && event.data.id === smtpOpen.data.id && /^MAIL FROM/.test(event.data.text));
+        // the shells name a session by its title: SMTP 1 for smtp-1
+        assert.strictEqual(smtpOpen.data.title, 'SMTP ' + smtpOpen.data.number);
+        assert.strictEqual(trace.data.title, smtpOpen.data.title);
         // the client upgraded with STARTTLS
         await sidecar.waitFor(event => event.event === 'session' && event.data.id === smtpOpen.data.id && event.data.type === 'update' && event.data.secure);
 
@@ -71,6 +74,7 @@ describe('sidecar', () => {
         const login = await sidecar.waitFor(event => event.event === 'session' && event.data.kind === 'imap' && event.data.type === 'login');
         assert.strictEqual(login.data.secure, true);
         assert.strictEqual(login.data.user, 'testuser');
+        assert.strictEqual(login.data.title, 'IMAP ' + login.data.number);
         await sidecar.waitFor(event => event.event === 'trace' && event.data.id === login.data.id && /STATUS INBOX/.test(event.data.text));
         await sidecar.waitFor(event => event.event === 'session' && event.data.id === login.data.id && event.data.type === 'close');
     });

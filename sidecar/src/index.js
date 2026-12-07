@@ -563,7 +563,7 @@ const methods = {
  * @param {String} text What was done
  */
 function logAction(text) {
-    send({ event: 'trace', data: { id: 'app', direction: 'ui', text: text + '\r\n', time: new Date().toISOString() } });
+    send({ event: 'trace', data: { id: 'app', title: 'app', direction: 'ui', text: text + '\r\n', time: new Date().toISOString() } });
 }
 
 const where = mailbox => (mailbox === OUTBOX ? 'the Outbox' : mailbox);

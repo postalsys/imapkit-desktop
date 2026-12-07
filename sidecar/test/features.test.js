@@ -65,6 +65,7 @@ describe('sidecar features', () => {
         for (const pattern of [/^Added UID \d+ to INBOX/, /^Marked UID \d+ in INBOX as read/, /^Created the folder Logged/, /^Deleted the folder Logged/]) {
             const event = await sidecar.waitFor(message => message.event === 'trace' && message.data.id === 'app' && pattern.test(message.data.text));
             assert.strictEqual(event.data.direction, 'ui');
+            assert.strictEqual(event.data.title, 'app');
             lines.push(event.data.text.trim());
         }
         assert.strictEqual(lines.length, 4);
