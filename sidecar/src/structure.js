@@ -1,9 +1,33 @@
 // The Structure view of Messages: a message the way IMAP describes it to a client. ImapKit gives the BODYSTRUCTURE
 // as a FETCH sends it and the same data as a tree of parts with their section numbers (control.getMessage with
-// structure), so the view never differs from what a client reads. The Outbox is not a mailbox; its messages are
-// described by a server of their own that holds only that message.
+// structure), so the view never differs from what a client reads. Every message is described by a server of its own
+// that holds only that message, the same for a mailbox and the Outbox (which is not a mailbox): the structure depends
+// on the source alone. The content of HTML parts (for their cid: references) comes from an in-memory IMAP session of
+// that server, as BINARY gives it to a client.
 
 import imapkit from 'imapkit';
+import libmime from 'libmime';
+import { readValue, toJson, fetchSections } from './imap-data.js';
+import { STRUCTURE_PROBLEMS, MAX_DEPTH } from './problems.js';
+
+// the Content-Transfer-Encodings of RFC 2045 section 6.1
+export const KNOWN_ENCODINGS = ['7bit', '8bit', 'binary', 'base64', 'quoted-printable'];
+// the fields of an ENVELOPE (RFC 3501 section 7.4.2) in their order, with the header field names
+const ENVELOPE_FIELDS = [
+    ['date', 'Date'],
+    ['subject', 'Subject'],
+    ['from', 'From'],
+    ['sender', 'Sender'],
+    ['reply-to', 'Reply-To'],
+    ['to', 'To'],
+    ['cc', 'Cc'],
+    ['bcc', 'Bcc'],
+    ['in-reply-to', 'In-Reply-To'],
+    ['message-id', 'Message-ID']
+];
+const ADDRESS_FIELDS = new Set(['from', 'sender', 'reply-to', 'to', 'cc', 'bcc']);
+// the characters of the `wire` slices of one message, in tree order
+export const MAX_WIRE = 1024 * 1024;
 
 /**
  * The header fields of a message source, unfolded, in their order. One scan that stops at the empty line after the
@@ -47,7 +71,7 @@ export function partDetails(part) {
     const parameters = part.parameters || {};
     return [
         part.disposition,
-        part.filename && `\u201c${part.filename}\u201d`,
+        part.filename && `“${part.filename}”`,
         parameters.charset && `charset ${parameters.charset}`,
         parameters.boundary && `boundary ${parameters.boundary}`,
         part.id && `Content-ID ${part.id}`
@@ -56,21 +80,325 @@ export function partDetails(part) {
         .join(', ');
 }
 
+const isMultipart = part => part.type.startsWith('multipart/');
+// a part that BINARY can decode (RFC 9051 section 6.4.5): not a multipart and not an embedded message
+export const isLeaf = part => !isMultipart(part) && !(part.type === 'message/rfc822' && part.parts);
+// a Content-ID or a cid: URL as the other compares to it (RFC 2392): without the angle brackets, percent-decoded
+const contentId = id => String(id).trim().replace(/^<|>$/g, '');
+function cidValue(url) {
+    try {
+        return decodeURIComponent(url);
+    } catch {
+        return url;
+    }
+}
+
 /**
- * The structure the shells show: every part of the tree with its `depth` and `details`, and the same parts as a flat
- * list in tree order, for the lists that draw the tree as indented rows
+ * The cid: references of an HTML part, in their order, each once
  *
- * @param {Object} found `{ raw, bodystructure, structure }` of control.getMessage()
- * @return {Object} `{ bodystructure, structure, flat, headers }`
+ * @param {Buffer} html Decoded content of the part
+ * @return {Array} the Content-IDs referred to, percent-decoded
  */
-function describe({ raw, bodystructure, structure }) {
-    const flat = [];
-    const visit = (part, depth) => {
-        const details = partDetails(part);
-        flat.push({ part: part.part, depth, type: part.type, encoding: part.encoding, size: part.size, lines: part.lines, details });
-        return { ...part, depth, details, parts: Array.isArray(part.parts) ? part.parts.map(child => visit(child, depth + 1)) : part.parts };
+export function cidReferences(html) {
+    const found = new Set();
+    for (const match of html.toString('latin1').matchAll(/\bcid:([^\s"'()<>\\]+)/gi)) {
+        found.add(cidValue(match[1]));
+    }
+    return [...found];
+}
+
+/**
+ * An address list of an ENVELOPE as one line: "Name <mailbox@host>" joined with ", ", groups as "Group: a, b;"
+ *
+ * @param {Array|null} list The address structures (RFC 3501 section 7.4.2)
+ * @return {String|null} the addresses, null for NIL
+ */
+function addressLine(list) {
+    if (!Array.isArray(list)) {
+        return null;
+    }
+    const out = [];
+    let group = null;
+    for (const address of list) {
+        const [name, , mailbox, host] = Array.isArray(address) ? address : [];
+        if (host === null || host === undefined) {
+            // a group starts with its name in the mailbox field and ends with a mailbox of NIL
+            if (mailbox === null || mailbox === undefined) {
+                if (group) {
+                    out.push(group.name + ': ' + group.members.join(', ') + ';');
+                }
+                group = null;
+            } else {
+                group = { name: libmime.decodeWords(String(mailbox)), members: [] };
+            }
+            continue;
+        }
+        const email = (mailbox ?? '') + '@' + host;
+        const text = name ? `${libmime.decodeWords(String(name))} <${email}>` : email;
+        (group ? group.members : out).push(text);
+    }
+    if (group) {
+        out.push(group.name + ': ' + group.members.join(', ') + ';');
+    }
+    return out.join(', ');
+}
+
+/**
+ * The ENVELOPE of an embedded message as labeled fields, encoded words decoded
+ *
+ * @param {Array} envelope The ENVELOPE of the list
+ * @return {Array} `[{ field, label, value }]` in the order of the ENVELOPE, value null for NIL
+ */
+export function envelopeFields(envelope) {
+    return ENVELOPE_FIELDS.map(([field, label], index) => {
+        const value = envelope[index];
+        if (ADDRESS_FIELDS.has(field)) {
+            return { field, label, value: addressLine(value) };
+        }
+        return { field, label, value: value === null ? null : field === 'subject' ? libmime.decodeWords(String(value)) : String(value) };
+    });
+}
+
+// a parameter list of the BODYSTRUCTURE as an object with lower case keys, without a prototype
+function parameterObject(list) {
+    const result = Object.create(null);
+    if (Array.isArray(list)) {
+        for (let i = 0; i + 1 < list.length; i += 2) {
+            result[String(list[i]).toLowerCase()] = list[i + 1] === null ? '' : String(list[i + 1]);
+        }
+    }
+    return result;
+}
+
+/**
+ * Where the extension data of a non-multipart part starts in its list: after the size for a basic part, after the
+ * lines for text, after envelope, body and lines for an embedded message
+ *
+ * @param {Array} list The part's list
+ * @return {Number} index of the md5
+ */
+function extensionStart(list) {
+    if (Array.isArray(list[7]) && Array.isArray(list[8])) {
+        return 10;
+    }
+    return String(list[0]).toUpperCase() === 'TEXT' ? 8 : 7;
+}
+
+// the file name of the disposition in the list of a part, null without one
+function dispositionFilename(own, multipart) {
+    // a multipart has its disposition after the parts, the subtype and the parameters
+    const index = multipart ? own.findIndex(item => !Array.isArray(item)) + 2 : extensionStart(own) + 1;
+    return Array.isArray(own[index]) ? (parameterObject(own[index][1]).filename ?? null) : null;
+}
+
+/**
+ * The FETCH names of a part, the section of its ready command and whether a message part
+ *
+ * @param {Object} part A part of the structure tree
+ * @param {Object} context `{ top, messageSection }`: the part is the top of the message; the section of the message
+ *   whose body this part is ('' for the message itself), undefined when it is no body
+ * @return {Object} `{ section, fetch }`
+ */
+function fetchNames(part, { top, messageSection }) {
+    const prefix = messageSection ? messageSection + '.' : '';
+    if (top) {
+        // the message itself: its header and text, and section 1 when it is a single part
+        const names = ['BODY[HEADER]', 'BODY[TEXT]'];
+        return part.part ? { section: part.part, fetch: [`BODY[${part.part}]`].concat(names) } : { section: 'TEXT', fetch: names };
+    }
+    if (!part.part) {
+        // a multipart that is the body of an embedded message: the message's TEXT
+        return { section: prefix + 'TEXT', fetch: [`BODY[${prefix}TEXT]`] };
+    }
+    const fetch = [`BODY[${part.part}]`, `BODY[${part.part}.MIME]`];
+    if (part.type === 'message/rfc822' && part.parts) {
+        fetch.push(`BODY[${part.part}.HEADER]`, `BODY[${part.part}.TEXT]`);
+    }
+    return { section: part.part, fetch };
+}
+
+// a string of ImapKit's tree, which holds the octets of the message one character each, as UTF-8 text like the list
+const utf8 = value => (typeof value === 'string' ? Buffer.from(value, 'latin1').toString('utf8') : value);
+const utf8Part = part =>
+    Object.assign({}, part, {
+        parameters: Object.assign(Object.create(null), ...Object.entries(part.parameters).map(([key, value]) => ({ [utf8(key)]: utf8(value) }))),
+        id: utf8(part.id),
+        description: utf8(part.description),
+        filename: utf8(part.filename)
+    });
+
+/**
+ * Builds the BODYSTRUCTURE of a message and walks it: every part of ImapKit's tree next to its node of the list
+ *
+ * @param {Buffer} raw Message source
+ * @return {Object} `{ bodystructure, list, root, parts }`: the BODYSTRUCTURE as UTF-8 text, the list as JSON, the tree
+ *   of described parts and the same parts in tree order (each with `parts` of described children)
+ */
+export function analyze(raw) {
+    // a server is plain data until it listens, so this one never opens a socket
+    const server = imapkit({ storage: { INBOX: { messages: [{ raw }] } } });
+    const { bodystructure, structure } = server.control.getMessage('INBOX', 1, { raw: false, structure: true });
+    // ImapKit's string holds the octets of the message, one character each
+    const octets = Buffer.from(bodystructure, 'latin1');
+    const listNode = readValue(octets);
+    const parts = [];
+
+    const visit = (octetPart, node, context) => {
+        const part = utf8Part(octetPart);
+        const items = node.items;
+        const own = toJson(node);
+        const { section, fetch } = fetchNames(part, context);
+        const described = {
+            part: part.part,
+            section,
+            depth: context.depth,
+            type: part.type,
+            parameters: part.parameters,
+            id: part.id,
+            description: part.description,
+            encoding: part.encoding,
+            size: part.size,
+            lines: part.lines,
+            disposition: part.disposition,
+            filename: part.filename,
+            details: partDetails(part),
+            fetch,
+            listPath: context.listPath,
+            wire: octets.subarray(node.start, node.end).toString('utf8'),
+            envelope: part.type === 'message/rfc822' && part.parts ? envelopeFields(own[7]) : null,
+            // the section of the message the part belongs to, for its Content-IDs and cid: references
+            scope: context.scope,
+            dispositionFilename: dispositionFilename(own, isMultipart(part)),
+            parent: context.parent,
+            parts: null
+        };
+        parts.push(described);
+        if (Array.isArray(part.parts)) {
+            const message = part.type === 'message/rfc822';
+            described.parts = part.parts.map((child, index) =>
+                visit(child, message ? items[8] : items[index], {
+                    depth: context.depth + 1,
+                    listPath: context.listPath.concat(message ? 8 : index),
+                    scope: message ? part.part : context.scope,
+                    messageSection: message ? part.part : undefined,
+                    parent: described,
+                    top: false
+                })
+            );
+        }
+        return described;
     };
-    return { bodystructure, structure: visit(structure, 0), flat, headers: headerFields(raw) };
+
+    const root = visit(structure, listNode, { depth: 0, listPath: [], scope: '', messageSection: '', parent: null, top: true });
+    return { bodystructure: octets.toString('utf8'), list: toJson(listNode), root, parts };
+}
+
+// the root of a multipart/related: the part its start parameter names, else its first part (RFC 2387 section 3.2)
+function relatedRoot(related) {
+    const start = related.parameters.start;
+    const named = start ? related.parts.find(part => part.id && contentId(part.id) === contentId(start)) : null;
+    return named || related.parts[0];
+}
+
+// When each problem applies: a rule gives false, true, or the details of the problem (a string, or a list for more
+// than one), from the part and `{ ids, references }`, the Content-IDs and cid: references of the part's message
+const PROBLEM_RULES = {
+    no_charset: part => part.type.startsWith('text/') && !part.parameters.charset,
+    inline_without_cid: part =>
+        part.parent?.type === 'multipart/related' && !isMultipart(part) && !part.id && part.disposition !== 'attachment' && part !== relatedRoot(part.parent),
+    unmatched_cid: (part, { ids }) => part.cids.filter(cid => !ids.has(cid)),
+    // the root that the start parameter of its multipart/related names counts as referred to
+    unused_cid: (part, { references }) =>
+        !!part.id &&
+        !references.has(contentId(part.id)) &&
+        !(part.parent?.type === 'multipart/related' && part.parent.parameters.start && relatedRoot(part.parent) === part) &&
+        contentId(part.id),
+    name_only: part => !isMultipart(part) && !!part.parameters.name && !part.dispositionFilename,
+    empty_part: part => !isMultipart(part) && part.size === 0,
+    deep_nesting: part => part.depth === MAX_DEPTH + 1,
+    unknown_encoding: part => !isMultipart(part) && !!part.encoding && !KNOWN_ENCODINGS.includes(part.encoding) && part.encoding,
+    single_part_multipart: part => isMultipart(part) && part.parts.length === 1
+};
+
+/**
+ * The problems of every part (problems.js), as `problems: [{ id, level, detail? }]` on each
+ *
+ * @param {Array} parts The parts of analyze(), with `cids` set on the HTML parts
+ */
+export function findProblems(parts) {
+    // the Content-IDs and the cid: references of each message, an embedded message is a scope of its own
+    const scopes = new Map();
+    const scope = part => scopes.get(part.scope) || scopes.set(part.scope, { ids: new Set(), references: new Set() }).get(part.scope);
+    for (const part of parts) {
+        if (part.id) {
+            scope(part).ids.add(contentId(part.id));
+        }
+        part.cids.forEach(cid => scope(part).references.add(cid));
+    }
+    for (const part of parts) {
+        part.problems = Object.entries(PROBLEM_RULES).flatMap(([id, rule]) => {
+            const found = rule(part, scope(part));
+            const details = found === true ? [null] : [].concat(found || []);
+            return details.map(detail => Object.assign({ id, level: STRUCTURE_PROBLEMS[id] }, detail ? { detail } : {}));
+        });
+    }
+}
+
+// the fields of a part the shells get, in this order
+const PART_FIELDS = [
+    'part',
+    'section',
+    'depth',
+    'type',
+    'parameters',
+    'id',
+    'description',
+    'encoding',
+    'size',
+    'lines',
+    'disposition',
+    'filename',
+    'details',
+    'fetch',
+    'command',
+    'cids',
+    'envelope',
+    'problems',
+    'listPath',
+    'wire'
+];
+
+/**
+ * The structure the shells show
+ *
+ * @param {Buffer} raw Message source
+ * @param {Object} [where] `{ uid, mailbox, command }`: where the message is, and whether it can be fetched with IMAP
+ *   (not in the Outbox), for the ready command of each part
+ * @return {Promise<Object>} `{ uid, mailbox, bodystructure, list, structure, flat, headers }`, see docs/protocol.md
+ */
+export async function messageStructure(raw, { uid = null, mailbox = null, command = true } = {}) {
+    const { bodystructure, list, root, parts } = analyze(raw);
+    // the cid: references of the HTML parts, from their content as BINARY gives it. A part with an unknown encoding
+    // can not be decoded (NO [UNKNOWN-CTE] would fail the whole FETCH), its references stay unknown
+    const html = parts.filter(part => part.type === 'text/html' && isLeaf(part) && KNOWN_ENCODINGS.includes(part.encoding || '7bit'));
+    const content = await fetchSections(
+        raw,
+        html.map(part => `BINARY.PEEK[${part.section}]`)
+    );
+    for (const part of parts) {
+        part.cids = html.includes(part) ? cidReferences(content.get(`BINARY[${part.section}]`) || Buffer.alloc(0)) : [];
+        part.command = command && uid !== null ? `UID FETCH ${uid} (BODY.PEEK[${part.section}])` : null;
+    }
+    findProblems(parts);
+    // the slices nest, deep nesting makes them grow with the square of the depth: past the budget a part has none
+    let budget = MAX_WIRE;
+    for (const part of parts) {
+        budget -= part.wire.length;
+        part.wire = budget >= 0 ? part.wire : null;
+    }
+    const shape = part => Object.fromEntries(PART_FIELDS.map(field => [field, part[field]]));
+    const tree = part => Object.assign(shape(part), { parts: part.parts ? part.parts.map(tree) : undefined });
+    return { uid, mailbox, bodystructure, list, structure: tree(root), flat: parts.map(shape), headers: headerFields(raw) };
 }
 
 /**
@@ -79,21 +407,39 @@ function describe({ raw, bodystructure, structure }) {
  * @param {Object} control The control API of the server, or of the account
  * @param {String} path Mailbox path
  * @param {Number} uid UID
- * @return {Object} `{ bodystructure, structure, flat, headers }`
+ * @return {Promise<Object>} see messageStructure()
  */
 export function mailboxStructure(control, path, uid) {
-    return describe(control.getMessage(path, uid, { structure: true }));
+    return messageStructure(control.getMessage(path, uid).raw, { uid, mailbox: path });
 }
 
 /**
- * The structure of a message that is in no mailbox (the Outbox)
+ * The structure of a message that is in no mailbox (the Outbox), which no IMAP command reaches
  *
  * @param {Buffer} raw Message source
- * @return {Object} `{ bodystructure, structure, flat, headers }`
+ * @param {Object} [where] `{ uid, mailbox }`, the id of the Outbox message and the Outbox path
+ * @return {Promise<Object>} see messageStructure()
  */
-export function sourceStructure(raw) {
-    // a server is plain data until it listens, so this one never opens a socket
-    const server = imapkit({ storage: { INBOX: { messages: [{ raw }] } } });
-    const { bodystructure, structure } = server.control.getMessage('INBOX', 1, { raw: false, structure: true });
-    return describe({ raw, bodystructure, structure });
+export function sourceStructure(raw, { uid = null, mailbox = null } = {}) {
+    return messageStructure(raw, { uid, mailbox, command: false });
+}
+
+/**
+ * The Outline rows of a structure as text, one line per part, the format of the golden files of the fixtures
+ * (shell/fixtures/structure/README.md): number, depth, type, encoding, size, lines, details and problem ids, joined
+ * with " | ", "-" for a field without a value
+ *
+ * @param {Object} structure The result of messageStructure()
+ * @return {String} the lines, each ending with a line break
+ */
+export function outlineText(structure) {
+    const field = value => (value === null || value === undefined || value === '' ? '-' : String(value));
+    return structure.flat
+        .map(part =>
+            [part.part, part.depth, part.type, part.encoding, part.size, part.lines, part.details, part.problems.map(problem => problem.id).join(',')]
+                .map(field)
+                .join(' | ')
+        )
+        .map(line => line + '\n')
+        .join('');
 }
