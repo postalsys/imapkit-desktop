@@ -212,11 +212,30 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
                 folderPane.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
             ])
         }
+        pickerPopover.animates = false
         pickerPopover.show(relativeTo: picker.bounds, of: picker, preferredEdge: .maxY)
+        fitPicker()
     }
 
     @objc private func composeClicked() { compose() }
     @objc private func importClicked() { importFiles() }
+
+    /// The picker as high as the account pop-up and the folders, 8 points under the last row; many folders scroll.
+    /// Measured once the folders are in the popover's window, where the source list gives its rows their height
+    private func fitPicker() {
+        guard let holder = pickerPopover.contentViewController?.view else { return }
+        holder.window?.layoutIfNeeded()
+        folders.tile()
+        let rows = folders.numberOfRows > 0 ? folders.rect(ofRow: folders.numberOfRows - 1).maxY : 0
+        let top = 8 + accountPopup.intrinsicContentSize.height + 6
+        let height = min(Self.pickerMaxHeight, (top + rows + 8).rounded(.up))
+        if abs(holder.bounds.height - height) > 0.5 {
+            pickerPopover.contentSize = NSSize(width: 260, height: height)
+        }
+    }
+
+    /// the folder picker's popover is at most this high, more folders scroll
+    private static let pickerMaxHeight: CGFloat = 520
 
     /// Focus on message: the reading pane over the whole section, or back to the panes
     func toggleFocus() {
