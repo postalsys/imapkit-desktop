@@ -180,6 +180,28 @@ final class UITest {
         client.terminate()
     }
 
+    /// Client: connect to the app's own IMAP preset, a command and its answer, STARTTLS, disconnect
+    func client(_ window: NSWindow) async {
+        app.mainWindow.select(.client)
+        let session = { self.views(NSTextView.self, in: window.contentView!).first?.string ?? "" }
+        await wait("the IMAP preset fills host and port") { text(in: window.contentView!).contains(String(app.state.status["imapPort"] as? Int ?? -1)) || views(NSTextField.self, in: window.contentView!).contains { $0.stringValue == String(app.state.status["imapPort"] as? Int ?? -1) } }
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Connect" }?.performClick(nil)
+        await wait("the server greets the client") { session().contains("S: * OK") }
+        guard let command = views(NSTextField.self, in: window.contentView!).first(where: { $0.accessibilityLabel() == "Command" }) else {
+            check(false, "Client has a command line")
+            return
+        }
+        command.stringValue = "a CAPABILITY"
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Send" }?.performClick(nil)
+        await wait("the command and its answer show") { session().contains("C: a CAPABILITY") && session().contains("S: a OK") }
+        command.stringValue = "b STARTTLS"
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Send" }?.performClick(nil)
+        await wait("STARTTLS upgrades the connection") { text(in: window.contentView!).contains { $0.hasSuffix("with TLS") } }
+        await shot(window, "mac-light-client-session")
+        views(NSButton.self, in: window.contentView!).first { $0.title == "Disconnect" }?.performClick(nil)
+        await wait("Disconnect closes it") { text(in: window.contentView!).contains("Not connected") }
+    }
+
     func run() async {
         let window = app.mainWindow.window!
         NSApp.activate()
@@ -195,6 +217,7 @@ final class UITest {
         await extensions(window)
         await accounts(window)
         await connections(window)
+        await client(window)
 
         // a client logged in through the pictures, so Connections shows its count
         let port = app.state.status["imapPort"] as? Int ?? 0

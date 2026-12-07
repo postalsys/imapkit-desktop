@@ -36,6 +36,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// The overview of the server (the sidecar's overview method): services and email client settings
     public private(set) var overview: [String: Any]?
     private var overviewPending = false
+    /// The client events of the plaintext client, to the Client section while it shows
+    var onClientEvent: (([String: Any]) -> Void)?
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     public var onReady: (() -> Void)?
 
@@ -85,6 +87,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case "counts": state.apply(counts: data)
         case "trace": connections.trace(data)
         case "session": connections.session(data)
+        case "client": onClientEvent?(data)
         default: break
         }
     }

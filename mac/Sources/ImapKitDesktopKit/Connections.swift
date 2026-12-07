@@ -126,7 +126,7 @@ func logText(_ lines: [LogLine], dataOnly: Bool) -> String {
 }
 
 @MainActor
-final class ConnectionsView: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, NSTableViewDelegate {
     let view = NSView()
     private unowned let app: AppController
     private let store: ConnectionsStore
@@ -329,8 +329,9 @@ final class ConnectionsView: NSObject, NSTableViewDataSource, NSTableViewDelegat
             let who = line.direction == "in" ? "C:" : line.direction == "out" ? "S:" : "  "
             let color: NSColor = line.direction == "in" ? .systemBlue : line.direction == "out" ? .labelColor : .secondaryLabelColor
             let prefix = formatter.string(from: line.time) + (showSession ? " \(line.session.padding(toLength: 8, withPad: " ", startingAt: 0))" : "") + " \(who) "
-            text.append(NSAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor]))
-            text.append(NSAttributedString(string: line.text + "\n", attributes: [.font: font, .foregroundColor: color]))
+            let paragraph = hangingIndent(prefix, font: font)
+            text.append(NSAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
+            text.append(NSAttributedString(string: line.text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         }
         let atEnd = logView.visibleRect.maxY >= logView.bounds.maxY - 20
         logView.textStorage?.setAttributedString(text)

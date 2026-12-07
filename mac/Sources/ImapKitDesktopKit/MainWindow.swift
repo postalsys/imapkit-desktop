@@ -345,7 +345,7 @@ final class SectionContainerController: NSViewController {
     private let body = NSStackView()
     private var restartBar: RestartBar?
     private var content: SectionContent?
-    private var fullView: ConnectionsView?
+    private var fullView: FullSectionView?
     private weak var app: AppController?
 
     override func loadView() {
@@ -414,9 +414,13 @@ final class SectionContainerController: NSViewController {
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil
-        // Connections fills the section, without the line under the title
-        if info.id == .connections {
-            let full = ConnectionsView(app: app)
+        // Connections and Client fill the section, without the line under the title
+        let full: FullSectionView? = switch info.id {
+        case .connections: ConnectionsView(app: app)
+        case .client: ClientView(app: app)
+        default: nil
+        }
+        if let full {
             fullView = full
             content = nil
             scroll.isHidden = true
