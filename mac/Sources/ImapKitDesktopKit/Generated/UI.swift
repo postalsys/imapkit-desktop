@@ -101,6 +101,21 @@ public struct Page: Sendable {
     public let groups: [RowGroup]
 }
 
+public struct ThemeColor: Sendable {
+    public let light: UInt32
+    public let dark: UInt32
+}
+
+public struct ThemeAlpha: Sendable {
+    public let light: Double
+    public let dark: Double
+}
+
+public struct StructureProblem: Sendable {
+    public let id: String
+    public let text: String
+}
+
 public let groupTitles: [Group: String] = [.server: "Server", .activity: "Activity", .tools: "Tools"]
 
 public let sections: [SectionInfo] = [
@@ -159,6 +174,18 @@ public let pages: [Page] = [
     Page(section: .rest, groups: [RowGroup(id: "rest", custom: nil, title: "Server", description: nil, rows: [Row(key: "rest.enabled", kind: .toggle, title: "Enable the REST API", description: nil, unit: nil, min: 0, max: 0, defaultValue: 0, nullable: false, empty: nil, secret: false, enabledBy: nil, choices: [], needs: []), Row(key: "rest.port", kind: .port, title: "Port", description: nil, unit: nil, min: 0, max: 0, defaultValue: 8143, nullable: false, empty: nil, secret: false, enabledBy: "rest.enabled", choices: [], needs: []), Row(key: "rest.token", kind: .text, title: "Token", description: "Optional. With a token, every request needs Authorization: Bearer <token>.", unit: nil, min: 0, max: 0, defaultValue: 0, nullable: false, empty: nil, secret: true, enabledBy: "rest.enabled", choices: [], needs: [])]), RowGroup(id: "rest_address", custom: "rest_address", title: "Address", description: nil, rows: []), RowGroup(id: "rest_reference", custom: "rest_reference", title: "Reference", description: nil, rows: [])]),
 ]
 
+public let structureProblems: [StructureProblem] = [
+    StructureProblem(id: "no_charset", text: "Text part without a charset"),
+    StructureProblem(id: "inline_without_cid", text: "Inline part without a Content-ID in a multipart/related"),
+    StructureProblem(id: "unmatched_cid", text: "cid: reference that no part matches"),
+    StructureProblem(id: "unused_cid", text: "Content-ID that nothing refers to"),
+    StructureProblem(id: "name_only", text: "File name only in the name parameter, not in Content-Disposition"),
+    StructureProblem(id: "empty_part", text: "Empty part"),
+    StructureProblem(id: "deep_nesting", text: "Nested deeper than 10 levels"),
+    StructureProblem(id: "unknown_encoding", text: "Unknown Content-Transfer-Encoding"),
+    StructureProblem(id: "single_part_multipart", text: "Multipart with a single part"),
+]
+
 /// The numbers of [messages_layout] in shell/ui.toml
 public enum MessagesLayoutMetrics {
     public static let wideFrom: CGFloat = 1000
@@ -175,6 +202,40 @@ public enum MessagesLayoutMetrics {
     public static let pickerMaxHeight: CGFloat = 520
     public static let bottomListPercent: CGFloat = 50
     public static let bottomReaderMin: CGFloat = 240
+}
+
+/// [colors.structure] in shell/ui.toml: colors as 0xRRGGBB, alphas of the ink or the accent
+public enum StructureColors {
+    public static let background = ThemeColor(light: 0xFFFFFF, dark: 0x1E1F22)
+    public static let text = ThemeColor(light: 0x0B62C4, dark: 0x7AB8FF)
+    public static let image = ThemeColor(light: 0x7A3FD1, dark: 0xC59BFF)
+    public static let audioVideo = ThemeColor(light: 0x0A7A80, dark: 0x4FD1D9)
+    public static let application = ThemeColor(light: 0xB34700, dark: 0xFFA867)
+    public static let message = ThemeColor(light: 0x1C7C3A, dark: 0x5FD483)
+    public static let multipart = ThemeColor(light: 0x5B6470, dark: 0x9AA4B0)
+    public static let number = ThemeColor(light: 0x0B5394, dark: 0x9CC8FF)
+    public static let problem = ThemeColor(light: 0x9A6700, dark: 0xE3B341)
+    public static let `nil` = ThemeAlpha(light: 0.45, dark: 0.45)
+    public static let hint = ThemeAlpha(light: 0.45, dark: 0.45)
+    public static let bracket = ThemeAlpha(light: 0.18, dark: 0.25)
+}
+
+/// [structure_hints] in shell/ui.toml
+public enum StructureHints {
+    public static let type = "type"
+    public static let subtype = "subtype"
+    public static let params = "params"
+    public static let id = "id"
+    public static let description = "description"
+    public static let encoding = "encoding"
+    public static let size = "size"
+    public static let lines = "lines"
+    public static let md5 = "md5"
+    public static let disposition = "disposition"
+    public static let language = "language"
+    public static let location = "location"
+    public static let envelope = "envelope"
+    public static let body = "body"
 }
 
 public enum Words {
@@ -258,4 +319,22 @@ public enum Words {
     public static let viewSource = "Source"
     public static let sortBy = "Sort by {key}"
     public static let composeNote = "The message is added to the folder as it is, nothing is sent."
+    public static let structureOutline = "Outline"
+    public static let structureWire = "Wire"
+    public static let structureHeaders = "Headers"
+    public static let showHints = "Hints"
+    public static let expandAll = "Expand all"
+    public static let collapseAll = "Collapse all"
+    public static let partRaw = "Raw"
+    public static let partDecoded = "Decoded"
+    public static let partTruncated = "Truncated at 1 MB"
+    public static let importSamples = "Import sample messages"
+    public static let structureProblemsTitle = "Problems"
+    public static let problemInfo = "Info"
+    public static let problemWarning = "Warning"
+    public static let structureFilter = "Filter by type, file name or Content-ID"
+    public static let structureNoPart = "Select a part to see its content."
+    public static let structureNoMatch = "No parts match the filter."
+    public static let structureNoProblems = "No problems found."
+    public static let partEmpty = "This part is empty."
 }

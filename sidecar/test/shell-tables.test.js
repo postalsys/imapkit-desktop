@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { load, validate, generateCpp, generateJson, generateRust, generateSwift, OUTPUTS } from '../../scripts/gen-shells.mjs';
+import { load, validate, contrast, generateCpp, generateJson, generateRust, generateSwift, OUTPUTS } from '../../scripts/gen-shells.mjs';
+import { STRUCTURE_PROBLEMS } from '../src/problems.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -55,6 +56,12 @@ test('the appearance commands offer every appearance the sidecar accepts', async
     assert.deepEqual(offered, APPEARANCES);
 });
 
+// the Structure view's tables of shell/ui.toml, which the minimal tables below take as they are
+const structureTables = () => {
+    const { ui } = load();
+    return structuredClone({ colors: ui.colors, structure_hints: ui.structure_hints, structure_problems: ui.structure_problems });
+};
+
 // a minimal valid pair of tables, changed by each case below
 function tables() {
     return {
@@ -78,7 +85,8 @@ function tables() {
                 picker_max_height: 520,
                 bottom: { list_percent: 50, reader_min: 240 }
             },
-            words: { start: 'Start' }
+            words: { start: 'Start' },
+            ...structureTables()
         },
         settings: {
             pages: [
@@ -151,7 +159,32 @@ const refused = [
     ['an unknown layout number', t => (t.ui.messages_layout.sidebar = 240), /unknown number sidebar/],
     ['sort keys the sidecar does not sort by', t => (t.ui.sort_keys[0].id = 'arrival'), /the sidecar sorts by/],
     ['a sort key access key not in its label', t => (t.ui.sort_keys[0].access_key = 'X'), /access key X/],
-    ['a placeholder on a row that is never empty', t => (t.settings.pages[0].groups[0].rows[0].empty = '10'), /only a nullable number/]
+    ['a placeholder on a row that is never empty', t => (t.settings.pages[0].groups[0].rows[0].empty = '10'), /only a nullable number/],
+    ['no structure colors', t => delete t.ui.colors, /no \[colors\.structure\]/],
+    ['a structure color without its dark value', t => delete t.ui.colors.structure.image.dark, /color image has no dark value/],
+    ['a structure color in a theme nobody has', t => (t.ui.colors.structure.image.sepia = '#704214'), /unknown theme sepia/],
+    ['a structure color that is no #RRGGBB', t => (t.ui.colors.structure.text.light = 'blue'), /color text is blue in light, use #RRGGBB/],
+    [
+        'a text color under AA on the light background',
+        t => (t.ui.colors.structure.multipart.light = '#9AA4B0'),
+        /multipart #9AA4B0 has a contrast of 2\.\d\d:1 on the light background/
+    ],
+    [
+        'a text color under AA on the dark background',
+        t => (t.ui.colors.structure.number.dark = '#0B5394'),
+        /number #0B5394 has a contrast of 2\.\d\d:1 on the dark background/
+    ],
+    ['a text color under AA on a changed background', t => (t.ui.colors.structure.background.light = '#000000'), /on the light background/],
+    ['an alpha above 1', t => (t.ui.colors.structure.nil.dark = 45), /alpha nil is 45 in dark/],
+    ['an alpha of 0', t => (t.ui.colors.structure.bracket.light = 0), /alpha bracket is 0 in light/],
+    ['an unknown structure color', t => (t.ui.colors.structure.font = { light: '#000000', dark: '#FFFFFF' }), /\[colors\.structure\] has the unknown font/],
+    ['a structure color missing', t => delete t.ui.colors.structure.audio_video, /\[colors\.structure\] has no audio_video/],
+    ['a hint name missing', t => delete t.ui.structure_hints.md5, /\[structure_hints\] has no md5/],
+    ['an unknown hint name', t => (t.ui.structure_hints.boundary = 'boundary'), /\[structure_hints\] has the unknown boundary/],
+    ['an empty hint name', t => (t.ui.structure_hints.size = ''), /\[structure_hints\] size has no words/],
+    ['a problem of the sidecar without words', t => delete t.ui.structure_problems.empty_part, /no words for the problem empty_part of the sidecar/],
+    ['words for a problem the sidecar does not know', t => (t.ui.structure_problems.too_big = 'Too big'), /words for too_big, which the sidecar does not know/],
+    ['a dash in the words of a problem', t => (t.ui.structure_problems.empty_part = 'Empty \u2013 part'), /dashes/]
 ];
 
 for (const [name, change, message] of refused) {
@@ -171,4 +204,72 @@ test('a platform table replaces the fields of a command on that platform only', 
 
 test('port defaults come from the sidecar', () => {
     assert.match(generateRust(tables()), /key: "rest\.port", kind: RowKind::Port, [^}]*default_value: 8143/);
+});
+
+test('the contrast of two colors is the WCAG 2 ratio', () => {
+    assert.equal(contrast('#000000', '#FFFFFF'), 21);
+    assert.equal(contrast('#FFFFFF', '#FFFFFF'), 1);
+    assert.equal(contrast('#767676', '#FFFFFF').toFixed(2), '4.54');
+});
+
+test('every text color of the Structure view reaches WCAG AA on its background in both themes', () => {
+    const { structure } = load().ui.colors;
+    assert.deepEqual({ ...structure.background }, { light: '#FFFFFF', dark: '#1E1F22' });
+    for (const [name, value] of Object.entries(structure)) {
+        if (name === 'background' || typeof value.light !== 'string') continue;
+        for (const theme of ['light', 'dark']) assert.ok(contrast(value[theme], structure.background[theme]) >= 4.5, `${name} ${theme}`);
+    }
+});
+
+test('every problem of the sidecar has words, and only those', () => {
+    assert.deepEqual(Object.keys(load().ui.structure_problems).sort(), Object.keys(STRUCTURE_PROBLEMS).sort());
+});
+
+test('the Structure tables reach every language', () => {
+    const t = tables();
+    const swift = generateSwift(t);
+    assert.match(swift, /public static let audioVideo = ThemeColor\(light: 0x0A7A80, dark: 0x4FD1D9\)/);
+    assert.match(swift, /public static let `nil` = ThemeAlpha\(light: 0\.45, dark: 0\.45\)/);
+    assert.match(swift, /public enum StructureHints \{\n    public static let type = "type"/);
+    assert.match(swift, /StructureProblem\(id: "unmatched_cid", text: "cid: reference that no part matches"\)/);
+    const rust = generateRust(t);
+    assert.match(rust, /pub const AUDIO_VIDEO: ThemeColor = ThemeColor \{ light: 0x0A7A80, dark: 0x4FD1D9 \};/);
+    assert.match(rust, /pub const BRACKET: ThemeAlpha = ThemeAlpha \{ light: 0\.18, dark: 0\.25 \};/);
+    assert.match(rust, /pub mod structure_hints \{\n    pub const TYPE: &str = "type";/);
+    assert.match(rust, /StructureProblem \{ id: "empty_part", text: "Empty part" \}/);
+    const cpp = generateCpp(t);
+    assert.match(cpp, /namespace structure_colors \{\ninline constexpr ThemeColor Background = \{0xFFFFFF, 0x1E1F22\};/);
+    assert.match(cpp, /inline constexpr ThemeAlpha Hint = \{0\.45, 0\.45\};/);
+    assert.match(cpp, /namespace structure_hints \{\ninline constexpr const wchar_t\* Type = L"type";/);
+    assert.match(cpp, /\{"deep_nesting", L"Nested deeper than 10 levels"\}/);
+    const json = JSON.parse(generateJson(t));
+    assert.deepEqual(json.structureColors.text, { light: '#0B62C4', dark: '#7AB8FF' });
+    assert.deepEqual(json.structureColors.nil, { light: 0.45, dark: 0.45 });
+    assert.equal(json.structureHints.md5, 'md5');
+    assert.equal(json.structureProblems.name_only, 'File name only in the name parameter, not in Content-Disposition');
+});
+
+test('the words of the Structure view are there, and no command came with them', () => {
+    const { ui } = load();
+    for (const id of [
+        'structure_outline',
+        'structure_wire',
+        'structure_headers',
+        'show_hints',
+        'expand_all',
+        'collapse_all',
+        'copy_bodystructure',
+        'part_raw',
+        'part_decoded',
+        'copy',
+        'part_truncated',
+        'import_samples',
+        'structure_no_part',
+        'structure_no_match',
+        'structure_no_problems',
+        'part_empty'
+    ])
+        assert.ok(ui.words[id], id);
+    assert.equal(ui.words.part_truncated, 'Truncated at 1 MB');
+    assert.ok(!ui.commands.some(command => /sample/.test(command.id)), 'the shells add Import sample messages to the folder menu themselves');
 });

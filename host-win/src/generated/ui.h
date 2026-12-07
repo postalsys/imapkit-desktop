@@ -91,6 +91,21 @@ struct Page {
     size_t groupsCount;
 };
 
+struct ThemeColor {
+    unsigned int light;
+    unsigned int dark;
+};
+
+struct ThemeAlpha {
+    double light;
+    double dark;
+};
+
+struct StructureProblem {
+    const char* id;
+    const wchar_t* text;
+};
+
 inline constexpr const wchar_t* kGroupTitles[] = {L"Server", L"Activity", L"Tools"};
 inline constexpr SectionInfo kSections[] = {
     {Section::Overview, "overview", Group::Server, L"Overview", L"Where the server listens and what to enter in an email client.", "home", {true, false, "1"}, nullptr},
@@ -167,6 +182,17 @@ inline constexpr Page kPages[] = {
     {Section::Oauth, kList19, 4},
     {Section::Rest, kList21, 3},
 };
+inline constexpr StructureProblem kStructureProblems[] = {
+    {"no_charset", L"Text part without a charset"},
+    {"inline_without_cid", L"Inline part without a Content-ID in a multipart/related"},
+    {"unmatched_cid", L"cid: reference that no part matches"},
+    {"unused_cid", L"Content-ID that nothing refers to"},
+    {"name_only", L"File name only in the name parameter, not in Content-Disposition"},
+    {"empty_part", L"Empty part"},
+    {"deep_nesting", L"Nested deeper than 10 levels"},
+    {"unknown_encoding", L"Unknown Content-Transfer-Encoding"},
+    {"single_part_multipart", L"Multipart with a single part"},
+};
 
 namespace messages_layout {
 inline constexpr int kWideFrom = 1000;
@@ -184,6 +210,38 @@ inline constexpr int kPickerMaxHeight = 520;
 inline constexpr int kBottomListPercent = 50;
 inline constexpr int kBottomReaderMin = 240;
 }  // namespace messages_layout
+
+namespace structure_colors {
+inline constexpr ThemeColor Background = {0xFFFFFF, 0x1E1F22};
+inline constexpr ThemeColor Text = {0x0B62C4, 0x7AB8FF};
+inline constexpr ThemeColor Image = {0x7A3FD1, 0xC59BFF};
+inline constexpr ThemeColor AudioVideo = {0x0A7A80, 0x4FD1D9};
+inline constexpr ThemeColor Application = {0xB34700, 0xFFA867};
+inline constexpr ThemeColor Message = {0x1C7C3A, 0x5FD483};
+inline constexpr ThemeColor Multipart = {0x5B6470, 0x9AA4B0};
+inline constexpr ThemeColor Number = {0x0B5394, 0x9CC8FF};
+inline constexpr ThemeColor Problem = {0x9A6700, 0xE3B341};
+inline constexpr ThemeAlpha Nil = {0.45, 0.45};
+inline constexpr ThemeAlpha Hint = {0.45, 0.45};
+inline constexpr ThemeAlpha Bracket = {0.18, 0.25};
+}  // namespace structure_colors
+
+namespace structure_hints {
+inline constexpr const wchar_t* Type = L"type";
+inline constexpr const wchar_t* Subtype = L"subtype";
+inline constexpr const wchar_t* Params = L"params";
+inline constexpr const wchar_t* Id = L"id";
+inline constexpr const wchar_t* Description = L"description";
+inline constexpr const wchar_t* Encoding = L"encoding";
+inline constexpr const wchar_t* Size = L"size";
+inline constexpr const wchar_t* Lines = L"lines";
+inline constexpr const wchar_t* Md5 = L"md5";
+inline constexpr const wchar_t* Disposition = L"disposition";
+inline constexpr const wchar_t* Language = L"language";
+inline constexpr const wchar_t* Location = L"location";
+inline constexpr const wchar_t* Envelope = L"envelope";
+inline constexpr const wchar_t* Body = L"body";
+}  // namespace structure_hints
 
 namespace words {
 inline constexpr const wchar_t* AppName = L"ImapKit Desktop";
@@ -266,6 +324,24 @@ inline constexpr const wchar_t* ViewStructure = L"Structure";
 inline constexpr const wchar_t* ViewSource = L"Source";
 inline constexpr const wchar_t* SortBy = L"Sort by {key}";
 inline constexpr const wchar_t* ComposeNote = L"The message is added to the folder as it is, nothing is sent.";
+inline constexpr const wchar_t* StructureOutline = L"Outline";
+inline constexpr const wchar_t* StructureWire = L"Wire";
+inline constexpr const wchar_t* StructureHeaders = L"Headers";
+inline constexpr const wchar_t* ShowHints = L"Hints";
+inline constexpr const wchar_t* ExpandAll = L"Expand all";
+inline constexpr const wchar_t* CollapseAll = L"Collapse all";
+inline constexpr const wchar_t* PartRaw = L"Raw";
+inline constexpr const wchar_t* PartDecoded = L"Decoded";
+inline constexpr const wchar_t* PartTruncated = L"Truncated at 1 MB";
+inline constexpr const wchar_t* ImportSamples = L"Import sample messages";
+inline constexpr const wchar_t* StructureProblemsTitle = L"Problems";
+inline constexpr const wchar_t* ProblemInfo = L"Info";
+inline constexpr const wchar_t* ProblemWarning = L"Warning";
+inline constexpr const wchar_t* StructureFilter = L"Filter by type, file name or Content-ID";
+inline constexpr const wchar_t* StructureNoPart = L"Select a part to see its content.";
+inline constexpr const wchar_t* StructureNoMatch = L"No parts match the filter.";
+inline constexpr const wchar_t* StructureNoProblems = L"No problems found.";
+inline constexpr const wchar_t* PartEmpty = L"This part is empty.";
 }  // namespace words
 
 }  // namespace gen

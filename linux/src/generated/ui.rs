@@ -160,6 +160,24 @@ pub struct Page {
     pub groups: &'static [RowGroup],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeColor {
+    pub light: u32,
+    pub dark: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ThemeAlpha {
+    pub light: f64,
+    pub dark: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StructureProblem {
+    pub id: &'static str,
+    pub text: &'static str,
+}
+
 pub fn group_title(group: Group) -> &'static str {
     match group {
         Group::Server => "Server",
@@ -226,6 +244,18 @@ pub const PAGES: &[Page] = &[
     Page { section: Section::Rest, groups: &[RowGroup { id: "rest", custom: None, title: "Server", description: None, rows: &[Row { key: "rest.enabled", kind: RowKind::Toggle, title: "Enable the REST API", description: None, unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: false, enabled_by: None, choices: &[], needs: &[] }, Row { key: "rest.port", kind: RowKind::Port, title: "Port", description: None, unit: None, min: 0, max: 0, default_value: 8143, nullable: false, empty: None, secret: false, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }, Row { key: "rest.token", kind: RowKind::Text, title: "Token", description: Some("Optional. With a token, every request needs Authorization: Bearer <token>."), unit: None, min: 0, max: 0, default_value: 0, nullable: false, empty: None, secret: true, enabled_by: Some("rest.enabled"), choices: &[], needs: &[] }] }, RowGroup { id: "rest_address", custom: Some("rest_address"), title: "Address", description: None, rows: &[] }, RowGroup { id: "rest_reference", custom: Some("rest_reference"), title: "Reference", description: None, rows: &[] }] },
 ];
 
+pub const STRUCTURE_PROBLEMS: &[StructureProblem] = &[
+    StructureProblem { id: "no_charset", text: "Text part without a charset" },
+    StructureProblem { id: "inline_without_cid", text: "Inline part without a Content-ID in a multipart/related" },
+    StructureProblem { id: "unmatched_cid", text: "cid: reference that no part matches" },
+    StructureProblem { id: "unused_cid", text: "Content-ID that nothing refers to" },
+    StructureProblem { id: "name_only", text: "File name only in the name parameter, not in Content-Disposition" },
+    StructureProblem { id: "empty_part", text: "Empty part" },
+    StructureProblem { id: "deep_nesting", text: "Nested deeper than 10 levels" },
+    StructureProblem { id: "unknown_encoding", text: "Unknown Content-Transfer-Encoding" },
+    StructureProblem { id: "single_part_multipart", text: "Multipart with a single part" },
+];
+
 pub mod messages_layout {
     pub const WIDE_FROM: i32 = 1000;
     pub const MIDDLE_FROM: i32 = 700;
@@ -241,6 +271,39 @@ pub mod messages_layout {
     pub const PICKER_MAX_HEIGHT: i32 = 520;
     pub const BOTTOM_LIST_PERCENT: i32 = 50;
     pub const BOTTOM_READER_MIN: i32 = 240;
+}
+
+pub mod structure_colors {
+    use super::{ThemeAlpha, ThemeColor};
+    pub const BACKGROUND: ThemeColor = ThemeColor { light: 0xFFFFFF, dark: 0x1E1F22 };
+    pub const TEXT: ThemeColor = ThemeColor { light: 0x0B62C4, dark: 0x7AB8FF };
+    pub const IMAGE: ThemeColor = ThemeColor { light: 0x7A3FD1, dark: 0xC59BFF };
+    pub const AUDIO_VIDEO: ThemeColor = ThemeColor { light: 0x0A7A80, dark: 0x4FD1D9 };
+    pub const APPLICATION: ThemeColor = ThemeColor { light: 0xB34700, dark: 0xFFA867 };
+    pub const MESSAGE: ThemeColor = ThemeColor { light: 0x1C7C3A, dark: 0x5FD483 };
+    pub const MULTIPART: ThemeColor = ThemeColor { light: 0x5B6470, dark: 0x9AA4B0 };
+    pub const NUMBER: ThemeColor = ThemeColor { light: 0x0B5394, dark: 0x9CC8FF };
+    pub const PROBLEM: ThemeColor = ThemeColor { light: 0x9A6700, dark: 0xE3B341 };
+    pub const NIL: ThemeAlpha = ThemeAlpha { light: 0.45, dark: 0.45 };
+    pub const HINT: ThemeAlpha = ThemeAlpha { light: 0.45, dark: 0.45 };
+    pub const BRACKET: ThemeAlpha = ThemeAlpha { light: 0.18, dark: 0.25 };
+}
+
+pub mod structure_hints {
+    pub const TYPE: &str = "type";
+    pub const SUBTYPE: &str = "subtype";
+    pub const PARAMS: &str = "params";
+    pub const ID: &str = "id";
+    pub const DESCRIPTION: &str = "description";
+    pub const ENCODING: &str = "encoding";
+    pub const SIZE: &str = "size";
+    pub const LINES: &str = "lines";
+    pub const MD5: &str = "md5";
+    pub const DISPOSITION: &str = "disposition";
+    pub const LANGUAGE: &str = "language";
+    pub const LOCATION: &str = "location";
+    pub const ENVELOPE: &str = "envelope";
+    pub const BODY: &str = "body";
 }
 
 pub mod words {
@@ -324,4 +387,22 @@ pub mod words {
     pub const VIEW_SOURCE: &str = "Source";
     pub const SORT_BY: &str = "Sort by {key}";
     pub const COMPOSE_NOTE: &str = "The message is added to the folder as it is, nothing is sent.";
+    pub const STRUCTURE_OUTLINE: &str = "Outline";
+    pub const STRUCTURE_WIRE: &str = "Wire";
+    pub const STRUCTURE_HEADERS: &str = "Headers";
+    pub const SHOW_HINTS: &str = "Hints";
+    pub const EXPAND_ALL: &str = "Expand all";
+    pub const COLLAPSE_ALL: &str = "Collapse all";
+    pub const PART_RAW: &str = "Raw";
+    pub const PART_DECODED: &str = "Decoded";
+    pub const PART_TRUNCATED: &str = "Truncated at 1 MB";
+    pub const IMPORT_SAMPLES: &str = "Import sample messages";
+    pub const STRUCTURE_PROBLEMS_TITLE: &str = "Problems";
+    pub const PROBLEM_INFO: &str = "Info";
+    pub const PROBLEM_WARNING: &str = "Warning";
+    pub const STRUCTURE_FILTER: &str = "Filter by type, file name or Content-ID";
+    pub const STRUCTURE_NO_PART: &str = "Select a part to see its content.";
+    pub const STRUCTURE_NO_MATCH: &str = "No parts match the filter.";
+    pub const STRUCTURE_NO_PROBLEMS: &str = "No problems found.";
+    pub const PART_EMPTY: &str = "This part is empty.";
 }
