@@ -6,13 +6,19 @@
 //                              npm package of the sidecar
 //
 //   node scripts/notices.mjs <staging folder> <Node.js version, e.g. v24.22.1> <CMake build folder>
+//
+// For Linux (scripts/linux-package.sh) only THIRD-PARTY-NOTICES.txt, in Unix line ends: Node.js, the Rust crates
+// built into the app (from `cargo metadata` and `cargo tree` in <cargo folder>) and the npm packages of the sidecar.
+// GTK, libadwaita and WebKitGTK come from the system, they are not shipped.
+//
+//   node scripts/notices.mjs <staging folder> <Node.js version> <build folder> linux <cargo folder> <sidecar folder>
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [staging, nodeVersion, buildDir] = process.argv.slice(2);
+const [staging, nodeVersion, buildDir, platform, cargoDir, sidecarDir] = process.argv.slice(2);
 if (!staging || !nodeVersion || !buildDir) {
     console.error('usage: node scripts/notices.mjs <staging folder> <Node.js version> <build folder>');
     process.exit(1);
@@ -64,30 +70,76 @@ function packages(dir) {
     return found;
 }
 
-function packageNotice(folder) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8'));
-    const license = typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license || pkg.licenses || 'unknown');
+// the license text of a package folder: its license files, or the standard text of its license
+function licenseText(folder, name, license, holder) {
     // a choice like "(MIT OR EUPL-1.1+)" is taken as its first license, the files of the others are left out
     const others = license
         .replace(/[()]/g, '')
-        .split(/\s+OR\s+/)
+        .split(/\s+OR\s+|\//)
         .slice(1)
-        .map(name => name.replace(/[-+].*$/, '').toLowerCase());
+        .map(other => other.replace(/[-+].*$/, '').toLowerCase());
     const files = fs
         .readdirSync(folder)
-        .filter(name => LICENSE_FILE.test(name) && fs.statSync(path.join(folder, name)).isFile())
-        .filter(name => !others.some(other => name.toLowerCase().includes(other)))
+        .filter(file => LICENSE_FILE.test(file) && fs.statSync(path.join(folder, file)).isFile())
+        .filter(file => !others.some(other => file.toLowerCase().includes(other)))
         .sort();
-    let text = files.map(name => read(path.join(folder, name))).join('\n\n');
+    let text = files.map(file => read(path.join(folder, file))).join('\n\n');
     if (!text) {
-        const author = typeof pkg.author === 'string' ? pkg.author : pkg.author && pkg.author.name;
-        const template = TEMPLATES[license];
+        const first = license.replace(/[()]/g, '').split(/\s+OR\s+|\//)[0].trim();
+        const template = TEMPLATES[first];
         if (!template) {
-            throw new Error(`${pkg.name} has no license file and no template for ${license}`);
+            throw new Error(`${name} has no license file and no template for ${license}`);
         }
-        text = template(author || `the ${pkg.name} authors`);
+        text = template(holder || `the ${name} authors`);
     }
+    return text;
+}
+
+function packageNotice(folder) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8'));
+    const license = typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license || pkg.licenses || 'unknown');
+    const author = typeof pkg.author === 'string' ? pkg.author : pkg.author && pkg.author.name;
+    const text = licenseText(folder, pkg.name, license, author);
     return { name: pkg.name, title: `${pkg.name} ${pkg.version} (${license.replace(/^\((.*)\)$/, '$1')})`, text };
+}
+
+// the Rust crates linked into the app: those `cargo tree -e normal` lists, found in `cargo metadata`
+function crateNotices(dir) {
+    const metadata = JSON.parse(fs.readFileSync(path.join(dir, 'metadata.json'), 'utf8'));
+    const linked = new Set(
+        read(path.join(dir, 'tree.txt'))
+            .split('\n')
+            .map(line => line.trim().split(' ').slice(0, 2).join(' '))
+            .filter(Boolean)
+    );
+    return metadata.packages
+        .filter(pkg => linked.has(`${pkg.name} v${pkg.version}`) && pkg.source)
+        .map(pkg => ({
+            name: pkg.name,
+            title: `${pkg.name} ${pkg.version} (${pkg.license || 'unknown'})`,
+            text: licenseText(path.dirname(pkg.manifest_path), pkg.name, pkg.license || 'unknown', (pkg.authors || [])[0])
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+if (platform === 'linux') {
+    const npm = packages(path.join(sidecarDir, 'node_modules'))
+        .map(packageNotice)
+        .sort((a, b) => a.name.localeCompare(b.name));
+    const crates = crateNotices(cargoDir);
+    let notices =
+        'ImapKit Desktop includes the following third-party software. Their licenses are reproduced here as they require.\n\n' +
+        section(`Node.js ${nodeVersion} (lib/imapkit-desktop/node), with the libraries built into it`, await nodeLicense());
+    for (const entry of crates) {
+        notices += section(`${entry.title}, built into bin/imapkit-desktop`, entry.text);
+    }
+    for (const entry of npm) {
+        notices += section(`${entry.title}, in lib/imapkit-desktop/sidecar/node_modules`, entry.text);
+    }
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(staging, 'THIRD-PARTY-NOTICES.txt'), notices);
+    console.log(`THIRD-PARTY-NOTICES.txt with Node.js, ${crates.length} Rust crates and ${npm.length} npm packages`);
+    process.exit(0);
 }
 
 function webview2Dir() {

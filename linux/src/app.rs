@@ -691,8 +691,14 @@ impl App {
     }
 
     fn open_notices(&self) {
+        // the .deb's in /usr/share/doc, the tarball's in share/doc beside the app's bin folder
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent()?.parent().map(Path::to_path_buf))
+            .map(|prefix| prefix.join("share/doc/imapkit-desktop/THIRD-PARTY-NOTICES.txt"));
         let candidates = [
             resources_dir().join("THIRD-PARTY-NOTICES.txt"),
+            beside.unwrap_or_default(),
             PathBuf::from("/usr/share/doc/imapkit-desktop/THIRD-PARTY-NOTICES.txt"),
         ];
         match candidates.iter().find(|path| path.is_file()) {
