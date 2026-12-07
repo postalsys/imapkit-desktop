@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { freePort, startSidecar } from './helpers.js';
-import { clientPresets } from '../src/raw-client.js';
+import { clientPresets, fingerprintLines } from '../src/raw-client.js';
 
 describe('client page connection', () => {
     let dataDir;
@@ -140,5 +140,16 @@ describe('client presets', () => {
             { name: 'This app: SMTP', host: '127.0.0.1', port: 25, tls: false }
         ]);
         assert.strictEqual(clientPresets({ host: '192.168.1.5', imapPort: 143, imapsPort: 993, smtpPort: 0 })[1].host, '192.168.1.5');
+    });
+});
+
+describe('TLS notes', () => {
+    it('splits a SHA-256 fingerprint into two lines of 16 bytes at a colon', () => {
+        const bytes = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase());
+        const [first, second] = fingerprintLines(bytes.join(':'));
+        assert.equal(first, bytes.slice(0, 16).join(':'));
+        assert.equal(second, bytes.slice(16).join(':'));
+        assert.deepEqual(fingerprintLines('AB'), ['AB', '']);
+        assert.deepEqual(fingerprintLines(undefined), ['', '']);
     });
 });

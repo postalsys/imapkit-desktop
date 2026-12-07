@@ -25,6 +25,18 @@ function distinguishedName(name) {
  * @param {tls.TLSSocket} socket A connected TLS socket
  * @return {String[]} lines
  */
+/**
+ * A fingerprint as two halves split at a colon, the bytes kept whole
+ *
+ * @param {String} fingerprint Hex bytes with colons, `AB:CD:...`
+ * @return {Array} `[first, second]`, the second empty when there is no colon
+ */
+export function fingerprintLines(fingerprint) {
+    const bytes = String(fingerprint || '').split(':');
+    const half = Math.ceil(bytes.length / 2);
+    return [bytes.slice(0, half).join(':'), bytes.slice(half).join(':')];
+}
+
 export function describeTls(socket) {
     const lines = [];
     let certificate = socket.getPeerCertificate(true);
@@ -43,7 +55,12 @@ export function describeTls(socket) {
                 if (certificate.subjectaltname) {
                     lines.push(`   Names: ${certificate.subjectaltname}`);
                 }
-                lines.push(`   SHA-256: ${certificate.fingerprint256}`);
+                // 32 bytes as two lines of 16, split at a colon, so no window width breaks a byte
+                const [first, second] = fingerprintLines(certificate.fingerprint256);
+                lines.push(`   SHA-256: ${first}`);
+                if (second) {
+                    lines.push(`            ${second}`);
+                }
             }
             certificate = certificate.issuerCertificate;
         }
