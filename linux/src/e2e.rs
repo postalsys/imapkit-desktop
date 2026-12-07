@@ -1029,6 +1029,23 @@ impl Test {
             editor.click_wire_chevron_for_test(alternative);
             self.check(wire().contains("\"TEXT\" \"PLAIN\""), "and opens it again");
         }
+        // 1.2 folded: its opening and closing lines, nothing between
+        let related = editor.parts.borrow().iter().position(|part| part.number == "1.2");
+        if let Some(related) = related {
+            pause(300).await;
+            editor.click_wire_chevron_for_test(related);
+            self.check(
+                wire().contains("\"RELATED\"") && !wire().contains("\"IMAGE\" \"PNG\""),
+                "a folded multipart shows its opening and closing lines",
+            );
+            if let Some(adjustment) = editor.wire.vadjustment() {
+                adjustment.set_value(0.0);
+            }
+            self.shot("linux-light-structure-wire-folded").await;
+            pause(300).await;
+            editor.click_wire_chevron_for_test(related);
+            self.check(wire().contains("\"IMAGE\" \"PNG\""), "and all its lines again");
+        }
         self.wait("Wire shows the selected part whole above the inspector", || {
             editor.inspector_open() && editor.selected_span_shows()
         })
