@@ -436,6 +436,9 @@ final class SectionContainerController: NSViewController {
     private let subtitle = NSTextField(wrappingLabelWithString: "")
     private let body = NSStackView()
     private var restartBar: RestartBar?
+    /// the restart bar spans the forms' column on a settings section, the area on Connections, Messages and Client
+    private var barOverForms: [NSLayoutConstraint] = []
+    private var barOverArea: [NSLayoutConstraint] = []
     private var content: SectionContent?
     private var fullView: FullSectionView?
     var fullSection: FullSectionView? { fullView }
@@ -504,15 +507,17 @@ final class SectionContainerController: NSViewController {
             bar.isHidden = true
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
-            NSLayoutConstraint.activate([
-                bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-                bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-                bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            ])
+            bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8).isActive = true
+            barOverForms = [bar.leadingAnchor.constraint(equalTo: body.leadingAnchor), bar.trailingAnchor.constraint(equalTo: body.trailingAnchor)]
+            barOverArea = [bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+                           bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20)]
             restartBar = bar
             app.state.observe { [weak self] in self?.refresh() }
         }
         section = info.id
+        let fills = [.connections, .messages, .client].contains(info.id)
+        NSLayoutConstraint.deactivate(fills ? barOverForms : barOverArea)
+        NSLayoutConstraint.activate(fills ? barOverArea : barOverForms)
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil

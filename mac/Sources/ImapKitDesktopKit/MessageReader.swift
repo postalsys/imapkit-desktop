@@ -109,7 +109,7 @@ final class MessageReader: NSObject {
         let header = NSStackView(views: [avatar, lines])
         header.alignment = .top
         header.spacing = 10
-        header.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        header.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 16, right: 14)
         avatar.widthAnchor.constraint(equalToConstant: 34).isActive = true
         // the lines take the header's width (headerWidth), they do not hug their text
         lines.widthAnchor.constraint(equalTo: header.widthAnchor, constant: -72).isActive = true
@@ -180,6 +180,7 @@ final class MessageReader: NSObject {
         navigation.spacing = 4
         navigation.isHidden = true
         let trailing = NSStackView(views: [wrapLines, copyBodystructure, expandButton])
+        trailing.setCustomSpacing(20, after: wrapLines)
         trailing.spacing = 4
         let bar = NSView()
         for item in [actions, modeSwitcher, trailing] as [NSView] {
