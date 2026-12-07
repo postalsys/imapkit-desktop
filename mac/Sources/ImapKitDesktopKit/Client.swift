@@ -6,7 +6,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// A section that fills the content area instead of a form: Connections and Client
+/// A section that fills the content area instead of a form: Connections, Messages and Client
 @MainActor
 protocol FullSectionView: AnyObject {
     var view: NSView { get }

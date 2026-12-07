@@ -1,0 +1,168 @@
+// The message preview: a WKWebView that runs no scripts and loads nothing from the network. JavaScript is off, the
+// content rules (PreviewRules) block every load but embedded data: URLs, http and https images only after the user
+// asked for the pictures of that message, a link opens in the default browser (http, https and mailto) instead of
+// in the view, no window opens and the context menu has Copy only. The sidecar's documents carry a
+// Content-Security-Policy that says the same (docs/protocol.md), so a message has to get past both.
+import AppKit
+import WebKit
+
+/// The web view of the preview: its context menu keeps Copy only
+final class LockedWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        for item in menu.items where item.identifier?.rawValue != "WKMenuItemIdentifierCopy" {
+            menu.removeItem(item)
+        }
+        super.willOpenMenu(menu, with: event)
+    }
+}
+
+/// A view that tells when its effective appearance changed (light, dark)
+final class AppearanceView: NSView {
+    var onChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onChange?()
+    }
+}
+
+@MainActor
+final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
+    /// The compiled rule lists, shared by every preview: blocked, and with remote images
+    private static var compiled: [Bool: WKContentRuleList] = [:]
+    private static var waiting: [Bool: [(WKContentRuleList?) -> Void]] = [:]
+
+    /// The view to put in a window: the web view on the background of the document's look, so no white flashes
+    let view = AppearanceView()
+    let webView: LockedWebView
+    /// Documents that finished loading, for the UI test
+    private(set) var finishedLoads = 0
+    var onFinish: (() -> Void)?
+    private var messagesAsSent = false
+    private var appliedAsSent: Bool?
+    private var generation = 0
+
+    override init() {
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // nothing is kept between messages: no cookies, caches or storage
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        configuration.allowsAirPlayForMediaPlayback = false
+        webView = LockedWebView(frame: .zero, configuration: configuration)
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
+        webView.allowsLinkPreview = false
+        // the view's layer shows through until the document paints (drawsBackground has no public setter on macOS)
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.setAccessibilityLabel("Message")
+        view.wantsLayer = true
+        view.onChange = { [weak self] in self?.updateBackground() }
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    /// The look of the preview: the app's appearance, or light when messages show as sent (the documents pick theirs
+    /// by prefers-color-scheme, which follows the web view's appearance)
+    func setAppearance(messagesAsSent: Bool) {
+        // the app's state changes often, the look only now and then
+        guard appliedAsSent != messagesAsSent else { return }
+        appliedAsSent = messagesAsSent
+        self.messagesAsSent = messagesAsSent
+        webView.appearance = messagesAsSent ? NSAppearance(named: .aqua) : nil
+        updateBackground()
+    }
+
+    /// The background of the sidecar's documents in the look the web view has (sidecar/src/dark.js)
+    func updateBackground() {
+        let dark = !messagesAsSent && view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let color = dark ? NSColor(srgbRed: 0x1E / 255, green: 0x1F / 255, blue: 0x22 / 255, alpha: 1) : .white
+        view.layer?.backgroundColor = color.cgColor
+        webView.underPageBackgroundColor = color
+    }
+
+    /// Shows a document of the sidecar (previewHtml or sourceHtml); remote images load only with `remoteImages`
+    func show(_ html: String, remoteImages: Bool = false) {
+        generation += 1
+        let current = generation
+        Self.ruleList(remoteImages: remoteImages) { [weak self] list in
+            guard let self, current == self.generation else { return }
+            let controller = self.webView.configuration.userContentController
+            controller.removeAllContentRuleLists()
+            // without the rules nothing is shown: the preview never loads a message unprotected
+            guard let list else {
+                self.webView.loadHTMLString("", baseURL: nil)
+                return
+            }
+            controller.add(list)
+            self.webView.loadHTMLString(readerDocument(html), baseURL: nil)
+        }
+    }
+
+    func clear() {
+        show("")
+    }
+
+    /// The compiled rule list, compiled once
+    private static func ruleList(remoteImages: Bool, _ done: @escaping (WKContentRuleList?) -> Void) {
+        if let list = compiled[remoteImages] {
+            done(list)
+            return
+        }
+        if waiting[remoteImages] != nil {
+            waiting[remoteImages]?.append(done)
+            return
+        }
+        waiting[remoteImages] = [done]
+        let identifier = remoteImages ? PreviewRules.remoteImages : PreviewRules.blocked
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: PreviewRules.json(remoteImages: remoteImages)) { list, error in
+            MainActor.assumeIsolated {
+                if let error { FileHandle.standardError.write(Data("The preview's content rules did not compile: \(error)\n".utf8)) }
+                compiled[remoteImages] = list
+                let callbacks = waiting.removeValue(forKey: remoteImages) ?? []
+                callbacks.forEach { $0(list) }
+            }
+        }
+    }
+
+    // MARK: navigation
+
+    /// The document of loadHTMLString loads, nothing else: a link opens outside, everything else is cancelled
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        preferences.allowsContentJavaScript = false
+        let url = navigationAction.request.url
+        if navigationAction.navigationType == .other, url?.scheme == "about", navigationAction.targetFrame?.isMainFrame == true {
+            decisionHandler(.allow, preferences)
+            return
+        }
+        decisionHandler(.cancel, preferences)
+        if navigationAction.navigationType == .linkActivated, opensExternally(url), let url {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finishedLoads += 1
+        onFinish?()
+    }
+
+    /// No new windows: a link with a target opens outside like any other
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.navigationType == .linkActivated, opensExternally(navigationAction.request.url), let url = navigationAction.request.url {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+}
