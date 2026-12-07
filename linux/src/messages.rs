@@ -2060,7 +2060,7 @@ impl MessagesView {
         item("Save\u{2026}", Box::new(move |view| view.save_attachment(index, &file)));
         let file = name.to_string();
         item(
-            &format!("Show in {}", words::VIEW_STRUCTURE),
+            words::SHOW_IN_STRUCTURE,
             Box::new(move |view| view.show_in_structure(&file)),
         );
         chip

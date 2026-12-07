@@ -197,7 +197,7 @@ impl Inspector {
             .selectable(true)
             .css_classes(["heading"])
             .build();
-        let close = icon_button("window-close-symbolic", "Close the inspector", "");
+        let close = icon_button("window-close-symbolic", words::CLOSE_INSPECTOR, "");
         let head = gtk::Box::builder().spacing(6).build();
         head.append(&title);
         let details = gtk::Label::builder()
@@ -1016,10 +1016,10 @@ impl StructureEditor {
         gutter_box.append(&gtk::Box::builder().width_request(16).build());
         line.append(&gutter_box);
         line.append(&guides(part.depth + 1));
-        line.append(&label(words_envelope(), &["dim-label", "heading"]));
+        line.append(&label(words::STRUCTURE_ENVELOPE, &["dim-label", "heading"]));
         let row = gtk::ListBoxRow::builder().child(&line).build();
         row.set_widget_name(&format!("envelope-{message}"));
-        crate::a11y::name(&row, &format!("{} of {}", words_envelope(), part.number));
+        crate::a11y::name(&row, &format!("{} of {}", words::STRUCTURE_ENVELOPE, part.number));
         row
     }
 
@@ -1613,11 +1613,6 @@ impl StructureEditor {
             }
         }
     }
-}
-
-/// The heading of an embedded message's envelope rows
-fn words_envelope() -> &'static str {
-    "Envelope"
 }
 
 /// An envelope field's row: its label and value (NIL dim)
