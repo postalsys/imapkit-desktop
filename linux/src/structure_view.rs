@@ -1419,6 +1419,21 @@ impl StructureEditor {
         true
     }
 
+    /// The outermost folded part a part is in, None when no fold hides it
+    fn hiding_fold(&self, index: usize) -> Option<usize> {
+        let parts = self.parts.borrow();
+        let folded = self.folded.borrow();
+        let mut at = parts.get(index)?.parent;
+        let mut hiding = None;
+        while let Some(up) = at {
+            if folded.contains(&up) {
+                hiding = Some(up);
+            }
+            at = parts[up].parent;
+        }
+        hiding
+    }
+
     /// Shows the rows the folds and the filter leave, and the arrows as they are
     fn refold(&self) {
         let parts = self.parts.borrow();
@@ -1478,6 +1493,10 @@ impl StructureEditor {
         drop(folded);
         if changed {
             self.fill_wire();
+        }
+        // a fold that hides the selected part selects the folded part, as code editors do (unfolding leaves it)
+        if let Some(fold) = self.selected.get().and_then(|index| self.hiding_fold(index)) {
+            self.select(Some(fold), false);
         }
         if self.mode_name() == "outline" {
             self.show_mode();

@@ -1032,11 +1032,17 @@ impl Test {
         // 1.2 folded: its opening and closing lines, nothing between
         let related = editor.parts.borrow().iter().position(|part| part.number == "1.2");
         if let Some(related) = related {
+            // 1.2.2 selected, inside 1.2 (folding 1 above moved the selection to 1)
+            editor.select_file("logo.png");
             pause(300).await;
             editor.click_wire_chevron_for_test(related);
             self.check(
                 wire().contains("\"RELATED\"") && !wire().contains("\"IMAGE\" \"PNG\""),
                 "a folded multipart shows its opening and closing lines",
+            );
+            self.check(
+                editor.selected.get() == Some(related),
+                "a fold that hides the selected part selects the folded part",
             );
             if let Some(adjustment) = editor.wire.vadjustment() {
                 adjustment.set_value(0.0);
@@ -1045,6 +1051,16 @@ impl Test {
             pause(300).await;
             editor.click_wire_chevron_for_test(related);
             self.check(wire().contains("\"IMAGE\" \"PNG\""), "and all its lines again");
+            self.check(
+                editor.selected.get() == Some(related),
+                "unfolding leaves the selection on it",
+            );
+            self.wait("the inspector follows the selection to 1.2", || {
+                editor.inspector.caption.label().contains("[1.2]")
+            })
+            .await;
+            // back to the picture's part
+            editor.select_file("logo.png");
         }
         self.wait("Wire shows the selected part whole above the inspector", || {
             editor.inspector_open() && editor.selected_span_shows()
