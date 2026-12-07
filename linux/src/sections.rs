@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::forms::{self, Values};
 use crate::generated::{PAGES, SectionInfo, words};
 use crate::rows::SettingRow;
-use crate::state::ServerState;
+use crate::state::{ServerState, value_at};
 use crate::window::SectionView;
 
 /// A button in a group's heading or a row
@@ -99,6 +99,15 @@ fn own_heading(form: &adw::PreferencesGroup, buttons: &[&gtk::Widget], rows: &gt
     rows.update_property(&[gtk::accessible::Property::Label(title.as_str())]);
     column.append(rows);
     column
+}
+
+/// "after the restart", the words of a pending group in the middle of a line
+fn after_the_restart() -> String {
+    let mut words = words::AFTER_RESTART_GROUP.chars();
+    words
+        .next()
+        .map(|first| first.to_lowercase().chain(words).collect())
+        .unwrap_or_default()
 }
 
 /// Opens a link in the browser
@@ -625,9 +634,16 @@ impl SectionContent {
         self.on_refresh(move |content| {
             let Some(app) = content.app() else { return };
             let users = app.state.borrow().items("users");
+            // the accounts the server runs with; one only the unsaved settings have comes with the restart
+            let saved: Vec<String> = value_at(&app.state.borrow().config, "users")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|user| user.get("username").and_then(Value::as_str).map(str::to_string))
+                .collect();
             let counts = json!(content.accounts.borrow().clone());
             list.show(
-                json!([users.clone(), counts]),
+                json!([users.clone(), counts, saved.clone()]),
                 "No test accounts. Add one, clients need it to log in.",
                 || {
                     users
@@ -649,6 +665,9 @@ impl SectionContent {
                             }
                             if index == 0 {
                                 detail += &format!("  \u{b7}  {}", words::DEFAULT_ACCOUNT);
+                            }
+                            if !saved.contains(&name) {
+                                detail += &format!("  \u{b7}  {}", after_the_restart());
                             }
                             let edit = icon_button("document-edit-symbolic", words::EDIT, &name);
                             let remove = icon_button("user-trash-symbolic", words::REMOVE, &name);

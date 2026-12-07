@@ -307,6 +307,10 @@ impl Test {
         })
         .await;
         self.wait("the list shows it", || self.shows("alice@example.com")).await;
+        self.check(
+            self.shows("Password secret  \u{b7}  after the restart"),
+            "an account the restart adds says so",
+        );
         self.shot("linux-light-accounts-changed").await;
 
         // two accounts: the Overview's Account group picks whose user name and password show
