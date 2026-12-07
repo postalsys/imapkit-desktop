@@ -25,9 +25,10 @@ Lists (accounts, rejected recipients, OAuth clients, tokens, script rules) are a
 
 ### Overview
 
-- **Status:** the state, where the server listens as one line per service ("IMAP 127.0.0.1:1143 with STARTTLS", "IMAPS 127.0.0.1:1993", "SMTP 127.0.0.1:1025", "OAuth http://127.0.0.1:8085", "REST API http://127.0.0.1:8143"), and Start, Stop or Restart.
+- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; user name; password; the OAuth issuer and client ID when OAuth is on), and Copy All. Under it: "The certificate is self-signed for localhost, the email client has to accept it." This comes first: it is what people open the app for.
 - **Listening:** Listen on (This computer only, 127.0.0.1; All network interfaces, 0.0.0.0), IMAP port (STARTTLS), IMAPS port (SSL/TLS) with its switch, SMTP port with its switch.
-- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; user name; password; the OAuth issuer and client ID when OAuth is on), and Copy All. Under it: "The certificate is self-signed for localhost, the email client has to accept it."
+
+The state, where IMAP listens, and Start and Stop are in the sidebar, so Overview does not repeat them.
 
 ### Accounts
 
@@ -63,7 +64,7 @@ A list of the sessions (open ones first, closed ones grayed; kind, user, state, 
 
 ### Messages
 
-Three panes: the folders (the account picker above them, then the account's mailboxes with their unread counts, and the Outbox), the message list (sender, subject, date, size, flags; sortable; a search field over it), and the reading pane (the header, the bars for remote pictures and folded quotes, the attachments, the message in the locked-down preview). Flags are set from the list (read, flagged, deleted) and from the reading pane's toolbar. New Mail, Import (also by dropping `.eml` files), Save as `.eml`, Delete, Move to, folders created, renamed and deleted from the folder pane. **Structure** shows the message the way IMAP sees it: the BODYSTRUCTURE tree with each part's type, size, encoding and section number, and the headers; **Source** the raw message.
+Three panes: the folders (the account picker above them, then the account's mailboxes with their unread counts, and the Outbox), the message list (sender, subject, date, size, flags; sortable; a search field over it), and the reading pane (the header, the bars for remote pictures and folded quotes, the attachments, the message in the locked-down preview). Flags are set from the list (read, flagged, deleted) and from the reading pane's toolbar. New Mail, Import (also by dropping `.eml` files), Save as `.eml`, Delete, Move to, folders created, renamed and deleted from the folder pane. A switcher at the top of the reading pane shows the open message three ways: **Message** (the preview), **Structure** (the message the way IMAP sees it, with Parts: the tree with each part's section number, type, encoding, size and lines; Headers: the header fields in their order; BODYSTRUCTURE: the list a FETCH sends, with Copy BODYSTRUCTURE in the bar) and **Source** (the raw message). The commands Show structure and Show source switch the pane, so the message list stays beside them.
 
 ### Client
 
