@@ -179,6 +179,8 @@ function AccountsSteps {
     [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
     Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)) 'OK adds the account'
     Check ([bool](WaitFor { HasText 'alice@example.com' } 5)) 'the list shows it'
+    $marked = @(Texts | Where-Object { $_.Contains('after the restart') })
+    Check (($marked.Count -eq 1) -and $marked[0].StartsWith('Password secret')) "only the new account comes after the restart ($($marked -join ' | '))"
     MouseAway
     [void](Shot 'win-light-accounts-changed')
     # two accounts: the Overview's Account group gets a picker of whose user name and password show
@@ -710,7 +712,7 @@ foreach ($appearance in 'light', 'dark') {
         Check (($words[0..3] -join '|') -eq "&Overview`tCtrl+1|&Connections`tCtrl+2|M&essages`tCtrl+3|C&lient`tCtrl+4") "View has the sections with their keys ($($words[0..3] -join ', '))"
         Check (($words -contains '&Appearance') -and ($words -contains 'Show &messages as sent')) "View has the access keys A and M ($($words -join ', '))"
         $plain = @($items | ForEach-Object { $_.Raw.Replace('&', '') })
-        Check (($plain -contains "Focus on message`tCtrl+Shift+Enter") -and ($plain -contains "Show structure`tCtrl+Shift+U") -and ($plain -contains "Show source`tCtrl+Alt+U")) "View has Focus on message, Show structure and Show source with their keys"
+        Check (($plain -contains "Focus on message`tCtrl+Shift+Enter") -and ($plain -contains "Show structure`tCtrl+Shift+U") -and ($plain -contains "Show source`tCtrl+Shift+S")) "View has Focus on message, Show structure and Show source with their keys"
         [Native.Win]::Press(0x41, 0)
         # the submenu: a second popup menu window
         [void](WaitFor { (MenuCount) -ge 2 } 5)
