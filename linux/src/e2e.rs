@@ -16,7 +16,6 @@ use serde_json::json;
 
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
-use crate::keys::section_id;
 use crate::state::{Appearance, ServerState};
 
 thread_local! {
@@ -94,7 +93,7 @@ impl Test {
     }
 
     fn server(&self) -> ServerState {
-        self.app.state.borrow().server.clone()
+        self.app.state.borrow().server
     }
 
     async fn shot(&self, name: &str) {
@@ -141,7 +140,7 @@ impl Test {
         let client = TcpStream::connect(("127.0.0.1", self.imap_port)).ok();
         self.check(client.is_some(), "a client connects to the IMAP port");
         self.wait("Connections counts the open session", || {
-            self.app.state.borrow().open_sessions == 1
+            main.count_shown(Section::Connections).as_deref() == Some("1")
         })
         .await;
 
@@ -162,7 +161,7 @@ impl Test {
                     main.selected() == info.id && main.content.title() == info.title,
                     &format!("{} is shown", info.title),
                 );
-                self.shot(&format!("linux-{name}-{}", section_id(info.id))).await;
+                self.shot(&format!("linux-{name}-{}", info.name)).await;
             }
             main.select(Section::Overview);
             self.shot_menu(&format!("linux-{name}-menu")).await;
@@ -185,7 +184,7 @@ impl Test {
 
         drop(client);
         self.wait("Connections counts no session once it closes", || {
-            self.app.state.borrow().open_sessions == 0
+            main.count_shown(Section::Connections).is_none()
         })
         .await;
 
@@ -206,7 +205,7 @@ impl Test {
             "the sidebar offers Start",
         );
         self.check(
-            main.status.detail.label() == words::STATE_NOT_LISTENING,
+            main.status.detail.label() == "Not listening",
             "the sidebar says Not listening under Stopped",
         );
         self.shot("linux-light-stopped").await;

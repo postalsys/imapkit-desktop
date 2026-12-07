@@ -8,10 +8,6 @@
 #   scripts/linux-ui-e2e.sh [arm64|amd64]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" = arm64 ] || [ "${1:-}" = amd64 ]; then
-    LINUX_ARCH=$1
-    shift
-fi
 . scripts/linux-env.sh
 OUT=${OUT:-build/ui-e2e-linux}
 [ -n "${NO_BUILD:-}" ] || TEST=1 scripts/linux-build.sh "$LINUX_ARCH" >/dev/null

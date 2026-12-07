@@ -4,10 +4,6 @@
 # amd64; extra arguments go to cargo test
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [ "${1:-}" = arm64 ] || [ "${1:-}" = amd64 ]; then
-    LINUX_ARCH=$1
-    shift
-fi
 . scripts/linux-env.sh
 linux_run "
     cargo fmt --check

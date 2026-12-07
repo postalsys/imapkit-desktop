@@ -28,30 +28,15 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
         let accel = accel(key);
         // commands that share a key (Start and Restart) are one row
         match rows.iter_mut().find(|(_, other)| *other == accel) {
-            Some((title, _)) => *title = join(title, info.label),
+            Some((title, _)) => *title = SHARED_KEY_TITLE.to_string(),
             None => rows.push((info.label.to_string(), accel)),
         }
     }
     vec![("Sections", sections), ("Server", server), ("General", general)]
 }
 
-/// Two labels as one, their shared ending once: "Start server" and "Restart server" as "Start or restart server"
-fn join(first: &str, second: &str) -> String {
-    let a: Vec<&str> = first.split(' ').collect();
-    let b: Vec<&str> = second.split(' ').collect();
-    let shared = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
-    let shared = shared.min(a.len() - 1).min(b.len() - 1);
-    let mut words: Vec<String> = a[..a.len() - shared].iter().map(|w| w.to_string()).collect();
-    words.push("or".to_string());
-    let rest = &b[..b.len() - shared];
-    words.extend(
-        rest.iter()
-            .enumerate()
-            .map(|(i, w)| if i == 0 { w.to_lowercase() } else { w.to_string() }),
-    );
-    words.extend(a[a.len() - shared..].iter().map(|w| w.to_string()));
-    words.join(" ")
-}
+/// The row of the one key two commands share: Ctrl+R starts the server, or restarts it while it runs
+const SHARED_KEY_TITLE: &str = "Start or restart server";
 
 /// The window, over `parent`
 #[allow(deprecated)]
@@ -80,13 +65,6 @@ pub fn window(parent: &impl IsA<gtk::Window>) -> gtk::ShortcutsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shared_keys_make_one_row() {
-        assert_eq!(join("Start server", "Restart server"), "Start or restart server");
-        assert_eq!(join("Open", "Close"), "Open or close");
-        assert_eq!(join("Server", "Server"), "Server or server");
-    }
 
     #[test]
     fn every_key_is_listed() {
