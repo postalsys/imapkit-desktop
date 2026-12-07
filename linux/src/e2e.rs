@@ -1029,6 +1029,10 @@ impl Test {
             editor.click_wire_chevron_for_test(alternative);
             self.check(wire().contains("\"TEXT\" \"PLAIN\""), "and opens it again");
         }
+        self.wait("Wire shows the selected part whole above the inspector", || {
+            editor.inspector_open() && editor.selected_span_shows()
+        })
+        .await;
         self.shot("linux-light-structure-wire").await;
         editor.hints.set_active(false);
         self.check(!wire().contains("size: "), "Hints off leaves the hints out");

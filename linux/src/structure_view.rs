@@ -341,6 +341,17 @@ fn inspector_title(number: &str, part: &Part) -> String {
     title
 }
 
+/// Scrolls so that top to bottom shows with 8 px to spare, or top at the top when it does not fit
+fn reveal(adjustment: &gtk::Adjustment, top: f64, bottom: f64) {
+    let (top, bottom) = (top - 8.0, bottom + 8.0);
+    let page = adjustment.page_size();
+    if top < adjustment.value() || bottom - top > page {
+        adjustment.set_value(top.max(0.0));
+    } else if bottom > adjustment.value() + page {
+        adjustment.set_value(bottom - page);
+    }
+}
+
 /// A picture scaled up by whole pixels (nearest neighbor), so its small side is 64 px at least, at most 320 x 240;
 /// a bigger one as it is
 fn scaled_up(texture: &gdk::Texture) -> gdk::Texture {
@@ -961,9 +972,8 @@ impl StructureEditor {
         }
         if mode == "wire" {
             self.mark_wire_selection();
-        } else if mode == "outline" {
-            self.reveal_selected();
         }
+        self.reveal_selected();
     }
 
     /// The mode shown: outline, wire or headers
@@ -1088,6 +1098,15 @@ impl StructureEditor {
         };
         row.compute_bounds(&scroll)
             .is_some_and(|bounds| bounds.y() >= 0.0 && bounds.y() + bounds.height() <= scroll.height() as f32)
+    }
+
+    /// The selected part's whole span shows in Wire, above the inspector
+    #[cfg(feature = "e2e")]
+    pub fn selected_span_shows(&self) -> bool {
+        self.wire_span().is_some_and(|(adjustment, top, bottom)| {
+            // with the 8 px to spare (a pixel of rounding allowed)
+            top - 7.0 >= adjustment.value() && bottom + 7.0 <= adjustment.value() + adjustment.page_size()
+        })
     }
 
     /// The inspector's Problems section shows
@@ -1446,8 +1465,7 @@ impl StructureEditor {
                 buffer.apply_tag_by_name("bracket-match", &start, &end);
             }
             if self.mode_name() == "wire" {
-                let mut at = buffer.iter_at_offset(place.open as i32);
-                self.wire.scroll_to_iter(&mut at, 0.1, false, 0.0, 0.0);
+                self.reveal_selected();
             }
         }
         self.wire_gutter.queue_draw();
@@ -1781,37 +1799,59 @@ impl StructureEditor {
         remembered.max(needed).min(height / 2).max(80)
     }
 
-    /// Scrolls the selected part's row into view, 8 px clear of the edges, once the views have their new size
+    /// Scrolls the selected part into view, 8 px clear of the edges, once the views have their new size: its row in
+    /// Outline, its whole span (opening line to closing line) in Wire, or its opening line at the top when the span
+    /// is taller than the view
     fn reveal_selected(&self) {
         let weak = self.weak();
         glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || {
             let Some(editor) = weak.upgrade() else { return };
-            let row = editor
-                .selected
-                .get()
-                .and_then(|index| editor.rows.borrow().get(index).cloned().flatten());
-            let Some(row) = row else { return };
-            let Some(adjustment) = editor.outline.parent().and_then(|viewport| {
-                viewport
-                    .parent()
-                    .and_downcast::<gtk::ScrolledWindow>()
-                    .map(|scroll| scroll.vadjustment())
-            }) else {
-                return;
+            let span = match editor.mode_name().as_str() {
+                "outline" => editor.outline_span(),
+                "wire" => editor.wire_span(),
+                _ => None,
             };
-            let Some(point) = row.compute_point(&editor.outline, &gtk::graphene::Point::new(0.0, 0.0)) else {
-                return;
-            };
-            let (top, bottom) = (
-                f64::from(point.y()) - 8.0,
-                f64::from(point.y()) + f64::from(row.height()) + 8.0,
-            );
-            if top < adjustment.value() {
-                adjustment.set_value(top.max(0.0));
-            } else if bottom > adjustment.value() + adjustment.page_size() {
-                adjustment.set_value(bottom - adjustment.page_size());
+            if let Some((adjustment, top, bottom)) = span {
+                reveal(&adjustment, top, bottom);
             }
         });
+    }
+
+    /// The selected part's row in Outline: the scroll and the row's top and bottom
+    fn outline_span(&self) -> Option<(gtk::Adjustment, f64, f64)> {
+        let row = self
+            .selected
+            .get()
+            .and_then(|index| self.rows.borrow().get(index).cloned().flatten())?;
+        let adjustment = self
+            .outline
+            .parent()?
+            .parent()
+            .and_downcast::<gtk::ScrolledWindow>()?
+            .vadjustment();
+        let point = row.compute_point(&self.outline, &gtk::graphene::Point::new(0.0, 0.0))?;
+        let top = f64::from(point.y());
+        Some((adjustment, top, top + f64::from(row.height())))
+    }
+
+    /// The selected part's span in Wire: the scroll, the top of its opening line and the bottom of its closing line
+    fn wire_span(&self) -> Option<(gtk::Adjustment, f64, f64)> {
+        let index = self.selected.get()?;
+        let place = self
+            .doc
+            .borrow()
+            .parts
+            .iter()
+            .find(|place| place.part == index)
+            .cloned()?;
+        let buffer = self.wire.buffer();
+        let (top, _) = self.wire.line_yrange(&buffer.iter_at_offset(place.open as i32));
+        let (close_top, close_height) = self.wire.line_yrange(&buffer.iter_at_offset(place.close as i32));
+        Some((
+            self.wire.vadjustment()?,
+            f64::from(top),
+            f64::from(close_top + close_height),
+        ))
     }
 
     /// Closes the inspector or the Problems list
