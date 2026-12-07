@@ -131,24 +131,19 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     // MARK: - Building
 
     private func build() {
-        let actions = buildActions()
+        buildActions()
+        composeItem.target = self
+        composeItem.action = #selector(composeClicked)
+        importItem.target = self
+        importItem.action = #selector(importClicked)
         folderPane = buildFolderPane()
         let listPane = buildListPane()
         layout = MessagesLayout(folders: folderPane, list: listPane, reader: reader.view)
         layout.onChange = { [weak self] in self?.layoutChanged() }
-        let line = SeparatorLine()
-        for item in [actions, line, layout.view] as [NSView] {
-            item.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(item)
-        }
+        layout.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(layout.view)
         NSLayoutConstraint.activate([
-            actions.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            actions.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
-            actions.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
-            line.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 6),
-            line.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            layout.view.topAnchor.constraint(equalTo: line.bottomAnchor),
+            layout.view.topAnchor.constraint(equalTo: view.topAnchor),
             layout.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             layout.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             layout.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -172,6 +167,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     /// place in the list over the reading pane in focus mode and in the narrow tier
     private func layoutChanged() {
         picker.isHidden = layout.foldersInPane || !layout.listShown
+        // with the picker the list's heading is the picker and the counts, the folder's name is in the picker
+        folderTitle.isHidden = !picker.isHidden
         if layout.foldersInPane, folderPane.superview === pickerPopover.contentViewController?.view { pickerPopover.close() }
         updatePicker()
         updateNavigation()
@@ -207,6 +204,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
         pickerPopover.show(relativeTo: picker.bounds, of: picker, preferredEdge: .maxY)
     }
+
+    @objc private func composeClicked() { compose() }
+    @objc private func importClicked() { importFiles() }
 
     /// Focus on message: the reading pane over the whole section, or back to the panes
     func toggleFocus() {
@@ -290,7 +290,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         return button
     }
 
-    private func buildActions() -> NSView {
+    private func buildActions() {
         // the message's actions go in the reading pane's bar, so they stay in focus mode; Structure and Source are
         // the switcher's (and the menu's)
         reader.setActions([
@@ -300,15 +300,23 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             actionButton("delete", icon: "delete", Words.deleteAction) { [weak self] in self?.deleteSelected() },
             actionButton("save", icon: "save", Words.saveEml) { [weak self] in self?.saveSelected() },
         ])
-        let views: [NSView] = [
-            actionButton("compose", icon: "compose", "New message") { [weak self] in self?.compose() },
-            actionButton("import", icon: "arrow_import", "Import .eml files") { [weak self] in self?.importFiles() },
-            NSView(),
-        ]
-        let stack = NSStackView(views: views)
-        stack.spacing = 2
-        stack.setHuggingPriority(.defaultLow, for: .horizontal)
-        return stack
+    }
+
+    /// New message and Import, in the window's toolbar by the title while Messages shows
+    let composeItem = MessagesView.toolbarItem("compose", "New message", icon: "compose")
+    let importItem = MessagesView.toolbarItem("import", "Import .eml files", icon: "arrow_import")
+    var toolbarItems: [NSToolbarItem] { [composeItem, importItem] }
+    var toolbarItemsAfterTitle: Bool { true }
+
+    private static func toolbarItem(_ id: String, _ label: String, icon: String) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("messages.\(id)"))
+        item.label = label
+        item.toolTip = label
+        item.image = Icons.image(icon)
+        item.isBordered = true
+        // by the title, as Finder's back and forward
+        item.isNavigational = true
+        return item
     }
 
     private func buildFolderPane() -> NSView {
@@ -939,8 +947,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         actionButtons["flag"]?.toolTip = flag ? "Flag" : "Unflag"
         actionButtons["flag"]?.setAccessibilityLabel(actionButtons["flag"]?.toolTip)
         actionButtons["move"]?.toolTip = isOutbox ? "Deliver to a mailbox" : "Move to"
-        actionButtons["compose"]?.toolTip = "New message in \(composeTarget.name)"
-        actionButtons["import"]?.toolTip = "Import .eml files into \(isOutbox ? "the Outbox" : currentMailbox?.name ?? "the folder") (or drop them on the list)"
+        composeItem.toolTip = "New message in \(composeTarget.name)"
+        importItem.toolTip = "Import .eml files into \(isOutbox ? "the Outbox" : currentMailbox?.name ?? "the folder") (or drop them on the list)"
     }
 
     func setFlags(_ uids: [Int], _ flag: String, add: Bool) {

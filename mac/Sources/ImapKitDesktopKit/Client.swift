@@ -14,10 +14,13 @@ protocol FullSectionView: AnyObject {
     func stop()
     /// Items the window's toolbar shows while the section does, at its trailing end
     var toolbarItems: [NSToolbarItem] { get }
+    /// The items go next to the title instead of the trailing end
+    var toolbarItemsAfterTitle: Bool { get }
 }
 
 extension FullSectionView {
     var toolbarItems: [NSToolbarItem] { [] }
+    var toolbarItemsAfterTitle: Bool { false }
 }
 
 @MainActor
@@ -220,8 +223,9 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         default: ("   ", .secondaryLabelColor)
         }
         let atEnd = session.visibleRect.maxY >= session.bounds.maxY - 20
-        // a wrapped line goes on under the text, not under the marker (every marker is three characters wide)
-        let paragraph = Self.paragraph
+        // a wrapped line goes on under the text, not under the marker (every marker is three characters wide); a note
+        // such as "  SHA-256: ..." of the TLS details goes on under its value
+        let paragraph = kind == "info" ? Self.noteParagraph(text) : Self.paragraph
         session.textStorage?.append(NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
         session.textStorage?.append(NSAttributedString(string: text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         if atEnd { session.scrollToEndOfDocument(nil) }
@@ -229,6 +233,12 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
 
     private static let sessionFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let paragraph = hangingIndent("C: ", font: sessionFont)
+
+    /// The indent of a note's wrapped lines: its marker, its leading spaces and a "Label: " that starts it
+    static func noteParagraph(_ text: String) -> NSParagraphStyle {
+        let label = text.range(of: "^ *[^:]{1,40}: ", options: .regularExpression).map { String(text[$0]) } ?? String(text.prefix { $0 == " " })
+        return hangingIndent("   " + label, font: sessionFont)
+    }
 
     private func saveSession() {
         let panel = NSSavePanel()

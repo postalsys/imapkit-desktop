@@ -326,6 +326,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
             }
             reloading = false
             updateButtons()
+            // a session that opened or closed changes the counters: they are asked for now, not at the next tick
+            refreshStats()
         }
         if store.resetGeneration != shownReset {
             showLog()

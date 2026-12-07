@@ -49,6 +49,7 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
     private let listPane: NSView
     private let readerPane: NSView
     private let outer = NSSplitView()
+    private var middleWidth: NSLayoutConstraint!
     private let inner = NSSplitView()
 
     private(set) var tier: MessagesTier?
@@ -84,6 +85,11 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
             outer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         view.onLayout = { [weak self] view in self?.follow(width: view.bounds.width) }
+        // the list never goes below its 260 points (a remembered or animated divider included); in the middle tier it
+        // is 300, held above the split's own resizing and below a window resize
+        list.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        middleWidth = list.widthAnchor.constraint(equalToConstant: 300)
+        middleWidth.priority = NSLayoutConstraint.Priority(496)
     }
 
     /// The folders show in the section (not in the picker)
@@ -148,21 +154,31 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         inner.isVertical = readingPane != .bottom || focus || tier == .narrow
         if listShown { inner.addArrangedSubview(listPane) }
         if readerShown { inner.addArrangedSubview(readerPane) }
-        // the folders and the list keep their sizes, the reading pane takes what the window gains or loses
-        outer.setHoldingPriority(foldersInPane ? .defaultLow + 2 : .defaultLow - 1, forSubviewAt: 0)
+        middleWidth.isActive = tier == .middle && inner.isVertical && listShown && readerShown
+        // the folders and the list keep their sizes, the reading pane takes what the window gains or loses; they hold
+        // above the reading pane's bar (480, 490), which gives way first, and below a window resize (500)
+        outer.setHoldingPriority(foldersInPane ? Self.holds + 1 : .defaultLow - 1, forSubviewAt: 0)
         if outer.arrangedSubviews.count > 1 { outer.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1) }
         if inner.arrangedSubviews.count > 1 {
-            inner.setHoldingPriority(.defaultLow + 1, forSubviewAt: 0)
+            inner.setHoldingPriority(Self.holds, forSubviewAt: 0)
             inner.setHoldingPriority(.defaultLow - 1, forSubviewAt: 1)
         }
         view.layoutSubtreeIfNeeded()
         placeDividers()
         placing = false
         onChange?()
+        // the splits may get their sizes only in the next pass (the section coming on screen): place them again then
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.placing = true
+            self.placeDividers()
+            self.placing = false
+        }
     }
 
     // MARK: dividers
 
+    private static let holds = NSLayoutConstraint.Priority(495)
     private static let foldersKey = "MessagesFoldersWidth"
     private static let listKey = "MessagesListWidth"
     private static let listHeightKey = "MessagesListHeight"
@@ -179,9 +195,10 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         }
         guard inner.arrangedSubviews.count == 2 else { return }
         if inner.isVertical {
-            let list = tier == .middle ? 300 : remembered(Self.listKey, 320, 260, 480)
-            // the reading pane keeps its 420 points; a list that would leave less gives way
-            inner.setPosition(min(list, max(240, inner.bounds.width - 420)), ofDividerAt: 0)
+            // the middle tier's list is 300 points, the wide one's the remembered width in its bounds; a list that would
+            // leave the reading pane less than 420 points gives way, down to its minimum of 260
+            inner.setPosition(tier == .middle ? 300 : min(remembered(Self.listKey, 320, 260, 480), max(260, inner.bounds.width - 420)),
+                              ofDividerAt: 0)
         } else {
             inner.setPosition(remembered(Self.listHeightKey, max(160, inner.bounds.height * 0.4), 120, max(120, inner.bounds.height - 200)),
                               ofDividerAt: 0)
