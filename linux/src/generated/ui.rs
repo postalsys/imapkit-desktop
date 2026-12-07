@@ -184,6 +184,7 @@ pub mod words {
     pub const STATE_STOPPED: &str = "Stopped";
     pub const STATE_STARTING: &str = "Starting\u{2026}";
     pub const STATE_FAILED: &str = "Could not start";
+    pub const STATE_NOT_LISTENING: &str = "Not listening";
     pub const START: &str = "Start";
     pub const STOP: &str = "Stop";
     pub const RESTART: &str = "Restart";

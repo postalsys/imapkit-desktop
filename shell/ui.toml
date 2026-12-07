@@ -214,6 +214,8 @@ state_running = "Running"
 state_stopped = "Stopped"
 state_starting = "Starting…"
 state_failed = "Could not start"
+# the second line of the server state while it does not run, so the block keeps its height
+state_not_listening = "Not listening"
 start = "Start"
 stop = "Stop"
 restart = "Restart"

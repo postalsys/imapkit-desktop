@@ -144,6 +144,7 @@ inline constexpr const wchar_t* StateRunning = L"Running";
 inline constexpr const wchar_t* StateStopped = L"Stopped";
 inline constexpr const wchar_t* StateStarting = L"Starting\u2026";
 inline constexpr const wchar_t* StateFailed = L"Could not start";
+inline constexpr const wchar_t* StateNotListening = L"Not listening";
 inline constexpr const wchar_t* Start = L"Start";
 inline constexpr const wchar_t* Stop = L"Stop";
 inline constexpr const wchar_t* Restart = L"Restart";

@@ -129,6 +129,7 @@ public enum Words {
     public static let stateStopped = "Stopped"
     public static let stateStarting = "Starting\u{2026}"
     public static let stateFailed = "Could not start"
+    public static let stateNotListening = "Not listening"
     public static let start = "Start"
     public static let stop = "Stop"
     public static let restart = "Restart"

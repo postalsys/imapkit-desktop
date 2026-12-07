@@ -102,6 +102,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.documentView = outline
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        // a scroller only while the list overflows, as Mac apps do whatever the scroll bar setting
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = true
 
         status.onAction = { [weak self] in
@@ -118,6 +121,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         scroll.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             status.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 10),
+            // the button's right edge lines up with the selection of the rows under it
             status.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -10),
             scroll.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
@@ -272,7 +276,7 @@ final class ServerStatusView: NSView {
             detail.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             button.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 8),
             button.leadingAnchor.constraint(greaterThanOrEqualTo: detail.trailingAnchor, constant: 8),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
             button.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         setAccessibilityElement(true)
@@ -294,15 +298,17 @@ final class ServerStatusView: NSView {
         case .notStarted, .stopped: color = .tertiaryLabelColor
         }
         dot.color = color
+        // always a second line, so the block keeps its height between the states
         if case .failed(let error) = state.server {
             detail.stringValue = error
         } else if state.server == .running, let port = state.status["imapPort"] as? Int {
             detail.stringValue = "IMAP \(state.status["host"] as? String ?? "127.0.0.1"):\(port)"
         } else {
-            detail.stringValue = ""
+            detail.stringValue = Words.stateNotListening
         }
-        detail.isHidden = detail.stringValue.isEmpty
         button.title = state.server == .running ? Words.stop : Words.start
+        // Start is what the user came for while the server does not run
+        button.bezelColor = state.server == .running ? nil : .controlAccentColor
         button.isEnabled = state.server != .starting
         setAccessibilityLabel("Server, \(label.stringValue)")
     }
@@ -361,6 +367,8 @@ final class SectionContainerController: NSViewController {
         document.addSubview(stack)
         scroll.documentView = document
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
         scroll.drawsBackground = false
         document.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
