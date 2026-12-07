@@ -175,7 +175,7 @@ const refused = [
         /number #0B5394 has a contrast of 2\.\d\d:1 on the dark background/
     ],
     ['a text color under AA on a changed background', t => (t.ui.colors.structure.background.light = '#000000'), /on the light background/],
-    ['an alpha above 1', t => (t.ui.colors.structure.nil.dark = 45), /alpha nil is 45 in dark/],
+    ['an alpha above 1', t => (t.ui.colors.structure.bracket.dark = 45), /alpha bracket is 45 in dark/],
     ['an alpha of 0', t => (t.ui.colors.structure.bracket.light = 0), /alpha bracket is 0 in light/],
     ['an unknown structure color', t => (t.ui.colors.structure.font = { light: '#000000', dark: '#FFFFFF' }), /\[colors\.structure\] has the unknown font/],
     ['a structure color missing', t => delete t.ui.colors.structure.audio_video, /\[colors\.structure\] has no audio_video/],
@@ -229,7 +229,7 @@ test('the Structure tables reach every language', () => {
     const t = tables();
     const swift = generateSwift(t);
     assert.match(swift, /public static let audioVideo = ThemeColor\(light: 0x0A7A80, dark: 0x4FD1D9\)/);
-    assert.match(swift, /public static let `nil` = ThemeAlpha\(light: 0\.45, dark: 0\.45\)/);
+    assert.match(swift, /public static let `nil` = ThemeColor\(light: 0x6A6E75, dark: 0x9EA3AA\)/);
     assert.match(swift, /public enum StructureHints \{\n    public static let type = "type"/);
     assert.match(swift, /StructureProblem\(id: "unmatched_cid", text: "cid: reference that no part matches"\)/);
     const rust = generateRust(t);
@@ -239,12 +239,12 @@ test('the Structure tables reach every language', () => {
     assert.match(rust, /StructureProblem \{ id: "empty_part", text: "Empty part" \}/);
     const cpp = generateCpp(t);
     assert.match(cpp, /namespace structure_colors \{\ninline constexpr ThemeColor Background = \{0xFFFFFF, 0x1E1F22\};/);
-    assert.match(cpp, /inline constexpr ThemeAlpha Hint = \{0\.45, 0\.45\};/);
+    assert.match(cpp, /inline constexpr ThemeColor Hint = \{0x6A6E75, 0x9EA3AA\};/);
     assert.match(cpp, /namespace structure_hints \{\ninline constexpr const wchar_t\* Type = L"type";/);
     assert.match(cpp, /\{"deep_nesting", L"Nested deeper than 10 levels"\}/);
     const json = JSON.parse(generateJson(t));
     assert.deepEqual(json.structureColors.text, { light: '#0B62C4', dark: '#7AB8FF' });
-    assert.deepEqual(json.structureColors.nil, { light: 0.45, dark: 0.45 });
+    assert.deepEqual(json.structureColors.nil, { light: '#6A6E75', dark: '#9EA3AA' });
     assert.equal(json.structureHints.md5, 'md5');
     assert.equal(json.structureProblems.name_only, 'File name only in the name parameter, not in Content-Disposition');
 });

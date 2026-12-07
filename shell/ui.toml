@@ -338,8 +338,9 @@ multipart = { light = "#5B6470", dark = "#9AA4B0" }
 number = { light = "#0B5394", dark = "#9CC8FF" }
 # the warning glyph of the Problems lane and the gutter
 problem = { light = "#9A6700", dark = "#E3B341" }
-nil = { light = 0.45, dark = 0.45 }
-hint = { light = 0.45, dark = 0.45 }
+# NIL and the inlay hints are quiet but still WCAG AA on the background (an alpha of the ink would not be)
+nil = { light = "#6A6E75", dark = "#9EA3AA" }
+hint = { light = "#6A6E75", dark = "#9EA3AA" }
 bracket = { light = 0.18, dark = 0.25 }
 
 # The inlay hints of Wire mode: the names of the positional fields of a BODYSTRUCTURE part (RFC 3501 section 7.4.2),

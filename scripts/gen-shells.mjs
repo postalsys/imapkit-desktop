@@ -61,8 +61,8 @@ const LAYOUT_KEYS = [
     'bottom_reader_min'
 ];
 // [colors.structure]: the colors (#RRGGBB), each but background drawn as text on background, and the alphas
-const STRUCTURE_COLORS = ['background', 'text', 'image', 'audio_video', 'application', 'message', 'multipart', 'number', 'problem'];
-const STRUCTURE_ALPHAS = ['nil', 'hint', 'bracket'];
+const STRUCTURE_COLORS = ['background', 'text', 'image', 'audio_video', 'application', 'message', 'multipart', 'number', 'nil', 'hint', 'problem'];
+const STRUCTURE_ALPHAS = ['bracket'];
 const THEMES = ['light', 'dark'];
 // WCAG 2 level AA for normal text
 const MIN_CONTRAST = 4.5;

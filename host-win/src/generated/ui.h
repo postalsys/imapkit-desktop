@@ -220,9 +220,9 @@ inline constexpr ThemeColor Application = {0xB34700, 0xFFA867};
 inline constexpr ThemeColor Message = {0x1C7C3A, 0x5FD483};
 inline constexpr ThemeColor Multipart = {0x5B6470, 0x9AA4B0};
 inline constexpr ThemeColor Number = {0x0B5394, 0x9CC8FF};
+inline constexpr ThemeColor Nil = {0x6A6E75, 0x9EA3AA};
+inline constexpr ThemeColor Hint = {0x6A6E75, 0x9EA3AA};
 inline constexpr ThemeColor Problem = {0x9A6700, 0xE3B341};
-inline constexpr ThemeAlpha Nil = {0.45, 0.45};
-inline constexpr ThemeAlpha Hint = {0.45, 0.45};
 inline constexpr ThemeAlpha Bracket = {0.18, 0.25};
 }  // namespace structure_colors
 

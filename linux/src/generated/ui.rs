@@ -283,9 +283,9 @@ pub mod structure_colors {
     pub const MESSAGE: ThemeColor = ThemeColor { light: 0x1C7C3A, dark: 0x5FD483 };
     pub const MULTIPART: ThemeColor = ThemeColor { light: 0x5B6470, dark: 0x9AA4B0 };
     pub const NUMBER: ThemeColor = ThemeColor { light: 0x0B5394, dark: 0x9CC8FF };
+    pub const NIL: ThemeColor = ThemeColor { light: 0x6A6E75, dark: 0x9EA3AA };
+    pub const HINT: ThemeColor = ThemeColor { light: 0x6A6E75, dark: 0x9EA3AA };
     pub const PROBLEM: ThemeColor = ThemeColor { light: 0x9A6700, dark: 0xE3B341 };
-    pub const NIL: ThemeAlpha = ThemeAlpha { light: 0.45, dark: 0.45 };
-    pub const HINT: ThemeAlpha = ThemeAlpha { light: 0.45, dark: 0.45 };
     pub const BRACKET: ThemeAlpha = ThemeAlpha { light: 0.18, dark: 0.25 };
 }
 

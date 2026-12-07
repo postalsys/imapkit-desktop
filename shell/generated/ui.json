@@ -1171,17 +1171,17 @@
       "light": "#0B5394",
       "dark": "#9CC8FF"
     },
+    "nil": {
+      "light": "#6A6E75",
+      "dark": "#9EA3AA"
+    },
+    "hint": {
+      "light": "#6A6E75",
+      "dark": "#9EA3AA"
+    },
     "problem": {
       "light": "#9A6700",
       "dark": "#E3B341"
-    },
-    "nil": {
-      "light": 0.45,
-      "dark": 0.45
-    },
-    "hint": {
-      "light": 0.45,
-      "dark": 0.45
     },
     "bracket": {
       "light": 0.18,

@@ -214,9 +214,9 @@ public enum StructureColors {
     public static let message = ThemeColor(light: 0x1C7C3A, dark: 0x5FD483)
     public static let multipart = ThemeColor(light: 0x5B6470, dark: 0x9AA4B0)
     public static let number = ThemeColor(light: 0x0B5394, dark: 0x9CC8FF)
+    public static let `nil` = ThemeColor(light: 0x6A6E75, dark: 0x9EA3AA)
+    public static let hint = ThemeColor(light: 0x6A6E75, dark: 0x9EA3AA)
     public static let problem = ThemeColor(light: 0x9A6700, dark: 0xE3B341)
-    public static let `nil` = ThemeAlpha(light: 0.45, dark: 0.45)
-    public static let hint = ThemeAlpha(light: 0.45, dark: 0.45)
     public static let bracket = ThemeAlpha(light: 0.18, dark: 0.25)
 }
 
