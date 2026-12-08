@@ -109,6 +109,15 @@ pub fn count_words(shown: u64, total: u64) -> String {
     }
 }
 
+/// The words of Copy credentials in the More menu: of all the accounts, or of the selected ones
+pub fn credentials_item(selected: u64) -> String {
+    match selected {
+        0 => info(Command::CopyCredentials).label.to_string(),
+        1 => words::COPY_CREDENTIALS_ONE.to_string(),
+        count => words::COPY_CREDENTIALS_SOME.replace("{n}", &thousands(count)),
+    }
+}
+
 /// Reads the account of a row of the list model in place
 fn with_account<R>(object: &glib::Object, read: impl FnOnce(&Account) -> R) -> Option<R> {
     object
@@ -164,6 +173,9 @@ impl Column {
     }
 }
 
+/// The height of a row's cells, whole pixels
+const ROW_HEIGHT: i32 = 34;
+
 /// The labels of the rows the table shows, by user name, so new counts show without touching the list model (which
 /// would lose the selection)
 #[derive(Default)]
@@ -188,6 +200,8 @@ pub struct AccountsView {
     pub table: gtk::ColumnView,
     views: gtk::Stack,
     bound: Rc<RefCell<BoundCells>>,
+    /// the More menu's section with Copy credentials, whose words follow the selection
+    credentials: gio::Menu,
     /// the list's version the table shows, and the requests for it
     version: Cell<Option<u64>>,
     requests: OneAtATime,
@@ -200,9 +214,11 @@ impl AccountsView {
             .hexpand(true)
             .build();
         crate::a11y::name(&search, words::ACCOUNTS_SEARCH);
+        // as wide as its longest words, so the search does not change its width with the count
         let count = gtk::Label::builder()
             .css_classes(["dim-label", "numeric"])
             .xalign(1.0)
+            .width_chars(count_words(1000, 1000).len().max(count_words(999, 1000).len()) as i32)
             .build();
         let add = button(words::ADD);
         add.set_widget_name("add-account");
@@ -216,17 +232,26 @@ impl AccountsView {
             section.append(Some(info(command).label), Some(&detailed_action(info(command))));
         }
         menu.append_section(None, &section);
-        let section = gio::Menu::new();
+        // Copy credentials says whose: of the selection, or of all (its words follow the selection, credentials_item)
+        let credentials = gio::Menu::new();
         for command in [Command::CopyCredentials, Command::MakeDefault] {
-            section.append(Some(info(command).label), Some(&detailed_action(info(command))));
+            credentials.append(Some(info(command).label), Some(&detailed_action(info(command))));
         }
-        menu.append_section(None, &section);
-        let more = gtk::MenuButton::builder()
+        menu.append_section(None, &credentials);
+        // the menu opens to the left, its end at the button's, inside the window (a menu button would open it to
+        // the right, past the window's edge)
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.set_halign(gtk::Align::End);
+        let more = gtk::Button::builder()
             .icon_name("view-more-symbolic")
-            .menu_model(&menu)
             .tooltip_text(words::MORE)
             .valign(gtk::Align::Center)
             .build();
+        popover.set_parent(&more);
+        let shown = popover.clone();
+        more.connect_clicked(move |_| shown.popup());
+        let parented = popover.clone();
+        more.connect_destroy(move |_| parented.unparent());
         crate::a11y::name(&more, words::MORE);
         let toolbar = gtk::Box::builder().spacing(6).build();
         toolbar.append(&search);
@@ -258,7 +283,21 @@ impl AccountsView {
         let descending = Rc::new(Cell::new(false));
         if let Some(sorter) = table.sorter().and_downcast::<gtk::ColumnViewSorter>() {
             let descending = descending.clone();
+            let weak = table.downgrade();
             sorter.connect_changed(move |sorter, _| {
+                // one arrow, on the column the table sorts by: GTK leaves the arrow of the column sorted before in
+                // its header, setting a column's sorter again draws its header anew
+                if let Some(table) = weak.upgrade() {
+                    let primary = sorter.primary_sort_column();
+                    for column in table.columns().iter::<gtk::ColumnViewColumn>().flatten() {
+                        if Some(&column) != primary.as_ref()
+                            && let Some(own) = column.sorter()
+                        {
+                            column.set_sorter(None::<&gtk::Sorter>);
+                            column.set_sorter(Some(&own));
+                        }
+                    }
+                }
                 descending.set(sorter.primary_sort_order() == gtk::SortType::Descending);
             });
         }
@@ -331,6 +370,7 @@ impl AccountsView {
             table,
             views,
             bound,
+            credentials,
             version: Cell::new(None),
             requests: OneAtATime::default(),
         });
@@ -564,6 +604,17 @@ impl AccountsView {
         app.set_command_enabled(Command::RemoveAccounts, count > 0 && count < total);
         let one_other = count == 1 && self.account_at(bitset.nth(0)).is_some_and(|account| !account.default);
         app.set_command_enabled(Command::MakeDefault, one_other);
+        let label = credentials_item(count);
+        let shown = self
+            .credentials
+            .item_attribute_value(0, "label", Some(glib::VariantTy::STRING))
+            .and_then(|label| label.get::<String>());
+        if shown.as_deref() != Some(label.as_str()) {
+            self.credentials.remove(0);
+            let command = info(Command::CopyCredentials);
+            self.credentials
+                .insert(0, Some(&label), Some(&detailed_action(command)));
+        }
     }
 
     // What the user does
@@ -828,9 +879,11 @@ fn table_column(column: Column, bound: &Rc<RefCell<BoundCells>>, descending: &Rc
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
+        // a whole number of pixels high, so the thin "-" of a row draws the same in every row
         let label = gtk::Label::builder()
             .xalign(if column.numeric() { 1.0 } else { 0.0 })
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .height_request(ROW_HEIGHT)
             .build();
         if column.numeric() {
             label.add_css_class("numeric");
@@ -932,6 +985,18 @@ fn table_column(column: Column, bound: &Rc<RefCell<BoundCells>>, descending: &Rc
     made
 }
 
+/// The preview of Add several: "100 accounts: user1 to user100", "1 account: user1"
+pub fn preview_words(count: u64, first: &str, last: &str) -> String {
+    if count == 1 {
+        words::ADD_SEVERAL_PREVIEW_ONE.replace("{first}", first)
+    } else {
+        words::ADD_SEVERAL_PREVIEW
+            .replace("{count}", &thousands(count))
+            .replace("{first}", first)
+            .replace("{last}", last)
+    }
+}
+
 /// The Add several dialog: the pattern, the count, the first number, Pad numbers, the passwords, and a preview of the
 /// first and last user names from the sidecar (previewAccounts) as they are typed
 fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
@@ -953,10 +1018,21 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
         .title(words::ADD_SEVERAL_PAD)
         .subtitle(words::ADD_SEVERAL_PAD_NOTE)
         .build();
-    let names = adw::PreferencesGroup::builder()
-        .description(words::ADD_SEVERAL_PATTERN_NOTE)
+    // the pattern with its note under it, then how many and from which number
+    let pattern_group = adw::PreferencesGroup::new();
+    pattern_group.add(&pattern);
+    let pattern_note = gtk::Label::builder()
+        .label(words::ADD_SEVERAL_PATTERN_NOTE)
+        .xalign(0.0)
+        .wrap(true)
+        .margin_top(6)
+        .margin_start(12)
+        .css_classes(["dim-label", "caption"])
         .build();
-    names.add(&pattern);
+    let pattern_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pattern_box.append(&pattern_group);
+    pattern_box.append(&pattern_note);
+    let names = adw::PreferencesGroup::new();
     names.add(&count);
     names.add(&first);
     names.add(&pad);
@@ -1006,6 +1082,7 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
         .margin_start(24)
         .margin_end(24)
         .build();
+    content.append(&pattern_box);
     content.append(&names);
     content.append(&passwords);
     content.append(&preview);
@@ -1069,9 +1146,11 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
                 match reply {
                     Ok(answer) => {
                         let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-                        let range = words::ADD_SEVERAL_PREVIEW
-                            .replace("{first}", &text("first"))
-                            .replace("{last}", &text("last"));
+                        let range = preview_words(
+                            answer.get("count").and_then(Value::as_u64).unwrap_or(0),
+                            &text("first"),
+                            &text("last"),
+                        );
                         let note = text("text");
                         preview.set_label(&if note.is_empty() {
                             range
@@ -1167,6 +1246,11 @@ mod tests {
         assert_eq!(count_words(12, 1000), "12 of 1,000 accounts");
         assert_eq!(count_words(1, 1), "1 account");
         assert_eq!(count_words(0, 0), "0 accounts");
+        assert_eq!(preview_words(1000, "u1", "u1000"), "1,000 accounts: u1 to u1000");
+        assert_eq!(preview_words(1, "u1", "u1"), "1 account: u1");
+        assert_eq!(credentials_item(0), "Copy all credentials");
+        assert_eq!(credentials_item(1), "Copy credentials of 1 account");
+        assert_eq!(credentials_item(1200), "Copy credentials of 1,200 accounts");
     }
 
     #[test]

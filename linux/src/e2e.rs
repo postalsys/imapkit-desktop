@@ -449,17 +449,21 @@ impl Test {
         self.shot(&format!("linux-{look}-accounts-multi")).await;
 
         // the More menu
-        let more = descendants::<gtk::MenuButton>(main.window.upcast_ref())
+        let more = descendants::<gtk::Button>(main.window.upcast_ref())
             .into_iter()
             .find(|button| button.is_mapped() && button.tooltip_text().as_deref() == Some(words::MORE));
         if let Some(more) = &more {
-            more.popup();
-            self.wait("the More menu opens", || {
-                more.popover().is_some_and(|popover| popover.is_visible())
-            })
-            .await;
+            more.emit_clicked();
+            let menu = || {
+                descendants::<gtk::Popover>(more.upcast_ref())
+                    .into_iter()
+                    .find(|popover| popover.is_visible())
+            };
+            self.wait("the More menu opens", || menu().is_some()).await;
             self.shot(&format!("linux-{look}-accounts-menu")).await;
-            more.popdown();
+            if let Some(menu) = menu() {
+                menu.popdown();
+            }
         } else {
             self.check(false, "Accounts has its More menu");
         }
@@ -1743,8 +1747,13 @@ async fn draw_web_view(snapshot: &gtk::Snapshot, view: &webkit::WebView, window:
 fn popover_origin(popover: &gtk::Popover, window: &gtk::Window) -> Option<graphene::Point> {
     let bounds = popover.parent()?.compute_bounds(window)?;
     let (width, height) = (popover.width() as f32, popover.height() as f32);
-    let x = bounds.x() + bounds.width() / 2.0;
-    let left = (x - width / 2.0).clamp(0.0, (window.width() as f32 - width).max(0.0));
+    // where GTK puts it under its parent: by its start, its end or centered, then inside the window
+    let x = match popover.halign() {
+        gtk::Align::Start => bounds.x(),
+        gtk::Align::End => bounds.x() + bounds.width() - width,
+        _ => bounds.x() + bounds.width() / 2.0 - width / 2.0,
+    };
+    let left = x.clamp(0.0, (window.width() as f32 - width).max(0.0));
     let top = (bounds.y() + bounds.height()).min((window.height() as f32 - height).max(0.0));
     Some(graphene::Point::new(left, top))
 }
