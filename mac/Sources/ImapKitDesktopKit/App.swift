@@ -36,13 +36,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// The overview of the server (the sidecar's overview method): the email client settings
     public private(set) var overview: [String: Any]?
     private let overviewRequest = SingleRequest()
-    /// what the last overview was asked for: the draft, the saved settings, the status and the account
+    /// what the last overview was asked for: the draft, the saved settings and the status
     private var overviewAsked: String?
-    /// whose user name and password the Overview shows (its Account picker), kept while the app runs; nil for the
-    /// first account
-    var overviewAccount: String? {
-        didSet { refreshOverview() }
-    }
+    /// The test accounts (accountList), kept up to date by the accounts and accountCounters events
+    let accounts = AccountsStore()
     /// The client events of the plaintext client, to the Client section while it shows
     var onClientEvent: (([String: Any]) -> Void)?
     /// The store events of the sidecar (mailboxes and messages changed), to the Messages section while it shows
@@ -86,6 +83,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
                 let hello = try await sidecar.call("hello") as? [String: Any] ?? [:]
                 state.hello(hello)
                 MessagePreview.rules = state.previewRules
+                accounts.attach(sidecar)
                 onReady?()
             } catch {
                 fatal("The sidecar did not answer: \(error)")
@@ -101,6 +99,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case "session": connections.session(data)
         case "client": onClientEvent?(data)
         case "store": onStoreEvent?(data)
+        case "accounts": accounts.changed(version: data["version"] as? Int)
+        case "accountCounters": accounts.counters(data)
         default: break
         }
     }
@@ -159,19 +159,17 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// when something changed while one was out
     func refreshOverview() {
         guard sidecar != nil, state.version != "" else { return }
-        let asked = fingerprint([state.draft, state.config, state.status, overviewAccount ?? ""])
+        let asked = fingerprint([state.draft, state.config, state.status])
         guard asked != overviewAsked else { return }
         overviewAsked = asked
         overviewRequest.run { [weak self] done in
             guard let self else { return done() }
-            var params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
-            if let account = self.overviewAccount { params["account"] = account }
+            // without the accounts (AppState.liveKeys): the overview keeps the current ones
+            let params: [String: Any] = self.state.changed ? ["config": self.state.draft] : [:]
             self.sidecar.send("overview", params) { [weak self] reply in
                 if let self, case .success(let value) = reply, let overview = value as? [String: Any],
                     !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:])
                 {
-                    // an account that went away: the sidecar shows the first one, and so does the picker from now on
-                    if let asked = self.overviewAccount, overview["account"] as? String != asked { self.overviewAccount = nil }
                     self.overview = overview
                     self.mainWindow.refreshSection()
                 }
@@ -185,6 +183,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     /// Starts (or restarts) the server with the draft, which becomes the saved settings
     public func startServer() {
         state.starting()
+        // the accounts are not in it (AppState.liveKeys): they apply at once, and a start keeps the current ones
         let config = state.draft
         sidecar.send("start", ["config": config]) { [weak self] reply in
             guard let self else { return }
@@ -368,6 +367,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         case .focusMessage: focusMessage()
         case .showStructure: messagesView()?.showStructure()
         case .showSource: messagesView()?.showSource()
+        case .addAccounts: accountsView()?.addSeveral()
+        case .importUsers: accountsView()?.importUsers()
+        case .exportUsers: accountsView()?.exportUsers()
+        case .copyCredentials: accountsView()?.copyCredentials()
+        case .makeDefault: accountsView()?.makeDefault()
+        case .removeAccounts: accountsView()?.removeSelected()
         case .checkUpdates: checkUpdates()
         case .thirdPartyNotices: openNotices()
         case .about: about()
@@ -393,11 +398,17 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     /// Messages, shown first if another section shows
-    private func messagesView() -> MessagesView? {
+    private func messagesView() -> MessagesView? { fullSection(.messages) }
+
+    /// A section that fills the area, shown first if another section shows
+    private func fullSection<View>(_ section: Section) -> View? {
         showMainWindow(nil)
-        if mainWindow.selectedSection != .messages { mainWindow.select(.messages) }
-        return mainWindow.fullSection as? MessagesView
+        if mainWindow.selectedSection != section { mainWindow.select(section) }
+        return mainWindow.fullSection as? View
     }
+
+    /// Accounts, shown first if another section shows
+    private func accountsView() -> AccountsView? { fullSection(.accounts) }
 
     /// Focus on message: the open message over the whole Messages section
     private func focusMessage() {

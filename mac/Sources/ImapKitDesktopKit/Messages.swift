@@ -42,16 +42,14 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private unowned let app: AppController
 
     // the folder pane
-    private let accountPopup = NSPopUpButton()
+    let accountPopup = AccountPickerButton()
+    let accountPicker = AccountPicker()
     let folders = NSOutlineView()
     private let mailboxesGroup = FolderListItem("Mailboxes")
     private let smtpGroup = FolderListItem("SMTP")
     private let outboxItem = FolderListItem("Outbox")
     private var roots: [MailboxNode] = []
     private(set) var mailboxes: [MailboxInfo] = []
-    private var accounts: [String] = []
-    /// the sidecar's accounts by user name: the address they write from, their Drafts and Trash
-    private var accountInfo: [String: [String: Any]] = [:]
     /// the observer of the app's state, released when the section goes
     private var observation: AppState.Observation?
     private var outboxUnseen = 0
@@ -105,24 +103,22 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         reader.owner = self
         build()
         app.onStoreEvent = { [weak self] data in self?.storeEvent(data) }
-        var users: [String]?
+        // the accounts changed (added, renamed, removed): the picker follows, the open account stays while it exists
+        app.accounts.observe(self, list: { [weak self] in self?.accountsChanged() })
         observation = app.state.observe { [weak self] in
             guard let self else { return }
             self.reader.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
             self.layout.set(
                 readingPane: ReadingPane(rawValue: self.app.state.preferences["readingPane"] as? String ?? "") ?? .right,
                 showFolders: self.app.state.preferences["showFolders"] as? Bool ?? true)
-            // the test accounts changed in the settings: the pop-up follows
-            let names = (self.app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String }
-            if users != names {
-                users = names
-                self.loadAccounts()
-            }
         }
+        accountsChanged()
     }
 
     func stop() {
         app.onStoreEvent = nil
+        app.accounts.unobserve(self)
+        accountPicker.popover.close()
         observation.map(app.state.unobserve)
         observation = nil
         keyMonitor.map(NSEvent.removeMonitor)
@@ -206,7 +202,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     /// The folders in a popover under the picker, the account pop-up, the tree and the Outbox as in the pane
     @objc private func showPicker() {
-        guard let holder = pickerPopover.contentViewController?.view else { return }
+        // a popover needs a view in a window to point at (AppKit throws otherwise)
+        guard let holder = pickerPopover.contentViewController?.view, picker.window != nil else { return }
         if folderPane.superview !== holder {
             folderPane.removeFromSuperview()
             folderPane.translatesAutoresizingMaskIntoConstraints = false
@@ -358,8 +355,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func buildFolderPane() -> NSView {
-        accountPopup.target = self
-        accountPopup.action = #selector(accountChanged)
+        accountPopup.onOpen = { [weak self] in self?.openAccountPicker() }
+        accountPicker.onChoose = { [weak self] account in self?.choose(account: account) }
         accountPopup.setAccessibilityName("Test account")
         accountPopup.toolTip = "Each test account has mailboxes of its own"
         let column = NSTableColumn(identifier: .init("folder"))
@@ -552,33 +549,33 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     // MARK: - Accounts
 
-    private func loadAccounts() {
-        app.sidecar.send("accounts") { [weak self] reply in
-            guard let self, case .success(let value) = reply else { return }
-            let list = value as? [[String: Any]] ?? []
-            self.accounts = list.compactMap { $0["user"] as? String }
-            self.accountInfo = Dictionary(
-                list.compactMap { account in (account["user"] as? String).map { ($0, account) } }, uniquingKeysWith: { first, _ in first })
-            self.accountPopup.removeAllItems()
-            self.accountPopup.addItems(withTitles: self.accounts)
-            // the account chosen earlier stays while it exists, else the first one, which gets unaddressed mail
-            let chosen = self.place.account.flatMap { self.accounts.firstIndex(of: $0) } ?? 0
-            if !self.accounts.isEmpty {
-                self.accountPopup.selectItem(at: chosen)
-                if self.place.account != self.accounts[chosen] {
-                    self.place = MessagesPlace(account: self.accounts[chosen])
-                }
-            }
-            self.loadMailboxes()
-            self.loadOutbox()
-            self.loadMessages()
-        }
+    /// The accounts of the store: the one shown stays while it exists, else the default account (it gets the mail
+    /// that names none); the first time the folders and messages load
+    private func accountsChanged() {
+        let names = app.accounts.names
+        guard !names.isEmpty else { return }
+        let account = place.account.flatMap { names.contains($0) ? $0 : nil } ?? app.accounts.defaultAccount ?? names[0]
+        accountPopup.show(account)
+        guard account != place.account || !accountsLoaded else { return }
+        accountsLoaded = true
+        if account != place.account { place = MessagesPlace(account: account) }
+        loadMailboxes()
+        loadOutbox()
+        loadMessages()
     }
 
-    @objc private func accountChanged() {
-        let index = accountPopup.indexOfSelectedItem
-        guard index >= 0, index < accounts.count, accounts[index] != place.account else { return }
-        place = MessagesPlace(account: accounts[index])
+    private var accountsLoaded = false
+
+    /// The picker: a search over the accounts, for one or a thousand
+    func openAccountPicker() {
+        accountPicker.show(app.accounts.names, chosen: place.account, under: accountPopup)
+    }
+
+    /// Another account: its folders and messages, from its Inbox
+    func choose(account: String) {
+        guard account != place.account else { return }
+        place = MessagesPlace(account: account)
+        accountPopup.show(account)
         search.stringValue = ""
         reader.clear()
         allMessages = []
@@ -1060,8 +1057,16 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         moveMenu(for: selectedUids).popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
-    /// The account of the pop-up as the sidecar describes it
-    private var accountData: [String: Any] { place.account.flatMap { accountInfo[$0] } ?? [:] }
+    /// The account of the picker: the address it writes from (its user name when that is an address, else
+    /// user@imapkit.local, as the sidecar says), its Drafts and its Trash
+    private var accountData: [String: Any] {
+        let user = place.account ?? ""
+        return [
+            "address": user.contains("@") ? user : "\(user)@imapkit.local",
+            "draftsPath": mailboxes.first { $0.specialUse == "\\Drafts" }?.path as Any,
+            "trashPath": mailboxes.first { $0.specialUse == "\\Trash" }?.path as Any,
+        ]
+    }
 
     /// Where New message puts the message: the open folder (the Outbox too), else Drafts
     var composeTarget: (path: String, name: String, drafts: Bool) {

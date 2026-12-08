@@ -2,7 +2,6 @@
     "$comment": "The features of ImapKit Desktop and the screenshots of the UI tests that show them, the same names on every platform: build/ui-e2e-<win|mac|linux>/<platform>-<shot>.png. scripts/feature-map.mjs fails a platform whose test did not take every one. A shot that only some platforms take is left out until all three take it: the wide Messages window (Windows takes it only on a screen larger than CI has), the Outbox (Windows and the Mac), the menus and the other platform-only views. docs/cross-platform-plan.md, decision 7.",
     "features": [
         { "id": "overview", "title": "Overview: the email client settings and where the server listens", "shots": ["light-overview", "dark-overview"] },
-        { "id": "overview-account", "title": "Overview: the settings of another account", "shots": ["light-overview-accounts"] },
         { "id": "restart-bar", "title": "The restart bar after a changed setting", "shots": ["light-overview-changed"] },
         { "id": "stopped", "title": "The sidebar with the server stopped", "shots": ["light-stopped"] },
         { "id": "accounts", "title": "Accounts: the test accounts", "shots": ["light-accounts", "dark-accounts"] },

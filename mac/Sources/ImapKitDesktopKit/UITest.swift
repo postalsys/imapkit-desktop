@@ -38,6 +38,27 @@ final class UITest {
         check(condition(), what)
     }
 
+    /// A picture of a menu open over the window: the menu tracks in a run loop of its own, so a timer in the common
+    /// modes takes the window's area of the screen (the menu is a window of its own) and closes the menu
+    func menuShot(_ menu: NSMenu, under view: NSView, in window: NSWindow, _ name: String) {
+        let file = out.appendingPathComponent("\(name).png")
+        let screen = window.screen?.frame ?? .zero
+        let frame = window.frame
+        let timer = Timer(timeInterval: 0.8, repeats: false) { _ in
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            let top = screen.maxY - frame.maxY
+            capture.arguments = ["-x", "-R", "\(Int(frame.minX)),\(Int(top)),\(Int(frame.width)),\(Int(frame.height))", file.path]
+            try? capture.run()
+            capture.waitUntilExit()
+            menu.cancelTracking()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        NSApp.activate(ignoringOtherApps: true)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+        check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
+    }
+
     /// A picture of a window as it is drawn, into `<out>/<name>.png`: the window server's picture of the window
     /// (screencapture -l), since the sidebar's glass and the controls AppKit draws in layers are composed there and a
     /// cached drawing of the views leaves them out
@@ -191,7 +212,7 @@ final class UITest {
     /// restart bar, Restart
     func overview(_ window: NSWindow) async {
         app.mainWindow.select(.overview)
-        await wait("Overview lists the client settings") { text(in: window.contentView!).contains("testuser") }
+        await wait("Overview lists the client settings") { text(in: window.contentView!).contains("A test account") }
         let port = app.state.status["imapPort"] as? Int ?? 0
         check(text(in: window.contentView!).contains(String(port)), "the client settings show the IMAP port")
         let headings = text(in: window.contentView!)
@@ -199,7 +220,16 @@ final class UITest {
             headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
         check(!headings.contains("Status"), "Overview has no Status group")
         let copies = views(NSButton.self, in: window.contentView!).compactMap { $0.accessibilityLabel() }
-        check(copies.contains("\(Words.copy) User name") && !copies.contains("\(Words.copy) Login"), "the Login note has no Copy")
+        check(!copies.contains("\(Words.copy) Login"), "the Login note has no Copy")
+        // the accounts are in Accounts: no Account group, no user name or password, a link there from the Login rows
+        check(
+            !headings.contains("Account") && !copies.contains("\(Words.copy) User name") && !copies.contains("\(Words.copy) Password"),
+            "Overview has no Account group")
+        let links = views(NSButton.self, in: window.contentView!).filter { $0.title == Words.showAccounts }
+        check(links.count == 2, "the IMAP and SMTP Login rows link to the accounts")
+        links.first?.performClick(nil)
+        check(app.mainWindow.selectedSection == .accounts, "Show accounts opens Accounts")
+        app.mainWindow.select(.overview)
         guard let imap = field("IMAP port", in: window) else {
             check(false, "Overview has the IMAP port field")
             return
@@ -231,19 +261,77 @@ final class UITest {
         await wait("Discard drops the change") { !app.state.changed && !text(in: window.contentView!).contains { $0.contains("Needed by SEARCHRES.") } }
     }
 
-    /// Accounts: the list, Add through its sheet with a refused name first, Discard
+    /// Accounts at scale: a thousand accounts from Add several, the table (only the rows that show), the search, the
+    /// sort by sessions, a selection of several, Add through its sheet, the removal that asks first, the searchable
+    /// account picker of Messages and the restart bar taking its own place (never over the content)
     func accounts(_ window: NSWindow) async {
         app.mainWindow.select(.accounts)
-        await wait("Accounts lists testuser with its messages") { text(in: window.contentView!).contains { $0.contains("message") } }
-        guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
-            check(false, "Accounts has Add")
-            return
+        guard let view = app.mainWindow.fullSection as? AccountsView else { return check(false, "Accounts fills the section") }
+        await wait("Accounts lists testuser") { view.shown.contains { $0.user == "testuser" } }
+        check(view.shown.first { $0.user == "testuser" }?.isDefault == true, "testuser is the default account")
+        await addAccount(window, view)
+        await seedThousand(window, view)
+        await tableAtScale(window, view)
+        await removeWithSessions(window, view)
+        await messagesPicker(window, "light")
+        await restartBarPlace(window, "light")
+        await darkShots(window)
+        // the sessions of these clients are not the Connections test's: its list starts from its own
+        app.connections.clearClosed()
+    }
+
+    /// The new views in the dark: the search, a selection, Add several, the Messages picker and the restart bar
+    /// The toolbar's More button, in the window's frame view (the toolbar is not in the content view)
+    private func moreButton(_ window: NSWindow) -> NSView {
+        let frameView = window.contentView?.superview ?? window.contentView!
+        return views(NSButton.self, in: frameView).first { $0.image?.accessibilityDescription == Words.more || $0.accessibilityLabel() == Words.more }
+            ?? window.contentView!
+    }
+
+    private func darkShots(_ window: NSWindow) async {
+        app.setPreferences(["appearance": "dark"])
+        await wait("the window is dark") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+        app.mainWindow.select(.accounts)
+        guard let view = app.mainWindow.fullSection as? AccountsView else { return }
+        await wait("Accounts lists the accounts") { view.shown.count == 1000 }
+        view.search("user07")
+        window.makeFirstResponder(view.table)
+        view.table.selectRowIndexes(IndexSet(integersIn: 1...3), byExtendingSelection: false)
+        await shot(window, "mac-dark-accounts-filtered")
+        view.search("")
+        // an account with a session: Remove asks (Cancel keeps it), and the sort by Sessions puts it first
+        let client = await removeQuestion(window, view)
+        view.table.deselectAll(nil)
+        view.sort(by: "sessions", ascending: false)
+        await shot(window, "mac-dark-accounts-sorted")
+        view.sort(by: "user", ascending: true)
+        client?.terminate()
+        view.table.selectRowIndexes(IndexSet(integersIn: 2...6), byExtendingSelection: false)
+        await shot(window, "mac-dark-accounts-multi")
+        let more = NSMenu()
+        view.menuNeedsUpdate(more)
+        menuShot(more, under: moreButton(window), in: window, "mac-dark-accounts-menu")
+        view.addSeveral()
+        await wait("Add several opens a sheet") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            await wait("the preview shows") { text(in: sheet.contentView!).contains { $0.contains(" to ") } }
+            await shot(sheet, "mac-dark-accounts-add-several")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.cancel }?.performClick(nil)
+            await wait("Cancel closes it") { window.attachedSheet == nil }
         }
-        add.performClick(nil)
+        await messagesPicker(window, "dark")
+        await restartBarPlace(window, "dark")
+        app.setPreferences(["appearance": "light"])
+        await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
+    }
+
+    /// Add: a name that is taken is refused in the sheet (the sidecar's words), a new one comes at once, no restart
+    private func addAccount(_ window: NSWindow, _ view: AccountsView) async {
+        view.editAccount(nil)
         await wait("Add opens a sheet") { window.attachedSheet != nil }
         guard let sheet = window.attachedSheet else { return }
         let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
-        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add" }
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.add }
         check(ok?.isEnabled == false, "Add is disabled until the name is valid")
         func typed(_ field: NSTextField?, _ text: String) {
             field?.stringValue = text
@@ -253,40 +341,175 @@ final class UITest {
         typed(fields.last, "secret")
         check(ok?.isEnabled == true, "a valid name enables Add")
         ok?.performClick(nil)
-        let taken = Words.accountExists.replacingOccurrences(of: "{name}", with: "testuser")
-        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains(taken) }
+        await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains { $0.contains("already exists") } }
         check(ok?.isEnabled == false, "Add stays disabled while the sheet shows why")
         await shot(sheet, "mac-light-accounts-sheet")
         typed(fields.first, "alice@example.com")
         ok?.performClick(nil)
-        await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
-        await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
-        check(
-            text(in: window.contentView!).contains { $0.hasPrefix("Password secret") && $0.hasSuffix("after the restart") },
-            "the new account comes with the restart")
-        check(
-            !text(in: window.contentView!).contains { $0.hasPrefix("Password testpass") && $0.hasSuffix("after the restart") },
-            "a saved account says nothing of the restart")
-        await shot(window, "mac-light-accounts-changed")
-        // with two accounts the Overview's Account group picks whose user name and password show
-        app.mainWindow.select(.overview)
-        await wait("the Overview has the account picker") { accountPicker(window) != nil }
-        if let picker = accountPicker(window) {
-            picker.selectItem(withTitle: "alice@example.com")
-            if let action = picker.action { NSApp.sendAction(action, to: picker.target, from: picker) }
-            await wait("the picker shows alice's user name") {
-                text(in: window.contentView!).contains("alice@example.com") && app.overviewAccount == "alice@example.com"
-            }
-            await shot(window, "mac-light-overview-accounts")
-        }
-        app.discardChanges()
-        await wait("one account has no picker") { accountPicker(window) == nil }
-        check(app.overviewAccount == nil, "the removed account falls back to the first one")
+        await wait("Add adds the account at once") { window.attachedSheet == nil && view.shown.contains { $0.user == "alice@example.com" } }
+        check(!app.state.changed, "an account needs no restart")
+        check(view.selectedUsers == ["alice@example.com"], "the new account is selected")
     }
 
-    /// The Overview's Account picker, nil while there is one account
-    func accountPicker(_ window: NSWindow) -> NSPopUpButton? {
-        views(NSPopUpButton.self, in: window.contentView!).first { $0.accessibilityLabel() == "Account" }
+    /// Add several: user0001 to user1000, padded, the preview first
+    private func seedThousand(_ window: NSWindow, _ view: AccountsView) async {
+        view.addSeveral()
+        await wait("Add several opens a sheet") { window.attachedSheet != nil }
+        guard let sheet = window.attachedSheet,
+            let dialog = views(NSTextField.self, in: sheet.contentView!).first(where: { $0.accessibilityLabel() == Words.addSeveralCount })
+        else {
+            return check(false, "Add several has its fields")
+        }
+        dialog.stringValue = "1000"
+        if let pad = views(NSButton.self, in: sheet.contentView!).first(where: { $0.title == Words.addSeveralPad }) {
+            pad.state = .on
+            if let action = pad.action { NSApp.sendAction(action, to: pad.target, from: pad) }
+        }
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: dialog)
+        await wait("the preview says the first and the last name") { text(in: sheet.contentView!).contains("user0001@example.com to user1000@example.com") }
+        await shot(sheet, "mac-light-accounts-add-several")
+        views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.addSeveralAction }?.performClick(nil)
+        await wait("Add several adds a thousand accounts", timeout: 60) { window.attachedSheet == nil && view.shown.count == 1002 }
+        await wait("the count says so") {
+            view.countLabel.stringValue == accountsCountText(shown: 1002, total: 1002, filtering: false) || view.countLabel.stringValue.hasPrefix("Added")
+        }
+    }
+
+    /// The table at 1,002 accounts: only the visible rows exist, the search answers at once, the sort and a selection
+    private func tableAtScale(_ window: NSWindow, _ view: AccountsView) async {
+        view.table.scrollRowToVisible(0)
+        await pause(4.5)
+        await shot(window, "mac-light-accounts")
+        let made = views(NSTableRowView.self, in: view.table).count
+        check(made > 0 && made < 80, "the table makes only the rows that show (\(made) of \(view.shown.count))")
+        let started = Date()
+        view.search("user07")
+        let took = Date().timeIntervalSince(started)
+        let expected = app.accounts.rows.filter { $0.user.localizedCaseInsensitiveContains("user07") }.count
+        check(view.shown.count == expected && expected > 0, "the search keeps the matching accounts (\(expected))")
+        check(took < 0.1, "a search keystroke updates the table in under 100 ms (\(Int(took * 1000)) ms)")
+        check(view.countLabel.stringValue == accountsCountText(shown: expected, total: 1002, filtering: true), "the count says \(view.countLabel.stringValue)")
+        await shot(window, "mac-light-accounts-filtered")
+        view.search("")
+        check(view.shown.prefix(3).map(\.user) == ["alice@example.com", "testuser", "user0001@example.com"], "names sort in natural order")
+        window.makeFirstResponder(view.table)
+        view.table.selectRowIndexes(IndexSet(integersIn: 2...6), byExtendingSelection: false)
+        check(view.selectedUsers.count == 5 && view.removeItem.isEnabled, "Remove acts on a selection of several")
+        await shot(window, "mac-light-accounts-multi")
+        let more = NSMenu()
+        view.menuNeedsUpdate(more)
+        menuShot(more, under: moreButton(window), in: window, "mac-light-accounts-menu")
+        let titles = more.items.map(\.title)
+        check(
+            ["Add several\u{2026}", "Import users file\u{2026}", "Export users file\u{2026}", "Copy credentials", "Make default"].allSatisfy(titles.contains),
+            "More has Add several, Import, Export, Copy credentials and Make default")
+    }
+
+    /// Remove of an account with a logged in session asks first, and disconnects only that session
+    private func removeWithSessions(_ window: NSWindow, _ view: AccountsView) async {
+        guard let account = app.accounts.rows.first(where: { $0.user == "user0003@example.com" }) else { return check(false, "user0003 exists") }
+        let port = app.state.status["imapPort"] as? Int ?? 0
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        client.arguments = ["127.0.0.1", String(port)]
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = FileHandle.nullDevice
+        try? client.run()
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN \(account.user) \(account.password)\r\n".utf8))
+        await wait("the account's session shows in Sessions") { app.accounts.rows.first { $0.user == account.user }?.sessions == 1 }
+        await wait("the table shows the session") { view.shown.first { $0.user == account.user }?.sessions == 1 }
+        // the sort by Sessions puts the account with the session first, the others after it by name
+        view.table.deselectAll(nil)
+        view.sort(by: "sessions", ascending: false)
+        let sessions = view.shown.map(\.sessions)
+        check(view.shown.first?.user == account.user && sessions == sessions.sorted(by: >), "the sort by Sessions puts the busiest first")
+        check(view.shown.dropFirst().prefix(2).map(\.user) == ["alice@example.com", "testuser"], "equal counts sort by name from A")
+        await shot(window, "mac-light-accounts-sorted")
+        view.sort(by: "user", ascending: true)
+        guard let row = view.shown.firstIndex(where: { $0.user == account.user }) else { return }
+        view.table.selectRowIndexes([row, row + 1], byExtendingSelection: false)
+        view.table.scrollRowToVisible(row)
+        view.removeSelected()
+        await wait("Remove asks first when sessions are connected") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            check(text(in: sheet.contentView!).contains { $0.contains("1 connected session") }, "the question says the session is disconnected")
+            await shot(sheet, "mac-light-accounts-remove")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.removeAction }?.performClick(nil)
+        }
+        await wait("Remove removes both accounts") { !view.shown.contains { $0.user == account.user } && view.shown.count == 1000 }
+        await wait("the removed account's client is disconnected") { !client.isRunning }
+        client.terminate()
+    }
+
+    /// The question of Remove in the dark: an account with a session, Cancel keeps it; the client stays logged in
+    private func removeQuestion(_ window: NSWindow, _ view: AccountsView) async -> Process? {
+        guard let account = app.accounts.rows.first(where: { $0.user == "user0010@example.com" }) else {
+            check(false, "user0010 exists")
+            return nil
+        }
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/nc")
+        client.arguments = ["127.0.0.1", String(app.state.status["imapPort"] as? Int ?? 0)]
+        let input = Pipe()
+        client.standardInput = input
+        client.standardOutput = FileHandle.nullDevice
+        try? client.run()
+        try? input.fileHandleForWriting.write(contentsOf: Data("a LOGIN \(account.user) \(account.password)\r\n".utf8))
+        await wait("the account's session shows") { view.shown.first { $0.user == account.user }?.sessions == 1 }
+        guard let row = view.shown.firstIndex(where: { $0.user == account.user }) else { return client }
+        view.table.selectRowIndexes([row], byExtendingSelection: false)
+        view.table.scrollRowToVisible(row)
+        view.removeSelected()
+        await wait("Remove asks first") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet {
+            await shot(sheet, "mac-dark-accounts-remove")
+            views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.cancel }?.performClick(nil)
+            await wait("Cancel keeps the account") { window.attachedSheet == nil && view.shown.contains { $0.user == account.user } }
+        }
+        return client
+    }
+
+    /// Messages: the account picker searches the thousand accounts
+    private func messagesPicker(_ window: NSWindow, _ look: String) async {
+        app.mainWindow.select(.messages)
+        guard let messages = app.mainWindow.fullSection as? MessagesView else { return check(false, "Messages fills the section") }
+        await wait("the picker shows the default account") { messages.accountPopup.titleOfSelectedItem == "testuser" }
+        // in a narrower window the account button is in the folder picker's popover: open it first, as a user does,
+        // once the layout placed the folders or the picker
+        await wait("the folders or the folder picker show") {
+            messages.accountPopup.window != nil || (messages.picker.window != nil && !messages.picker.isHiddenOrHasHiddenAncestor)
+        }
+        if messages.accountPopup.window == nil { messages.picker.performClick(nil) }
+        await wait("the account button shows") { messages.accountPopup.window != nil }
+        messages.openAccountPicker()
+        let picker = messages.accountPicker
+        await wait("the picker opens with every account") { picker.popover.isShown && picker.shown.count == 1000 }
+        picker.search.stringValue = "user012"
+        picker.filter()
+        check(picker.shown.count == 10, "typing finds the accounts (\(picker.shown.count))")
+        await pause(0.3)
+        await shot(window, "mac-\(look)-messages-accounts")
+        picker.choose(0)
+        await wait("choosing opens the account") { messages.account == picker.shown.first && messages.accountPopup.titleOfSelectedItem == picker.shown.first }
+        messages.choose(account: "testuser")
+    }
+
+    /// A changed setting shows the restart bar, which pushes the section down: it covers nothing of Messages
+    private func restartBarPlace(_ window: NSWindow, _ look: String) async {
+        app.edit("id.values.name", "Changed \(Int.random(in: 1...999))")
+        await wait("a changed setting shows the restart bar") { app.state.changed }
+        guard let bar = views(RestartBar.self, in: window.contentView!).first, let section = app.mainWindow.fullSection?.view else {
+            return check(false, "the restart bar shows over Messages")
+        }
+        await wait("the bar is laid out") { !bar.isHidden && bar.frame.height > 0 }
+        window.layoutIfNeeded()
+        let barFrame = bar.convert(bar.bounds, to: nil)
+        let sectionFrame = section.convert(section.bounds, to: nil)
+        check(barFrame.minY >= sectionFrame.maxY, "the restart bar sits over Messages, not on it (bar \(barFrame), section \(sectionFrame))")
+        await shot(window, "mac-\(look)-messages-restart")
+        app.discardChanges()
+        await wait("Discard hides the bar") { !app.state.changed }
     }
 
     /// Connections: a real IMAP client logs in and out, its session and its lines show

@@ -475,11 +475,10 @@ final class SectionContainerController: NSViewController {
     /// the title's description and the forms of a settings section
     private let contentStack = NSStackView()
     /// the restart bar: on a settings section under the title's description, above the forms and as wide (the title
-    /// is the window's, in the toolbar, so the bar does not come between the two); over the area on Connections,
-    /// Messages and Client
+    /// is the window's, in the toolbar, so the bar does not come between the two); at the top of the sections that
+    /// fill the area (Accounts, Connections, Messages, Client), which start under it (fullTop)
     private var barOverForms: [NSLayoutConstraint] = []
     private var barOverArea: [NSLayoutConstraint] = []
-    private var barFloats = false
     private var content: SectionContent?
     private var fullView: FullSectionView?
     var fullSection: FullSectionView? { fullView }
@@ -555,14 +554,16 @@ final class SectionContainerController: NSViewController {
             app.state.observe { [weak self] in self?.refresh() }
         }
         section = info.id
-        let fills = [.connections, .messages, .client].contains(info.id)
+        let fills = [.accounts, .connections, .messages, .client].contains(info.id)
         placeRestartBar(floating: fills)
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil
-        // Connections, Messages and Client fill the section, without the line under the title
+        fullTop = []
+        // Accounts, Connections, Messages and Client fill the section, without the line under the title
         let full: FullSectionView? =
             switch info.id {
+            case .accounts: AccountsView(app: app)
             case .connections: ConnectionsView(app: app)
             case .messages: MessagesView(app: app)
             case .client: ClientView(app: app)
@@ -574,8 +575,11 @@ final class SectionContainerController: NSViewController {
             scroll.isHidden = true
             full.view.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(full.view)
+            // under the restart bar while it shows, never under it: the bar takes its own place (fullTop)
+            fullTop = [full.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)]
+            if let bar = restartBar { fullTop.append(full.view.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8)) }
+            placeFullView()
             NSLayoutConstraint.activate([
-                full.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
                 full.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 full.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 full.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -594,13 +598,12 @@ final class SectionContainerController: NSViewController {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// The restart bar over the area of a section that fills it, or under the description of a settings section
+    /// The restart bar at the top of a section that fills the area, or under the description of a settings section
     private func placeRestartBar(floating: Bool) {
         guard let bar = restartBar else { return }
         NSLayoutConstraint.deactivate(barOverForms + barOverArea)
         if bar.superview === contentStack { contentStack.removeArrangedSubview(bar) }
         bar.removeFromSuperview()
-        barFloats = floating
         if floating {
             view.addSubview(bar)
             barOverArea = [
@@ -630,7 +633,18 @@ final class SectionContainerController: NSViewController {
     func refresh() {
         content?.refresh()
         restartBar?.isHidden = !(app?.state.changed ?? false)
+        placeFullView()
         updateInsets()
+    }
+
+    /// the top of a section that fills the area: under the toolbar, or under the restart bar while it shows
+    private var fullTop: [NSLayoutConstraint] = []
+
+    private func placeFullView() {
+        guard fullTop.count == 2 else { return }
+        let underBar = !(restartBar?.isHidden ?? true)
+        fullTop[0].isActive = !underBar
+        fullTop[1].isActive = underBar
     }
 
     override func viewDidLayout() {
@@ -662,12 +676,11 @@ final class SectionContainerController: NSViewController {
         return nil
     }
 
-    /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it; a
-    /// floating restart bar (Connections, Messages, Client) moves the content down while it shows
+    /// The line under the title starts about 8 points under the title in the toolbar, as System Settings has it (the
+    /// restart bar of a settings section is in the content, under the description)
     private func updateInsets() {
         let toolbar = view.safeAreaInsets.top
-        var top = max(0, toolbar - 14)
-        if let bar = restartBar, barFloats, !bar.isHidden { top = toolbar + bar.fittingSize.height + 20 }
+        let top = max(0, toolbar - 14)
         guard scroll.contentInsets.top != top else { return }
         scroll.contentInsets = NSEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
         scroll.scrollerInsets = NSEdgeInsets(top: toolbar, left: 0, bottom: 0, right: 0)

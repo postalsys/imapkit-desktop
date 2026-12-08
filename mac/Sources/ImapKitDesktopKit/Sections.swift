@@ -47,8 +47,6 @@ final class SectionContent: NSObject {
         switch group.custom {
         case "extensions":
             return extensionsAccessory()
-        case "accounts":
-            return button(Words.add) { [weak self] in self?.editAccount(nil) }
         case "rejected_recipients":
             return button(Words.add) { [weak self] in self?.editRejected(nil) }
         case "oauth_clients":
@@ -87,7 +85,6 @@ final class SectionContent: NSObject {
         switch custom {
         case "client_settings": clientSettingsGroup(form)
         case "extensions": extensionsGroup(form)
-        case "accounts": accountsGroup(form)
         case "quirks": quirksGroup(form)
         case "script": scriptGroup(form)
         case "rejected_recipients": rejectedGroup(form)
@@ -146,178 +143,14 @@ final class SectionContent: NSObject {
 
     private func setItems(_ key: String, _ items: [[String: Any]]) { app.edit(key, items) }
 
-    /// A sheet of fields over the main window: `fields` are (label, key, choices or nil, secret); `primary` is its
-    /// button, enabled while `ready` holds for the values as typed; `check` answers the words of what is wrong, or nil
-    /// to accept
+    /// A sheet of fields over the main window (NSWindow.editSheet) whose values apply once it closed
     private func editSheet(
         title: String, primary: String = "OK", fields: [(String, String, [Choice]?, Bool)], values: [String: Any],
         ready: (([String: Any]) -> Bool)? = nil, check: @escaping ([String: Any]) -> String?, done: @escaping ([String: Any]) -> Void
     ) {
-        guard let window = app.mainWindow.window else { return }
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: primary)
-        alert.addButton(withTitle: Words.cancel)
-        var controls: [(String, NSControl, [Choice]?)] = []
-        let grid = NSGridView(numberOfColumns: 2, rows: 0)
-        grid.rowSpacing = 8
-        grid.columnSpacing = 8
-        for (label, key, choices, secret) in fields {
-            let control: NSControl
-            if let choices {
-                let popup = NSPopUpButton()
-                choices.forEach { popup.addItem(withTitle: $0.label) }
-                popup.selectItem(at: choices.firstIndex { $0.value == values[key] as? String } ?? 0)
-                control = popup
-            } else {
-                let field = secret ? NSSecureTextField() : NSTextField()
-                field.stringValue = values[key].map { "\($0)" } ?? ""
-                field.widthAnchor.constraint(equalToConstant: 240).isActive = true
-                control = field
-            }
-            control.setAccessibilityName(label)
-            grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
-            controls.append((key, control, choices))
-        }
-        grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
-        let error = NSTextField(wrappingLabelWithString: "")
-        error.textColor = .systemRed
-        error.isHidden = true
-        let stack = NSStackView(views: [grid, error])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
-        alert.accessoryView = stack
-        alert.window.initialFirstResponder = controls.first?.1
-        func read() -> [String: Any] {
-            var result = values
-            for (key, control, choices) in controls {
-                if let popup = control as? NSPopUpButton, let choices {
-                    result[key] = choices[popup.indexOfSelectedItem].value
-                } else {
-                    result[key] = (control as? NSTextField)?.stringValue.trimmingCharacters(in: .whitespaces) ?? ""
-                }
-            }
-            return result
-        }
-        // the button follows the typing: off while `ready` says no, and off while the reason a click got shows, until
-        // the values change; the observer goes with the sheet
-        let update = {
-            alert.buttons[0].isEnabled = (ready?(read()) ?? true) && error.isHidden
-        }
-        update()
-        let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
-            guard let field = note.object as? NSTextField else { return }
-            MainActor.assumeIsolated {
-                guard controls.contains(where: { $0.1 === field }) else { return }
-                error.isHidden = true
-                update()
-            }
-        }
-        objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        // the primary button checks the values first and keeps the sheet open with the reason when they do not do
-        alert.buttons[0].onClick {
-            let result = read()
-            if let problem = check(result) {
-                error.stringValue = problem
-                error.isHidden = false
-                update()
-                stack.frame.size = stack.fittingSize
-                alert.layout()
-                return
-            }
-            window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
-            done(result)
-        }
-        alert.beginSheetModal(for: window) { _ in }
-    }
-
-    // MARK: Accounts
-
-    private var accountCounts: [String: [String: Any]] = [:]
-
-    private func accountsGroup(_ form: FormGroupView) {
-        var asked = false
-        listGroup(
-            form, empty: "No test accounts. Add one, clients need it to log in.",
-            signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:], self?.savedUsers.sorted() ?? []] }
-        ) { [weak self] in
-            guard let self else { return [] }
-            if !asked {
-                asked = true
-                self.app.sidecar.send("accounts") { [weak self] reply in
-                    guard let self, case .success(let value) = reply else { return }
-                    for account in value as? [[String: Any]] ?? [] {
-                        if let user = account["user"] as? String { self.accountCounts[user] = account }
-                    }
-                    self.refreshers.forEach { $0() }
-                }
-            }
-            let users = self.items("users")
-            return users.enumerated().map { index, user in
-                let name = user["username"] as? String ?? ""
-                var detail = "Password \(user["password"] as? String ?? "")"
-                if let counts = self.accountCounts[name] {
-                    let messages = counts["messages"] as? Int ?? 0
-                    let sessions = counts["sessions"] as? Int ?? 0
-                    detail += "  \u{00B7}  \(messages) message\(messages == 1 ? "" : "s")  \u{00B7}  \(sessions) session\(sessions == 1 ? "" : "s")"
-                }
-                let edit = self.button(Words.edit) { [weak self] in self?.editAccount(index) }
-                let remove = self.button(Words.remove) { [weak self] in
-                    guard let self else { return }
-                    var users = self.items("users")
-                    users.remove(at: index)
-                    self.setItems("users", users)
-                }
-                remove.isEnabled = users.count > 1
-                // a disabled button shows its tip too, it says why it can not be clicked
-                remove.toolTip = users.count > 1 ? nil : Words.lastAccount
-                edit.setAccessibilityName("\(Words.edit) \(name)")
-                remove.setAccessibilityName("\(Words.remove) \(name)")
-                // the first account gets the mail that names none, said last on its line
-                if index == 0 { detail += "  \u{00B7}  \(Words.defaultAccount)" }
-                // an account only the unsaved settings have comes with the restart
-                if !self.savedUsers.contains(name) { detail += "  \u{00B7}  after the restart" }
-                return self.itemRow(name, detail, buttons: [edit, remove])
-            }
-        }
-    }
-
-    /// The user names of the saved settings, the ones the server runs with
-    private var savedUsers: Set<String> {
-        Set((app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String })
-    }
-
-    private func editAccount(_ index: Int?) {
-        let users = items("users")
-        let current = index.map { users[$0] } ?? [:]
-        let validName = { (values: [String: Any]) -> Bool in
-            let name = values["username"] as? String ?? ""
-            return !name.isEmpty && !name.contains(where: \.isWhitespace)
-        }
-        editSheet(
-            title: index == nil ? "Add test account" : "Edit test account",
-            primary: index == nil ? "Add" : "OK",
-            fields: [("User name", "username", nil, false), ("Password", "password", nil, false)],
-            values: current,
-            ready: validName,
-            check: { values in
-                let name = values["username"] as? String ?? ""
-                if name.isEmpty { return Words.userNameMissing }
-                if !validName(values) { return Words.userNameSpaces }
-                if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) {
-                    return Words.accountExists.replacingOccurrences(of: "{name}", with: name)
-                }
-                if (values["password"] as? String ?? "").isEmpty { return Words.passwordMissing }
-                return nil
-            }
-        ) { [weak self] values in
-            guard let self else { return }
-            var users = self.items("users")
-            let user: [String: Any] = ["username": values["username"] ?? "", "password": values["password"] ?? ""]
-            if let index { users[index] = user } else { users.append(user) }
-            self.setItems("users", users)
+        app.mainWindow.window?.editSheet(title: title, primary: primary, fields: fields, values: values, ready: ready, check: check) { values, finish in
+            finish(nil)
+            done(values)
         }
     }
 
@@ -819,18 +652,12 @@ final class SectionContent: NSObject {
             boxes.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for group in groups {
                 let pending = group["pending"] as? Bool == true
-                // with two or more test accounts, the Account group picks whose user name and password show
-                let accounts = app.overview?["accounts"] as? [String] ?? []
-                let picker =
-                    group["id"] as? String == "account" && accounts.count > 1
-                    ? Self.accountPicker(accounts, shown: app.overview?["account"] as? String) { [weak app] name in app?.overviewAccount = name }
-                    : nil
-                let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil, accessory: picker)
+                let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil, accessory: nil)
                 box.heading.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
                 box.heading.textColor = .secondaryLabelColor
                 if pending { box.descriptionLabel?.textColor = .secondaryLabelColor }
                 for row in group["rows"] as? [[String: Any]] ?? [] {
-                    box.add(Self.clientSettingRow(row))
+                    box.add(Self.clientSettingRow(row) { [weak app] section in app?.mainWindow.select(section) })
                 }
                 boxes.addArrangedSubview(box)
                 box.widthAnchor.constraint(equalTo: boxes.widthAnchor).isActive = true
@@ -838,30 +665,23 @@ final class SectionContent: NSObject {
         }
     }
 
-    /// The Account group's pop-up of the test accounts
-    private static func accountPicker(_ accounts: [String], shown: String?, choose: @escaping (String) -> Void) -> NSPopUpButton {
-        let popup = NSPopUpButton()
-        popup.controlSize = .small
-        popup.addItems(withTitles: accounts)
-        popup.selectItem(withTitle: shown ?? accounts[0])
-        popup.setAccessibilityName("Account")
-        popup.toolTip = "Whose user name and password show and go into Copy all"
-        let target = ClosureTarget.attached(to: popup) { [weak popup] in
-            if let name = popup?.titleOfSelectedItem { choose(name) }
-        }
-        popup.target = target
-        popup.action = #selector(ClosureTarget.run)
-        return popup
-    }
-
-    private static func clientSettingRow(_ row: [String: Any]) -> RowView {
+    /// A row of the client settings: its value with Copy; a note (no value to paste) has none, and one that links a
+    /// section (the Login rows: the accounts are in Accounts) has the link instead
+    private static func clientSettingRow(_ row: [String: Any], open: @escaping (Section) -> Void) -> RowView {
         let label = row["label"] as? String ?? ""
         let value = row["value"] as? String ?? ""
         let text = NSTextField(labelWithString: value)
         text.isSelectable = true
         text.lineBreakMode = .byTruncatingMiddle
         var views: [NSView] = [text]
-        if row["note"] as? Bool != true {
+        if let link = row["link"] as? String, let section = sections.first(where: { $0.name == link }) {
+            let button = NSButton(title: Words.showAccounts, target: nil, action: nil)
+            button.bezelStyle = .push
+            button.controlSize = .small
+            button.toolTip = "Open \(section.title)"
+            button.onClick { open(section.id) }
+            views.append(button)
+        } else if row["note"] as? Bool != true {
             let copyButton = NSButton(title: Words.copy, target: nil, action: nil)
             copyButton.bezelStyle = .push
             copyButton.controlSize = .small
@@ -985,6 +805,101 @@ private final class SheetObserver {
 private var sheetObserverKey: UInt8 = 0
 
 extension NSWindow {
+    /// A sheet of fields over the window: `fields` are (label, key, choices or nil, secret); `primary` is its button,
+    /// enabled while `ready` holds for the values as typed; `check` answers the words of what is wrong, or nil to
+    /// accept; `submit` applies the values and calls its function with nil to close the sheet, or with the words of
+    /// what went wrong (the sidecar's) to keep it open with them
+    func editSheet(
+        title: String, primary: String = "OK", fields: [(String, String, [Choice]?, Bool)], values: [String: Any],
+        ready: (([String: Any]) -> Bool)? = nil, check: @escaping ([String: Any]) -> String?,
+        submit: @escaping ([String: Any], @escaping (String?) -> Void) -> Void
+    ) {
+        let window = self
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: primary)
+        alert.addButton(withTitle: Words.cancel)
+        var controls: [(String, NSControl, [Choice]?)] = []
+        let grid = NSGridView(numberOfColumns: 2, rows: 0)
+        grid.rowSpacing = 8
+        grid.columnSpacing = 8
+        for (label, key, choices, secret) in fields {
+            let control: NSControl
+            if let choices {
+                let popup = NSPopUpButton()
+                choices.forEach { popup.addItem(withTitle: $0.label) }
+                popup.selectItem(at: choices.firstIndex { $0.value == values[key] as? String } ?? 0)
+                control = popup
+            } else {
+                let field = secret ? NSSecureTextField() : NSTextField()
+                field.stringValue = values[key].map { "\($0)" } ?? ""
+                field.widthAnchor.constraint(equalToConstant: 240).isActive = true
+                control = field
+            }
+            control.setAccessibilityName(label)
+            grid.addRow(with: [NSTextField(labelWithString: label + ":"), control])
+            controls.append((key, control, choices))
+        }
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        let error = NSTextField(wrappingLabelWithString: "")
+        error.textColor = .systemRed
+        error.isHidden = true
+        let stack = NSStackView(views: [grid, error])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = controls.first?.1
+        func read() -> [String: Any] {
+            var result = values
+            for (key, control, choices) in controls {
+                if let popup = control as? NSPopUpButton, let choices {
+                    result[key] = choices[popup.indexOfSelectedItem].value
+                } else {
+                    result[key] = (control as? NSTextField)?.stringValue.trimmingCharacters(in: .whitespaces) ?? ""
+                }
+            }
+            return result
+        }
+        // the button follows the typing: off while `ready` says no, and off while the reason a click got shows, until
+        // the values change; the observer goes with the sheet
+        let update = {
+            alert.buttons[0].isEnabled = (ready?(read()) ?? true) && error.isHidden
+        }
+        update()
+        let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
+            guard let field = note.object as? NSTextField else { return }
+            MainActor.assumeIsolated {
+                guard controls.contains(where: { $0.1 === field }) else { return }
+                error.isHidden = true
+                update()
+            }
+        }
+        objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        // the primary button checks the values first and keeps the sheet open with the reason when they do not do
+        func show(_ problem: String) {
+            error.stringValue = problem
+            error.isHidden = false
+            update()
+            stack.frame.size = stack.fittingSize
+            alert.layout()
+        }
+        alert.buttons[0].onClick {
+            let result = read()
+            if let problem = check(result) { return show(problem) }
+            alert.buttons[0].isEnabled = false
+            submit(result) { problem in
+                if let problem {
+                    show(problem)
+                } else {
+                    window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+                }
+            }
+        }
+        alert.beginSheetModal(for: window) { _ in }
+    }
+
     /// Asks for one value in a sheet; `done` gets it trimmed, never empty
     func prompt(title: String, text: String? = nil, label: String, value: String, action: String, width: CGFloat = 260, done: @escaping (String) -> Void) {
         let alert = NSAlert()
