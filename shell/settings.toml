@@ -12,6 +12,8 @@
 #        text       a line of text; with secret, shown as dots until revealed
 #        choice     one of choices, a drop-down
 # enabled_by  the key of a toggle that has to be on for this row to be enabled
+# A [pages.groups.rows.windows], [pages.groups.rows.mac] or [pages.groups.rows.linux] table replaces the title or the
+# description of the row on that platform.
 # Groups whose rows are custom (lists, tables, the extension and quirk switches) are drawn by each shell's section
 # code and only named here, with custom = "<name>".
 
@@ -37,6 +39,10 @@ choices = [
     { value = "127.0.0.1", label = "This computer only" },
     { value = "0.0.0.0", label = "All network interfaces" },
 ]
+
+# the Mac's firewall asks about the app's node when it listens on every interface
+[pages.groups.rows.mac]
+description = "Other computers can connect only when the server listens on all network interfaces. macOS may then ask whether node, the app's server, can accept incoming connections. That question is the system's own, allow it so other computers can connect."
 
 [[pages.groups.rows]]
 key = "imapPort"
