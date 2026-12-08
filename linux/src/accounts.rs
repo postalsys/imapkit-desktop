@@ -868,8 +868,13 @@ fn show_messages(label: &gtk::Label, account: &Account) {
     if let Some(dash) = dash {
         dash.set_visible(account.messages.is_none());
     }
+    // a screen reader reads the cell: the count, or "Not opened yet" for the drawn dash (the tooltip says it too)
     if let Some(cell) = cell {
         cell.set_tooltip_text(account.messages.is_none().then_some(words::NOT_OPENED));
+        let spoken = account
+            .messages
+            .map_or_else(|| words::NOT_OPENED.to_string(), thousands);
+        crate::a11y::name(&cell, &spoken);
     }
 }
 
