@@ -27,7 +27,7 @@ private func row(_ user: String, messages: Int? = nil, sessions: Int = 0, passwo
 
 @Test func theCountSaysHowManyShow() {
     #expect(accountsCountText(shown: 1, total: 1, filtering: false) == "1 account")
-    #expect(accountsCountText(shown: 1000, total: 1000, filtering: false) == Words.accountsCount.replacingOccurrences(of: "{n}", with: 1000.formatted()))
+    #expect(accountsCountText(shown: 1000, total: 1000, filtering: false, locale: Locale(identifier: "en_US")) == "1,000 accounts")
     #expect(accountsCountText(shown: 12, total: 1000, filtering: true).hasPrefix("12 of "))
 }
 

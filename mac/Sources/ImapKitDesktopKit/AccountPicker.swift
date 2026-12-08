@@ -88,10 +88,8 @@ final class AccountPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         all = accounts
         self.chosen = chosen
         search.stringValue = ""
+        width = max(280, button.bounds.width)
         filter()
-        // a short list needs no tall popover
-        let rows = CGFloat(min(max(accounts.count, 1), 12))
-        popover.contentSize = NSSize(width: max(280, button.bounds.width), height: 10 + 22 + 8 + rows * (table.rowHeight + table.intercellSpacing.height) + 10)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
         popover.contentViewController?.view.window?.makeFirstResponder(search)
     }
@@ -102,7 +100,18 @@ final class AccountPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     func filter() {
         shown = accountsMatching(all, search.stringValue) { $0 }
         table.reloadData()
+        fit()
         select(shown.firstIndex { $0 == chosen } ?? 0)
+    }
+
+    private var width: CGFloat = 280
+
+    /// As high as the accounts that show, up to 12 rows (more scroll), at least one row's height
+    private func fit() {
+        let rows = CGFloat(min(max(shown.count, 1), 12))
+        let height = (10 + search.intrinsicContentSize.height + 8 + rows * (table.rowHeight + table.intercellSpacing.height) + 8).rounded(.up)
+        let size = NSSize(width: width, height: height)
+        if popover.contentSize != size { popover.contentSize = size }
     }
 
     private func select(_ row: Int) {

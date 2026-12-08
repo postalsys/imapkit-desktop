@@ -134,8 +134,12 @@ struct AccountSort: Equatable {
 }
 
 /// The words of the count over the table: "1,000 accounts", "12 of 1,000 accounts" while a search keeps some
-func accountsCountText(shown: Int, total: Int, filtering: Bool) -> String {
-    let format = { (number: Int) in number.formatted(.number.grouping(.automatic)) }
+func accountsCountText(shown: Int, total: Int, filtering: Bool, locale: Locale = .current) -> String {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.usesGroupingSeparator = true
+    formatter.locale = locale
+    let format = { (number: Int) in formatter.string(from: NSNumber(value: number)) ?? String(number) }
     if filtering { return Words.accountsFiltered.replacingOccurrences(of: "{shown}", with: format(shown)).replacingOccurrences(of: "{n}", with: format(total)) }
     return total == 1 ? Words.accountsCountOne : Words.accountsCount.replacingOccurrences(of: "{n}", with: format(total))
 }
@@ -168,6 +172,8 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
     /// the rows that show: the store's, kept by the search, in the order of the sort
     private(set) var shown: [AccountRow] = []
     private(set) var sort = AccountSort()
+    /// the locale of the count's numbers: the user's (the UI test pins one, so its pictures do not change)
+    static var locale = Locale.current
     /// the store's rows in the order of the sort, made again when the list or the sort changes (not per keystroke)
     private var sorted: [AccountRow] = []
     /// the search, trimmed
@@ -324,7 +330,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
 
     private func showCount() {
         guard statusTask == nil else { return }
-        countLabel.stringValue = accountsCountText(shown: shown.count, total: store.rows.count, filtering: !filter.isEmpty)
+        countLabel.stringValue = accountsCountText(shown: shown.count, total: store.rows.count, filtering: !filter.isEmpty, locale: Self.locale)
     }
 
     /// What a change did ("Added 98 accounts, …"), over the table for a moment, then the count again

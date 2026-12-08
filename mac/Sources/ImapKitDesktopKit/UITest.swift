@@ -265,6 +265,8 @@ final class UITest {
     /// sort by sessions, a selection of several, Add through its sheet, the removal that asks first, the searchable
     /// account picker of Messages and the restart bar taking its own place (never over the content)
     func accounts(_ window: NSWindow) async {
+        // the count's numbers in one locale, so the pictures do not depend on the Mac's
+        AccountsView.locale = Locale(identifier: "en_US")
         app.mainWindow.select(.accounts)
         guard let view = app.mainWindow.fullSection as? AccountsView else { return check(false, "Accounts fills the section") }
         await wait("Accounts lists testuser") { view.shown.contains { $0.user == "testuser" } }
@@ -371,7 +373,7 @@ final class UITest {
         views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.addSeveralAction }?.performClick(nil)
         await wait("Add several adds a thousand accounts", timeout: 60) { window.attachedSheet == nil && view.shown.count == 1002 }
         await wait("the count says so") {
-            view.countLabel.stringValue == accountsCountText(shown: 1002, total: 1002, filtering: false) || view.countLabel.stringValue.hasPrefix("Added")
+            view.countLabel.stringValue == "1,002 accounts" || view.countLabel.stringValue.hasPrefix("Added")
         }
     }
 
@@ -388,7 +390,7 @@ final class UITest {
         let expected = app.accounts.rows.filter { $0.user.localizedCaseInsensitiveContains("user07") }.count
         check(view.shown.count == expected && expected > 0, "the search keeps the matching accounts (\(expected))")
         check(took < 0.1, "a search keystroke updates the table in under 100 ms (\(Int(took * 1000)) ms)")
-        check(view.countLabel.stringValue == accountsCountText(shown: expected, total: 1002, filtering: true), "the count says \(view.countLabel.stringValue)")
+        check(view.countLabel.stringValue == "\(expected) of 1,002 accounts", "the count says \(view.countLabel.stringValue)")
         await shot(window, "mac-light-accounts-filtered")
         view.search("")
         check(view.shown.prefix(3).map(\.user) == ["alice@example.com", "testuser", "user0001@example.com"], "names sort in natural order")
@@ -488,6 +490,8 @@ final class UITest {
         picker.search.stringValue = "user012"
         picker.filter()
         check(picker.shown.count == 10, "typing finds the accounts (\(picker.shown.count))")
+        await pause(0.2)
+        check(picker.popover.contentSize.height < 400, "the popover fits the ten accounts it shows (\(Int(picker.popover.contentSize.height)))")
         await pause(0.3)
         await shot(window, "mac-\(look)-messages-accounts")
         picker.choose(0)
