@@ -4,6 +4,7 @@
 // itself (node on the PATH, sidecar/ with its npm packages).
 import Foundation
 import Testing
+
 @testable import ImapKitDesktopKit
 
 private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -156,7 +156,10 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         arranged = key
         placing = true
         for split in [outer, inner] {
-            split.arrangedSubviews.filter { $0 !== inner }.forEach { split.removeArrangedSubview($0); $0.removeFromSuperview() }
+            split.arrangedSubviews.filter { $0 !== inner }.forEach {
+                split.removeArrangedSubview($0)
+                $0.removeFromSuperview()
+            }
         }
         if foldersInPane {
             // the picker's popover holds the folders by constraints; the split sets their frame
@@ -222,8 +225,9 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         } else {
             // an even split the first time; the reading pane keeps at least 240 points
             let list = (inner.bounds.height * M.bottomListPercent / 100).rounded()
-            inner.setPosition(remembered(Self.listHeightKey, list, Self.bottomListMin, max(Self.bottomListMin, inner.bounds.height - M.bottomReaderMin)),
-                              ofDividerAt: 0)
+            inner.setPosition(
+                remembered(Self.listHeightKey, list, Self.bottomListMin, max(Self.bottomListMin, inner.bounds.height - M.bottomReaderMin)),
+                ofDividerAt: 0)
         }
     }
 
@@ -232,7 +236,8 @@ final class MessagesLayout: NSObject, NSSplitViewDelegate {
         // only a drag of the divider by the user; the split's own resizing (a window resize, a pane that comes or
         // goes) moves dividers too and is not a choice to remember
         guard !placing, notification.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged,
-              let split = notification.object as? NSSplitView, let first = split.arrangedSubviews.first else { return }
+            let split = notification.object as? NSSplitView, let first = split.arrangedSubviews.first
+        else { return }
         if split === outer, foldersInPane {
             UserDefaults.standard.set(Double(first.frame.width), forKey: Self.foldersKey)
         } else if split === inner, split.arrangedSubviews.count == 2, first === listPane {

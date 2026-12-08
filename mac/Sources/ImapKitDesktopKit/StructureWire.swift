@@ -53,7 +53,8 @@ final class WireRuler: NSRulerView {
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let wire, let document = wire.document, let textView = clientView as? NSTextView, let layout = textView.layoutManager,
-              let container = textView.textContainer, let owner = wire.owner, let structure = owner.document else { return }
+            let container = textView.textContainer, let owner = wire.owner, let structure = owner.document
+        else { return }
         StructurePalette.background.setFill()
         bounds.fill()
         let origin = convert(NSPoint.zero, from: textView).y + textView.textContainerOrigin.y
@@ -90,10 +91,15 @@ final class WireRuler: NSRulerView {
             if let icon = StructurePalette.problemImage(node.problems) {
                 icon.draw(in: NSRect(x: numberWidth + 8, y: rect.minY + (firstHeight - 14) / 2, width: 14, height: 14).integral)
             }
-            if node.canFold, let arrow = StructurePalette.symbolImage(owner.folded.contains(index) ? "chevron.right" : "chevron.down", pointSize: 8, weight: .bold,
-                                                                      color: .secondaryLabelColor, key: "wire") {
+            if node.canFold,
+                let arrow = StructurePalette.symbolImage(
+                    owner.folded.contains(index) ? "chevron.right" : "chevron.down", pointSize: 8, weight: .bold,
+                    color: .secondaryLabelColor, key: "wire")
+            {
                 let size = arrow.size
-                arrow.draw(in: NSRect(x: ruleThickness - 12 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height).integral)
+                arrow.draw(
+                    in: NSRect(x: ruleThickness - 12 - size.width / 2, y: rect.minY + (firstHeight - size.height) / 2, width: size.width, height: size.height)
+                        .integral)
             }
         }
     }
@@ -102,7 +108,8 @@ final class WireRuler: NSRulerView {
     /// bracket's line, as laid out (wrapped lines included)
     func span(of index: Int) -> NSRect? {
         guard let document = wire?.document, let brackets = document.brackets[index], let textView = clientView as? NSTextView,
-              let layout = textView.layoutManager else { return nil }
+            let layout = textView.layoutManager
+        else { return nil }
         let origin = convert(NSPoint.zero, from: textView).y + textView.textContainerOrigin.y
         let length = (document.text as NSString).length
         guard brackets.close < length else { return nil }
@@ -114,7 +121,8 @@ final class WireRuler: NSRulerView {
     /// A click on a part's line in the gutter folds it (on its arrow) or selects it
     override func mouseDown(with event: NSEvent) {
         guard let wire, let document = wire.document, let textView = clientView as? NSTextView, let layout = textView.layoutManager,
-              let container = textView.textContainer else { return }
+            let container = textView.textContainer
+        else { return }
         let point = convert(event.locationInWindow, from: nil)
         let inText = NSPoint(x: 0, y: textView.convert(point, from: self).y - textView.textContainerOrigin.y)
         let glyph = layout.glyphIndex(for: inText, in: container)

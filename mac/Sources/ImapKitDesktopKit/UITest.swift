@@ -82,8 +82,9 @@ final class UITest {
         // the picture can take in a child window of a control (a search field's) beyond the window: cut to the window
         let scale = window.backingScaleFactor
         if let image = NSImage(contentsOf: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-           image.width > Int(window.frame.width * scale) || image.height > Int(window.frame.height * scale),
-           let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: window.frame.width * scale, height: window.frame.height * scale)) {
+            image.width > Int(window.frame.width * scale) || image.height > Int(window.frame.height * scale),
+            let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: window.frame.width * scale, height: window.frame.height * scale))
+        {
             try? NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])?.write(to: file)
         }
     }
@@ -104,7 +105,9 @@ final class UITest {
     /// The controls under `root` in the accessibility tree that VoiceOver could only call by their kind: buttons,
     /// fields, switches, check boxes and pop-ups without a label, a title or a title element
     func unnamedControls(_ root: Any) -> [String] {
-        let roles: Set<NSAccessibility.Role> = [.button, .checkBox, .popUpButton, .menuButton, .textField, .textArea, .comboBox, .slider, .radioButton, .incrementor]
+        let roles: Set<NSAccessibility.Role> = [
+            .button, .checkBox, .popUpButton, .menuButton, .textField, .textArea, .comboBox, .slider, .radioButton, .incrementor,
+        ]
         var found: [String] = []
         var seen = Set<ObjectIdentifier>()
         func walk(_ element: Any, _ depth: Int) {
@@ -113,8 +116,11 @@ final class UITest {
             // the parts of a scroll bar are the system's, VoiceOver names them itself
             if item.accessibilityRole() == .scrollBar { return }
             if item.isAccessibilityElement(), let role = item.accessibilityRole(), roles.contains(role) {
-                let named = [item.accessibilityLabel(), item.accessibilityTitle(), (item.accessibilityTitleUIElement() as? NSAccessibilityProtocol)?.accessibilityValue() as? String]
-                    .contains { !($0 ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+                let named = [
+                    item.accessibilityLabel(), item.accessibilityTitle(),
+                    (item.accessibilityTitleUIElement() as? NSAccessibilityProtocol)?.accessibilityValue() as? String,
+                ]
+                .contains { !($0 ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
                 if !named {
                     found.append("\(role.rawValue) \(Swift.type(of: item)) \((item as? NSView).map { "\($0.frame)" } ?? "")")
                 }
@@ -189,7 +195,8 @@ final class UITest {
         let port = app.state.status["imapPort"] as? Int ?? 0
         check(text(in: window.contentView!).contains(String(port)), "the client settings show the IMAP port")
         let headings = text(in: window.contentView!)
-        check(headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
+        check(
+            headings.firstIndex(of: "Email client settings") ?? .max < headings.firstIndex(of: "Listening") ?? -1, "the client settings come before Listening")
         check(!headings.contains("Status"), "Overview has no Status group")
         let copies = views(NSButton.self, in: window.contentView!).compactMap { $0.accessibilityLabel() }
         check(copies.contains("\(Words.copy) User name") && !copies.contains("\(Words.copy) Login"), "the Login note has no Copy")
@@ -254,10 +261,12 @@ final class UITest {
         ok?.performClick(nil)
         await wait("OK adds the account to the draft") { (app.state.value("users") as? [[String: Any]])?.count == 2 && window.attachedSheet == nil }
         await wait("the list shows it") { text(in: window.contentView!).contains("alice@example.com") }
-        check(text(in: window.contentView!).contains { $0.hasPrefix("Password secret") && $0.hasSuffix("after the restart") },
-              "the new account comes with the restart")
-        check(!text(in: window.contentView!).contains { $0.hasPrefix("Password testpass") && $0.hasSuffix("after the restart") },
-              "a saved account says nothing of the restart")
+        check(
+            text(in: window.contentView!).contains { $0.hasPrefix("Password secret") && $0.hasSuffix("after the restart") },
+            "the new account comes with the restart")
+        check(
+            !text(in: window.contentView!).contains { $0.hasPrefix("Password testpass") && $0.hasSuffix("after the restart") },
+            "a saved account says nothing of the restart")
         await shot(window, "mac-light-accounts-changed")
         // with two accounts the Overview's Account group picks whose user name and password show
         app.mainWindow.select(.overview)
@@ -265,7 +274,9 @@ final class UITest {
         if let picker = accountPicker(window) {
             picker.selectItem(withTitle: "alice@example.com")
             if let action = picker.action { NSApp.sendAction(action, to: picker.target, from: picker) }
-            await wait("the picker shows alice's user name") { text(in: window.contentView!).contains("alice@example.com") && app.overviewAccount == "alice@example.com" }
+            await wait("the picker shows alice's user name") {
+                text(in: window.contentView!).contains("alice@example.com") && app.overviewAccount == "alice@example.com"
+            }
             await shot(window, "mac-light-overview-accounts")
         }
         app.discardChanges()
@@ -379,7 +390,8 @@ final class UITest {
         ].joined(separator: "\r\n")
         let auth = Data("\0testuser\0testpass".utf8).base64EncodedString()
         // lowercase, so openssl never reads a line as one of its own commands
-        let commands = ["ehlo test.example.com"] + (login ? ["auth plain \(auth)"] : []) + ["mail from:<sender@example.com>"]
+        let commands =
+            ["ehlo test.example.com"] + (login ? ["auth plain \(auth)"] : []) + ["mail from:<sender@example.com>"]
             + recipients.map { "rcpt to:<\($0)>" } + ["data", message, "quit"]
         // openssl answers the greeting and the STARTTLS itself and shows neither; nc shows the greeting
         var expected = login ? 0 : 1
@@ -440,7 +452,8 @@ final class UITest {
         await shot(window, "mac-light-messages-reading")
 
         let remote = "Remote pictures"
-        await deliver(subject: remote, html: "<p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" height=\"64\"></p>")
+        await deliver(
+            subject: remote, html: "<p>A picture from the internet:</p><p><img src=\"https://example.com/x.png\" alt=\"x\" width=\"64\" height=\"64\"></p>")
         await wait("mail from SMTP shows in the list") { row(remote) != nil }
         await open(remote)
         check(!view.reader.remoteBar.isHidden, "the bar says pictures from the internet are blocked")
@@ -463,8 +476,9 @@ final class UITest {
             view.reader.emptyLabel.stringValue == "\(view.rows.count) messages selected" && !view.reader.emptyLabel.isHidden
         }
         let multi = ["read", "flag", "move", "delete"].compactMap { view.actionButtons[$0] }
-        check(multi.count == 4 && multi.allSatisfy { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor },
-              "read, flag, move and delete stay available for several messages")
+        check(
+            multi.count == 4 && multi.allSatisfy { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor },
+            "read, flag, move and delete stay available for several messages")
         check(view.reader.modeSwitcher.isHiddenOrHasHiddenAncestor, "the switcher is for one open message")
         await shot(window, "mac-light-messages-multi")
 
@@ -513,8 +527,9 @@ final class UITest {
             view.reader.mode == .structure && !structure.view.isHidden && structure.outline.table.numberOfRows > 0
         }
         check(structure.document?.nodes.contains { $0.type == "text/html" } == true, "the parts list the HTML part")
-        check(views(NSButton.self, in: structure.view).contains { $0.accessibilityLabel() == Words.copyBodystructure && !$0.isHidden },
-              "Copy BODYSTRUCTURE is in the editor's bar")
+        check(
+            views(NSButton.self, in: structure.view).contains { $0.accessibilityLabel() == Words.copyBodystructure && !$0.isHidden },
+            "Copy BODYSTRUCTURE is in the editor's bar")
         await shot(window, "mac-light-messages-structure")
         structure.setMode(.headers)
         await wait("Headers lists the header fields") { text(in: structure.view).contains("Subject") }
@@ -579,12 +594,14 @@ final class UITest {
         check(abs(view.reader.headerGap - 16) < 1, "the header keeps 16 points under its last line in focus mode")
         // the keys are the message's, not the sidebar's: Up and Down step through the list
         let responder = window.firstResponder as? NSView
-        check(responder?.isDescendant(of: app.mainWindow.sidebar.view) != true && responder?.isDescendant(of: view.reader.view) == true,
-              "focus mode gives the keys to the reading pane")
+        check(
+            responder?.isDescendant(of: app.mainWindow.sidebar.view) != true && responder?.isDescendant(of: view.reader.view) == true,
+            "focus mode gives the keys to the reading pane")
         func press(_ keyCode: UInt16) {
-            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                         windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
-                                         isARepeat: false, keyCode: keyCode)!
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: keyCode)!
             NSApp.sendEvent(event)
         }
         let focused = view.selectedUids.first
@@ -597,8 +614,9 @@ final class UITest {
         check(app.mainWindow.selectedSection == .messages, "the arrow keys leave the section as it is")
         let step = { (label: String) in self.views(NSButton.self, in: view.reader.view).first { $0.accessibilityLabel() == label }?.isEnabled }
         let index = view.selectedUids.first.flatMap { uid in view.rows.firstIndex { $0.uid == uid } } ?? -1
-        check(step("Previous message") == (index > 0) && step("Next message") == (index < view.rows.count - 1),
-              "focus mode steps only within the list (\(index + 1) of \(view.rows.count))")
+        check(
+            step("Previous message") == (index > 0) && step("Next message") == (index < view.rows.count - 1),
+            "focus mode steps only within the list (\(index + 1) of \(view.rows.count))")
         await shot(window, "mac-light-messages-focus")
         press(53)
         await wait("Esc leaves focus mode") { !view.layout.focus }
@@ -606,7 +624,9 @@ final class UITest {
 
         // the reading pane under the list
         app.setPreferences(["readingPane": "bottom"])
-        await wait("Reading pane Bottom puts it under the list") { view.layout.readingPane == .bottom && view.reader.view.frame.minY != view.table.enclosingScrollView!.frame.minY }
+        await wait("Reading pane Bottom puts it under the list") {
+            view.layout.readingPane == .bottom && view.reader.view.frame.minY != view.table.enclosingScrollView!.frame.minY
+        }
         await shot(window, "mac-light-messages-bottom")
         app.setPreferences(["readingPane": "right"])
         await wait("Reading pane Right puts it back") { view.layout.readingPane == .right }
@@ -615,7 +635,9 @@ final class UITest {
         window.setContentSize(NSSize(width: 1440, height: 900))
         await wait("a wide window shows three panes") { view.layout.tier == .wide && view.layout.foldersInPane && view.picker.isHidden }
         let foldersWidth = view.folders.enclosingScrollView?.superview?.frame.width ?? 0
-        check(abs(foldersWidth - MessagesLayoutMetrics.foldersWidth) < 12, "the folders are \(Int(MessagesLayoutMetrics.foldersWidth)) points wide the first time (\(Int(foldersWidth)))")
+        check(
+            abs(foldersWidth - MessagesLayoutMetrics.foldersWidth) < 12,
+            "the folders are \(Int(MessagesLayoutMetrics.foldersWidth)) points wide the first time (\(Int(foldersWidth)))")
         await shot(window, "mac-light-messages-wide")
         // narrow: the sidebar folds away, the folders are in the picker
         window.setContentSize(NSSize(width: 760, height: 600))
@@ -640,8 +662,10 @@ final class UITest {
             view.table.selectRowIndexes([index], byExtendingSelection: false)
         }
         view.table.window?.makeFirstResponder(view.table)
-        view.table.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-                                                  context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        view.table.keyDown(
+            with: NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
         await wait("Return opens the message with a way back") {
             view.layout.narrowReader && view.reader.view.isDescendant(of: view.view) && view.reader.backButton.title.hasPrefix("\u{2039}")
         }
@@ -671,7 +695,9 @@ final class UITest {
         }
         await shot(window, "mac-light-wide")
         app.mainWindow.select(.connections)
-        await wait("Connections fills the wide window") { (app.mainWindow.fullSection?.view.frame.width ?? 0) >= 1600 - app.mainWindow.sidebar.view.frame.width - 40 }
+        await wait("Connections fills the wide window") {
+            (app.mainWindow.fullSection?.view.frame.width ?? 0) >= 1600 - app.mainWindow.sidebar.view.frame.width - 40
+        }
         app.mainWindow.select(.overview)
 
         let toggle = window.toolbar?.items.first { $0.itemIdentifier == .toggleSidebar }
@@ -708,8 +734,9 @@ final class UITest {
             // F6 skips the hidden sidebar
             app.mainWindow.toggleFocus()
             app.mainWindow.toggleFocus()
-            check((window.firstResponder as? NSView)?.isDescendant(of: app.mainWindow.sidebar.view) != true && window.firstResponder is NSView,
-                  "F6 skips the hidden sidebar")
+            check(
+                (window.firstResponder as? NSView)?.isDescendant(of: app.mainWindow.sidebar.view) != true && window.firstResponder is NSView,
+                "F6 skips the hidden sidebar")
             click(toggle)
             await wait("the sidebar shows again") { app.mainWindow.sidebarShown && !app.mainWindow.sidebar.view.isHiddenOrHasHiddenAncestor }
         }
@@ -721,8 +748,11 @@ final class UITest {
         let arrows: [UInt16: Int] = [123: NSLeftArrowFunctionKey, 124: NSRightArrowFunctionKey, 125: NSDownArrowFunctionKey, 126: NSUpArrowFunctionKey]
         let characters = arrows[keyCode].flatMap(UnicodeScalar.init).map { String(Character($0)) } ?? characters
         let flags = arrows[keyCode] == nil ? modifiers : modifiers.union([.function, .numericPad])
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                           characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode) else { return }
+        guard
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+        else { return }
         if modifiers.contains(.command) {
             _ = (responder as? NSView)?.window?.contentView?.performKeyEquivalent(with: event)
         } else {
@@ -771,8 +801,9 @@ final class UITest {
         guard let logo = node("1.2.2"), let html = node("1.2.1"), let related = node("1.2") else { return check(false, "the parts of the invoice") }
         structure.select(logo)
         let logoRow = structure.outline.rows.firstIndex(of: .part(logo)) ?? -1
-        check(structure.outline.table.view(atColumn: 0, row: logoRow, makeIfNecessary: true)?.accessibilityLabel()
-              == "1.2.2, image/png, inline, logo.png, 96 bytes, base64", "VoiceOver reads the row as number, type, disposition, name, size, encoding")
+        check(
+            structure.outline.table.view(atColumn: 0, row: logoRow, makeIfNecessary: true)?.accessibilityLabel()
+                == "1.2.2, image/png, inline, logo.png, 96 bytes, base64", "VoiceOver reads the row as number, type, disposition, name, size, encoding")
         check(view.reader.markedAttachment == "logo.png", "the inline image's button is marked in Message")
         structure.closeInspector()
         await wait("a closed inspector gives its place to the parts") {
@@ -781,7 +812,9 @@ final class UITest {
         await shot(window, "mac-light-structure-outline")
         window.makeFirstResponder(structure.outline.table)
         press(36, "\r", to: structure.outline.table, in: window)
-        await wait("Return opens the inspector with the decoded picture") { !inspector.view.isHidden && inspector.kind == "image" && inspector.imageView.image != nil }
+        await wait("Return opens the inspector with the decoded picture") {
+            !inspector.view.isHidden && inspector.kind == "image" && inspector.imageView.image != nil
+        }
         check(inspector.info.stringValue.contains("1 \u{00D7} 1 px"), "the inspector says the picture's size")
         await shot(window, "mac-light-structure-inspector")
         inspector.rawDecoded.selectedSegment = 0
@@ -837,8 +870,10 @@ final class UITest {
             if let pixel, let accent {
                 near = pixel.saturationComponent > 0.4 && abs(pixel.hueComponent - accent.hueComponent) < 0.06
             }
-            check(span.height > 20 && near, "the selected part's lines have the accent bar in the gutter"
-                  + (span.height > 20 && near ? "" : ": span \(span), pixel \(String(describing: pixel)), accent \(String(describing: accent))"))
+            check(
+                span.height > 20 && near,
+                "the selected part's lines have the accent bar in the gutter"
+                    + (span.height > 20 && near ? "" : ": span \(span), pixel \(String(describing: pixel)), accent \(String(describing: accent))"))
         } else {
             check(false, "the selected part has a span in the gutter")
         }
@@ -847,10 +882,12 @@ final class UITest {
         // selects the folded part, and the inspector follows it
         structure.select(logo)
         structure.setFolded(related, true)
-        check(structure.selected == related && structure.inspector.title.stringValue.hasPrefix("1.2 "),
-              "a fold that hides the selected part selects the folded part, the inspector follows")
-        check(structure.wire.textView.string.contains("\"RELATED\"") && !structure.wire.textView.string.contains("\"HTML\""),
-              "Wire shows a folded part's opening and closing lines only")
+        check(
+            structure.selected == related && structure.inspector.title.stringValue.hasPrefix("1.2 "),
+            "a fold that hides the selected part selects the folded part, the inspector follows")
+        check(
+            structure.wire.textView.string.contains("\"RELATED\"") && !structure.wire.textView.string.contains("\"HTML\""),
+            "Wire shows a folded part's opening and closing lines only")
         await pause(0.3)
         await shot(window, "mac-light-structure-wire-folded")
         structure.setFolded(related, false)
@@ -937,8 +974,10 @@ final class UITest {
         window.layoutIfNeeded()
         let clipped = (0..<table.numberOfRows).compactMap { row -> String? in
             guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? StructureRowCell,
-                  cell.neededHeight > min(cell.bounds.height, table.rect(ofRow: row).height) + 0.5 else { return nil }
-            return "row \(row): \(cell.bounds.width) x \(cell.bounds.height) (row \(table.rect(ofRow: row).height)), needs \(cell.neededHeight), metrics width \(structure.outline.metrics.width), column \(table.tableColumns[0].width), table \(table.frame.width), clip \(table.enclosingScrollView?.contentView.bounds.width ?? 0)"
+                cell.neededHeight > min(cell.bounds.height, table.rect(ofRow: row).height) + 0.5
+            else { return nil }
+            return
+                "row \(row): \(cell.bounds.width) x \(cell.bounds.height) (row \(table.rect(ofRow: row).height)), needs \(cell.neededHeight), metrics width \(structure.outline.metrics.width), column \(table.tableColumns[0].width), table \(table.frame.width), clip \(table.enclosingScrollView?.contentView.bounds.width ?? 0)"
         }
         check(clipped.isEmpty, "every row's details fit inside the row in the narrow layout" + (clipped.isEmpty ? "" : ": " + clipped.joined(separator: "; ")))
         await pause(0.3)
@@ -959,8 +998,9 @@ final class UITest {
         check(sections.count == 11, "the sidebar lists 11 sections")
         await wait("the server runs with the saved settings") { app.state.server == .running }
         check(text(in: app.mainWindow.sidebar.status).contains(Words.stateRunning), "the sidebar says Running")
-        check(app.mainWindow.sidebar.status.accessibilityLabel() == "Server, \(Words.stateRunning), \(app.state.detail)" && app.state.detail.hasPrefix("IMAP "),
-              "VoiceOver reads the status as Server, Running, IMAP address")
+        check(
+            app.mainWindow.sidebar.status.accessibilityLabel() == "Server, \(Words.stateRunning), \(app.state.detail)" && app.state.detail.hasPrefix("IMAP "),
+            "VoiceOver reads the status as Server, Running, IMAP address")
 
         await overview(window)
         await extensions(window)
@@ -1045,8 +1085,9 @@ final class UITest {
 func freePort() -> Int {
     let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
     defer { close(socket) }
-    var address = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET), sin_port: 0,
-                              sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+    var address = sockaddr_in(
+        sin_len: UInt8(MemoryLayout<sockaddr_in>.size), sin_family: sa_family_t(AF_INET), sin_port: 0,
+        sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
     var length = socklen_t(MemoryLayout<sockaddr_in>.size)
     _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length) } }
     _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socket, $0, &length) } }

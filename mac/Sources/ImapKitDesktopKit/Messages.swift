@@ -36,7 +36,8 @@ final class MessageTable: NSTableView {
 
 @MainActor
 final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate,
-    NSMenuDelegate {
+    NSMenuDelegate
+{
     let view = NSView()
     private unowned let app: AppController
 
@@ -108,8 +109,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         observation = app.state.observe { [weak self] in
             guard let self else { return }
             self.reader.setAppearance(messagesAsSent: self.app.state.messagesAsSent)
-            self.layout.set(readingPane: ReadingPane(rawValue: self.app.state.preferences["readingPane"] as? String ?? "") ?? .right,
-                            showFolders: self.app.state.preferences["showFolders"] as? Bool ?? true)
+            self.layout.set(
+                readingPane: ReadingPane(rawValue: self.app.state.preferences["readingPane"] as? String ?? "") ?? .right,
+                showFolders: self.app.state.preferences["showFolders"] as? Bool ?? true)
             // the test accounts changed in the settings: the pop-up follows
             let names = (self.app.state.config["users"] as? [[String: Any]] ?? []).compactMap { $0["username"] as? String }
             if users != names {
@@ -197,8 +199,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let index = selectedUids.first.flatMap { uid in rows.firstIndex { $0.uid == uid } }
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader) ? "\u{2039} \(folder)" : nil
         let place = layout.focus ? index.map { "\($0 + 1) of \(rows.count)" } : nil
-        reader.setNavigation(back: back, position: place, focus: layout.focus,
-                             canStep: (up: (index ?? 0) > 0, down: index.map { $0 < rows.count - 1 } ?? false))
+        reader.setNavigation(
+            back: back, position: place, focus: layout.focus,
+            canStep: (up: (index ?? 0) > 0, down: index.map { $0 < rows.count - 1 } ?? false))
     }
 
     /// The folders in a popover under the picker, the account pop-up, the tree and the Outbox as in the pane
@@ -236,7 +239,6 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             pickerPopover.contentSize = NSSize(width: 260, height: height)
         }
     }
-
 
     /// Focus on message: the reading pane over the whole section, or back to the panes
     func toggleFocus() {
@@ -289,16 +291,23 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
         let back = layout.focus || (layout.tier == .narrow && layout.narrowReader)
         // Escape in the Structure filter closes the filter first
-        if back, (modifiers.isEmpty && event.keyCode == 53 && !reader.structure.filterActive)
-            || (modifiers == [.command] && event.charactersIgnoringModifiers == "[") {
+        if back,
+            (modifiers.isEmpty && event.keyCode == 53 && !reader.structure.filterActive)
+                || (modifiers == [.command] && event.charactersIgnoringModifiers == "[")
+        {
             goBack()
             return true
         }
         if layout.focus, modifiers.isEmpty || modifiers == [.function] || modifiers == [.numericPad],
-           !(view.window?.firstResponder is NSTextView), !reader.structure.hasKeys {
+            !(view.window?.firstResponder is NSTextView), !reader.structure.hasKeys
+        {
             switch event.keyCode {
-            case 126: step(-1); return true
-            case 125: step(1); return true
+            case 126:
+                step(-1)
+                return true
+            case 125:
+                step(1)
+                return true
             default: break
             }
         }
@@ -548,7 +557,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             guard let self, case .success(let value) = reply else { return }
             let list = value as? [[String: Any]] ?? []
             self.accounts = list.compactMap { $0["user"] as? String }
-            self.accountInfo = Dictionary(list.compactMap { account in (account["user"] as? String).map { ($0, account) } }, uniquingKeysWith: { first, _ in first })
+            self.accountInfo = Dictionary(
+                list.compactMap { account in (account["user"] as? String).map { ($0, account) } }, uniquingKeysWith: { first, _ in first })
             self.accountPopup.removeAllItems()
             self.accountPopup.addItems(withTitles: self.accounts)
             // the account chosen earlier stays while it exists, else the first one, which gets unaddressed mail
@@ -793,7 +803,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     func newFolder(parent: MailboxInfo?) {
-        view.window?.prompt(title: parent.map { "New folder in \u{201C}\($0.name)\u{201D}" } ?? "New folder", label: "Name", value: "", action: "Create") { [weak self] name in
+        view.window?.prompt(title: parent.map { "New folder in \u{201C}\($0.name)\u{201D}" } ?? "New folder", label: "Name", value: "", action: "Create") {
+            [weak self] name in
             guard let self else { return }
             var params: [String: Any] = ["name": name]
             if let parent { params["parent"] = parent.path } else { params["parent"] = NSNull() }
@@ -815,8 +826,10 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     }
 
     private func deleteFolder(_ mailbox: MailboxInfo) {
-        view.window?.confirm(title: Words.deleteFolderTitle.replacingOccurrences(of: "{name}", with: mailbox.name), text: Words.deleteFolderText,
-                             action: Words.deleteAction) { [weak self] in
+        view.window?.confirm(
+            title: Words.deleteFolderTitle.replacingOccurrences(of: "{name}", with: mailbox.name), text: Words.deleteFolderText,
+            action: Words.deleteAction
+        ) { [weak self] in
             self?.call("deleteMailbox", ["path": mailbox.path])
         }
     }
@@ -948,7 +961,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         return urls.filter { $0.pathExtension.lowercased() == "eml" }
     }
 
-    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+    func tableView(
+        _ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation
+    ) -> NSDragOperation {
         guard !emlFiles(info).isEmpty else { return [] }
         tableView.setDropRow(-1, dropOperation: .on)
         return .copy
@@ -1004,7 +1019,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     func deleteSelected() {
         let uids = selectedUids
         guard !uids.isEmpty else { return }
-        let next = (table.selectedRowIndexes.last.map { $0 + 1 }).flatMap { $0 < rows.count ? rows[$0].uid : nil }
+        let next =
+            (table.selectedRowIndexes.last.map { $0 + 1 }).flatMap { $0 < rows.count ? rows[$0].uid : nil }
             ?? table.selectedRowIndexes.first.flatMap { $0 > 0 ? rows[$0 - 1].uid : nil }
         call("deleteMessages", ["path": place.path, "uids": uids]) { [weak self] reply in
             guard let self else { return }
@@ -1139,8 +1155,12 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         }
         if modifiers == [.command, .shift] {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "u": toggleRead(); return true
-            case "l": toggleFlag(); return true
+            case "u":
+                toggleRead()
+                return true
+            case "l":
+                toggleFlag()
+                return true
             default: break
             }
         }
@@ -1173,9 +1193,13 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
             item.isEnabled = enabled
             item.onSelect(handler)
         }
-        add("Mark as read", key: "u", modifiers: [.command, .shift], enabled: selected.contains { !$0.seen }) { [weak self] in self?.setFlags(uids, "\\Seen", add: true) }
+        add("Mark as read", key: "u", modifiers: [.command, .shift], enabled: selected.contains { !$0.seen }) { [weak self] in
+            self?.setFlags(uids, "\\Seen", add: true)
+        }
         add("Mark as unread", enabled: selected.contains(where: \.seen)) { [weak self] in self?.setFlags(uids, "\\Seen", add: false) }
-        add("Flag", key: "l", modifiers: [.command, .shift], enabled: selected.contains { !$0.flagged }) { [weak self] in self?.setFlags(uids, "\\Flagged", add: true) }
+        add("Flag", key: "l", modifiers: [.command, .shift], enabled: selected.contains { !$0.flagged }) { [weak self] in
+            self?.setFlags(uids, "\\Flagged", add: true)
+        }
         add("Unflag", enabled: selected.contains(where: \.flagged)) { [weak self] in self?.setFlags(uids, "\\Flagged", add: false) }
         menu.addItem(.separator())
         let move = menu.addItem(withTitle: isOutbox ? "Deliver to" : "Move to", action: nil, keyEquivalent: "")
@@ -1185,7 +1209,9 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         add(Words.showStructure, enabled: uids.count == 1) { [weak self] in self?.showStructure() }
         add(Words.showSource, enabled: uids.count == 1) { [weak self] in self?.showSource() }
         menu.addItem(.separator())
-        add(isOutbox || place.path == accountData["trashPath"] as? String ? "Delete for good" : Words.deleteAction, key: "\u{8}") { [weak self] in self?.deleteSelected() }
+        add(isOutbox || place.path == accountData["trashPath"] as? String ? "Delete for good" : Words.deleteAction, key: "\u{8}") { [weak self] in
+            self?.deleteSelected()
+        }
     }
 
     // MARK: - Store events
@@ -1196,7 +1222,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         let type = data["type"] as? String ?? ""
         let path = data["path"] as? String
         if type == "flags", path == place.path, data["account"] as? String ?? place.account == place.account,
-           let changed = data["messages"] as? [[String: Any]], updateFlags(changed) {
+            let changed = data["messages"] as? [[String: Any]], updateFlags(changed)
+        {
             if isOutbox { pendingOutbox = true } else { pendingMailboxes = true }
             scheduleRefresh()
             return
@@ -1223,7 +1250,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
         var messages = allMessages
         for change in changed {
             guard let uid = change["uid"] as? Int, let flags = change["flags"] as? [String],
-                  let index = messages.firstIndex(where: { $0.uid == uid }) else { return false }
+                let index = messages.firstIndex(where: { $0.uid == uid })
+            else { return false }
             messages[index].flags = flags
         }
         allMessages = messages
@@ -1370,8 +1398,9 @@ final class MessageRowView: NSTableCellView {
         dot.setAccessibilityName(read)
         flag.toolTip = message.flagged ? "Unflag" : "Flag"
         flag.setAccessibilityName(flag.toolTip)
-        setAccessibilityName([message.states.isEmpty ? nil : message.states, message.sender, message.subject, date.stringValue]
-            .compactMap { $0 }.joined(separator: ", "))
+        setAccessibilityName(
+            [message.states.isEmpty ? nil : message.states, message.sender, message.subject, date.stringValue]
+                .compactMap { $0 }.joined(separator: ", "))
         updateColors()
     }
 

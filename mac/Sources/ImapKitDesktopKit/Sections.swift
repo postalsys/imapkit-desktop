@@ -20,7 +20,8 @@ final class SectionContent: NSObject {
         guard let page = pages.first(where: { $0.section == section }) else { return }
         for group in page.groups {
             // the search of Extensions takes the heading's place (the section's title says it already)
-            let form = FormGroupView(title: group.title, description: group.description, accessory: accessory(group), accessoryFills: group.custom == "extensions")
+            let form = FormGroupView(
+                title: group.title, description: group.description, accessory: accessory(group), accessoryFills: group.custom == "extensions")
             if let custom = group.custom {
                 build(custom, into: form)
             } else {
@@ -148,8 +149,10 @@ final class SectionContent: NSObject {
     /// A sheet of fields over the main window: `fields` are (label, key, choices or nil, secret); `primary` is its
     /// button, enabled while `ready` holds for the values as typed; `check` answers the words of what is wrong, or nil
     /// to accept
-    private func editSheet(title: String, primary: String = "OK", fields: [(String, String, [Choice]?, Bool)], values: [String: Any],
-                           ready: (([String: Any]) -> Bool)? = nil, check: @escaping ([String: Any]) -> String?, done: @escaping ([String: Any]) -> Void) {
+    private func editSheet(
+        title: String, primary: String = "OK", fields: [(String, String, [Choice]?, Bool)], values: [String: Any],
+        ready: (([String: Any]) -> Bool)? = nil, check: @escaping ([String: Any]) -> String?, done: @escaping ([String: Any]) -> Void
+    ) {
         guard let window = app.mainWindow.window else { return }
         let alert = NSAlert()
         alert.messageText = title
@@ -236,8 +239,10 @@ final class SectionContent: NSObject {
 
     private func accountsGroup(_ form: FormGroupView) {
         var asked = false
-        listGroup(form, empty: "No test accounts. Add one, clients need it to log in.",
-                  signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:], self?.savedUsers.sorted() ?? []] }) { [weak self] in
+        listGroup(
+            form, empty: "No test accounts. Add one, clients need it to log in.",
+            signature: { [weak self] in [self?.items("users") ?? [], self?.accountCounts ?? [:], self?.savedUsers.sorted() ?? []] }
+        ) { [weak self] in
             guard let self else { return [] }
             if !asked {
                 asked = true
@@ -291,21 +296,23 @@ final class SectionContent: NSObject {
             let name = values["username"] as? String ?? ""
             return !name.isEmpty && !name.contains(where: \.isWhitespace)
         }
-        editSheet(title: index == nil ? "Add test account" : "Edit test account",
-                  primary: index == nil ? "Add" : "OK",
-                  fields: [("User name", "username", nil, false), ("Password", "password", nil, false)],
-                  values: current,
-                  ready: validName,
-                  check: { values in
-                      let name = values["username"] as? String ?? ""
-                      if name.isEmpty { return Words.userNameMissing }
-                      if !validName(values) { return Words.userNameSpaces }
-                      if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) {
-                          return Words.accountExists.replacingOccurrences(of: "{name}", with: name)
-                      }
-                      if (values["password"] as? String ?? "").isEmpty { return Words.passwordMissing }
-                      return nil
-                  }) { [weak self] values in
+        editSheet(
+            title: index == nil ? "Add test account" : "Edit test account",
+            primary: index == nil ? "Add" : "OK",
+            fields: [("User name", "username", nil, false), ("Password", "password", nil, false)],
+            values: current,
+            ready: validName,
+            check: { values in
+                let name = values["username"] as? String ?? ""
+                if name.isEmpty { return Words.userNameMissing }
+                if !validName(values) { return Words.userNameSpaces }
+                if users.enumerated().contains(where: { $0.offset != index && $0.element["username"] as? String == name }) {
+                    return Words.accountExists.replacingOccurrences(of: "{name}", with: name)
+                }
+                if (values["password"] as? String ?? "").isEmpty { return Words.passwordMissing }
+                return nil
+            }
+        ) { [weak self] values in
             guard let self else { return }
             var users = self.items("users")
             let user: [String: Any] = ["username": values["username"] ?? "", "password": values["password"] ?? ""]
@@ -317,8 +324,10 @@ final class SectionContent: NSObject {
     // MARK: Faults
 
     private func quirksGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "ImapKit has no quirk presets.",
-                  signature: { [weak self] in self?.app.state.value("quirks") }) { [weak self] in
+        listGroup(
+            form, empty: "ImapKit has no quirk presets.",
+            signature: { [weak self] in self?.app.state.value("quirks") }
+        ) { [weak self] in
             guard let self else { return [] }
             let selected = Set(self.app.state.value("quirks") as? [String] ?? [])
             return self.app.state.quirks.map { quirk in
@@ -333,8 +342,13 @@ final class SectionContent: NSObject {
                 let row = RowView(title: title, description: "", control: toggle)
                 // the preset's name, as the quirks option of ImapKit takes it, leads its description
                 let size = NSFont.smallSystemFontSize
-                let text = NSMutableAttributedString(string: name, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
-                text.append(NSAttributedString(string: "  " + (quirk["description"] as? String ?? ""), attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor]))
+                let text = NSMutableAttributedString(
+                    string: name,
+                    attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor])
+                text.append(
+                    NSAttributedString(
+                        string: "  " + (quirk["description"] as? String ?? ""),
+                        attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.secondaryLabelColor]))
                 row.descriptionLabel?.attributedStringValue = text
                 return row
             }
@@ -381,8 +395,10 @@ final class SectionContent: NSObject {
     // MARK: SMTP
 
     private func rejectedGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "No rejected recipients, every address is accepted. Add one to refuse it.",
-                  signature: { [weak self] in self?.items("smtp.rejectRecipients") }) { [weak self] in
+        listGroup(
+            form, empty: "No rejected recipients, every address is accepted. Add one to refuse it.",
+            signature: { [weak self] in self?.items("smtp.rejectRecipients") }
+        ) { [weak self] in
             guard let self else { return [] }
             return self.items("smtp.rejectRecipients").enumerated().map { index, row in
                 let address = row["address"] as? String ?? ""
@@ -403,17 +419,21 @@ final class SectionContent: NSObject {
         let rows = items("smtp.rejectRecipients")
         var current = index.map { rows[$0] } ?? ["code": "550", "message": "No such user"]
         current["code"] = current["code"].map { "\($0)" } ?? "550"
-        editSheet(title: index == nil ? "Reject a recipient" : "Edit rejected recipient",
-                  fields: [("Address", "address", nil, false), ("Reply code", "code", nil, false), ("Reply text", "message", nil, false)],
-                  values: current,
-                  check: { values in
-                      if (values["address"] as? String ?? "").isEmpty { return Words.addressMissing }
-                      guard let code = Int(values["code"] as? String ?? ""), (400...599).contains(code) else { return Words.replyCode }
-                      return nil
-                  }) { [weak self] values in
+        editSheet(
+            title: index == nil ? "Reject a recipient" : "Edit rejected recipient",
+            fields: [("Address", "address", nil, false), ("Reply code", "code", nil, false), ("Reply text", "message", nil, false)],
+            values: current,
+            check: { values in
+                if (values["address"] as? String ?? "").isEmpty { return Words.addressMissing }
+                guard let code = Int(values["code"] as? String ?? ""), (400...599).contains(code) else { return Words.replyCode }
+                return nil
+            }
+        ) { [weak self] values in
             guard let self else { return }
             var rows = self.items("smtp.rejectRecipients")
-            let row: [String: Any] = ["address": values["address"] ?? "", "code": Int(values["code"] as? String ?? "") ?? 550, "message": values["message"] ?? ""]
+            let row: [String: Any] = [
+                "address": values["address"] ?? "", "code": Int(values["code"] as? String ?? "") ?? 550, "message": values["message"] ?? "",
+            ]
             if let index { rows[index] = row } else { rows.append(row) }
             self.setItems("smtp.rejectRecipients", rows)
         }
@@ -461,8 +481,10 @@ final class SectionContent: NSObject {
             // the title grays out with its controls, as a row that depends on a switch does
             head.titleLabel.textColor = running ? .labelColor : .tertiaryLabelColor
         }
-        listGroup(form, empty: "Nothing queued, sign-ins go as set above.",
-                  signature: { [weak self] in [self?.oauth?["running"] ?? false, self?.oauth?["queued"] ?? []] }) { [weak self] in
+        listGroup(
+            form, empty: "Nothing queued, sign-ins go as set above.",
+            signature: { [weak self] in [self?.oauth?["running"] ?? false, self?.oauth?["queued"] ?? []] }
+        ) { [weak self] in
             guard let self else { return [] }
             if self.oauth?["running"] as? Bool != true {
                 let note = RowView(title: Words.oauthQueueOff, description: nil, control: nil)
@@ -477,7 +499,8 @@ final class SectionContent: NSObject {
     }
 
     private func oauthClientsGroup(_ form: FormGroupView) {
-        listGroup(form, empty: "No clients.", signature: { [weak self] in [self?.items("oauth.clients") ?? [], self?.oauth?["consents"] ?? []] }) { [weak self] in
+        listGroup(form, empty: "No clients.", signature: { [weak self] in [self?.items("oauth.clients") ?? [], self?.oauth?["consents"] ?? []] }) {
+            [weak self] in
             guard let self else { return [] }
             let consents = self.oauth?["consents"] as? [[String: String]] ?? []
             return self.items("oauth.clients").enumerated().map { index, client in
@@ -491,7 +514,8 @@ final class SectionContent: NSObject {
                     clients.remove(at: index)
                     self.setItems("oauth.clients", clients)
                 }
-                let detail = [client["name"] as? String ?? "", "Sign-in: \(label)", uris.isEmpty ? "" : "Redirects \(uris)"].filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  ")
+                let detail = [client["name"] as? String ?? "", "Sign-in: \(label)", uris.isEmpty ? "" : "Redirects \(uris)"].filter { !$0.isEmpty }.joined(
+                    separator: "  \u{00B7}  ")
                 return self.itemRow(client["id"] as? String ?? "", detail, buttons: [edit, remove])
             }
         }
@@ -500,20 +524,27 @@ final class SectionContent: NSObject {
     private func editClient(_ index: Int?) {
         let clients = items("oauth.clients")
         let consents = (oauth?["consents"] as? [[String: String]] ?? []).map { Choice(value: $0["value"] ?? "", label: $0["label"] ?? "") }
-        editSheet(title: index == nil ? "Add client" : "Edit client",
-                  fields: [("Client ID", "id", nil, false), ("Name", "name", nil, false), ("Redirect URIs", "redirectUris", nil, false), ("Sign-in", "consent", consents, false)],
-                  values: index.map { clients[$0] } ?? ["consent": "default"],
-                  check: { values in
-                      let id = values["id"] as? String ?? ""
-                      if id.isEmpty { return Words.clientIdMissing }
-                      if clients.enumerated().contains(where: { $0.offset != index && $0.element["id"] as? String == id }) {
-                          return Words.clientExists.replacingOccurrences(of: "{id}", with: id)
-                      }
-                      return nil
-                  }) { [weak self] values in
+        editSheet(
+            title: index == nil ? "Add client" : "Edit client",
+            fields: [
+                ("Client ID", "id", nil, false), ("Name", "name", nil, false), ("Redirect URIs", "redirectUris", nil, false),
+                ("Sign-in", "consent", consents, false),
+            ],
+            values: index.map { clients[$0] } ?? ["consent": "default"],
+            check: { values in
+                let id = values["id"] as? String ?? ""
+                if id.isEmpty { return Words.clientIdMissing }
+                if clients.enumerated().contains(where: { $0.offset != index && $0.element["id"] as? String == id }) {
+                    return Words.clientExists.replacingOccurrences(of: "{id}", with: id)
+                }
+                return nil
+            }
+        ) { [weak self] values in
             guard let self else { return }
             var clients = self.items("oauth.clients")
-            let client: [String: Any] = ["id": values["id"] ?? "", "name": values["name"] ?? "", "redirectUris": values["redirectUris"] ?? "", "consent": values["consent"] ?? "default"]
+            let client: [String: Any] = [
+                "id": values["id"] ?? "", "name": values["name"] ?? "", "redirectUris": values["redirectUris"] ?? "", "consent": values["consent"] ?? "default",
+            ]
             if let index { clients[index] = client } else { clients.append(client) }
             self.setItems("oauth.clients", clients)
         }
@@ -560,8 +591,9 @@ final class SectionContent: NSObject {
     /// a row each with what it opens, or why it can not, under its title
     private func restReferenceGroup(_ form: FormGroupView) {
         func row(_ title: String, _ open: @escaping () -> Void) -> (RowView, NSButton) {
-            let button = NSButton(image: NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "Open \(title)") ?? NSImage(),
-                                  target: nil, action: nil)
+            let button = NSButton(
+                image: NSImage(systemSymbolName: "arrow.up.forward.square", accessibilityDescription: "Open \(title)") ?? NSImage(),
+                target: nil, action: nil)
             button.isBordered = false
             button.imageScaling = .scaleProportionallyUpOrDown
             button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
@@ -686,9 +718,12 @@ final class SectionContent: NSObject {
             }
             let filter = self.extensionsFilter
             let groups = (data["groups"] as? [[String: Any]] ?? []).map { group in
-                (title: group["title"] as? String ?? "", extensions: (group["extensions"] as? [[String: Any]] ?? []).filter { info in
-                    filter.isEmpty || (info["search"] as? String ?? "").contains(filter)
-                })
+                (
+                    title: group["title"] as? String ?? "",
+                    extensions: (group["extensions"] as? [[String: Any]] ?? []).filter { info in
+                        filter.isEmpty || (info["search"] as? String ?? "").contains(filter)
+                    }
+                )
             }.filter { !$0.extensions.isEmpty }
             let layout = fingerprint([filter, groups.map { [$0.title] + $0.extensions.map { $0["name"] as? String ?? "" } }])
             if layout != built {
@@ -786,7 +821,8 @@ final class SectionContent: NSObject {
                 let pending = group["pending"] as? Bool == true
                 // with two or more test accounts, the Account group picks whose user name and password show
                 let accounts = app.overview?["accounts"] as? [String] ?? []
-                let picker = group["id"] as? String == "account" && accounts.count > 1
+                let picker =
+                    group["id"] as? String == "account" && accounts.count > 1
                     ? Self.accountPicker(accounts, shown: app.overview?["account"] as? String) { [weak app] name in app?.overviewAccount = name }
                     : nil
                 let box = FormGroupView(title: group["title"] as? String ?? "", description: pending ? Words.afterRestartGroup : nil, accessory: picker)
@@ -1011,6 +1047,7 @@ final class SingleRequest {
 /// A text that is the same for the same JSON value, to tell whether what a group shows changed
 func fingerprint(_ value: Any?) -> String {
     guard let value, JSONSerialization.isValidJSONObject([value]),
-          let data = try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys]) else { return "\(String(describing: value))" }
+        let data = try? JSONSerialization.data(withJSONObject: [value], options: [.sortedKeys])
+    else { return "\(String(describing: value))" }
     return String(decoding: data, as: UTF8.self)
 }

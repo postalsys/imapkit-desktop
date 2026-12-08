@@ -25,20 +25,24 @@ final class MessageReader: NSObject {
     private var message: [String: Any] = [:]
     /// Message, Structure or Source; it stays while other messages open
     private(set) var mode = ReaderMode.message
-    let modeSwitcher = NSSegmentedControl(labels: [Words.viewMessage, Words.viewStructure, Words.viewSource], trackingMode: .selectOne, target: nil, action: nil)
+    let modeSwitcher = NSSegmentedControl(
+        labels: [Words.viewMessage, Words.viewStructure, Words.viewSource], trackingMode: .selectOne, target: nil, action: nil)
     private let modeBar = NSView()
     /// the message actions (read, flag, move, delete, save), given by the section, at the bar's leading edge
     private let actions = NSStackView()
     /// Source's Wrap lines, at the bar's trailing edge while the source shows
     let wrapLines = NSButton(checkboxWithTitle: "Wrap lines", target: nil, action: nil)
     /// focus mode: the button at the end of the bar, and the line over it with the way back and the place in the list
-    let expandButton = NSButton(image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Focus on message") ?? NSImage(),
-                                target: nil, action: nil)
+    let expandButton = NSButton(
+        image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: "Focus on message") ?? NSImage(),
+        target: nil, action: nil)
     private let navigation = NSStackView()
     let backButton = NSButton(title: "", target: nil, action: nil)
     private let position = NSTextField(labelWithString: "")
-    private let upButton = NSButton(image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "Previous message") ?? NSImage(), target: nil, action: nil)
-    private let downButton = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Next message") ?? NSImage(), target: nil, action: nil)
+    private let upButton = NSButton(
+        image: NSImage(systemSymbolName: "chevron.up", accessibilityDescription: "Previous message") ?? NSImage(), target: nil, action: nil)
+    private let downButton = NSButton(
+        image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Next message") ?? NSImage(), target: nil, action: nil)
     var onBack: (() -> Void)?
     var onStep: ((Int) -> Void)?
     var onFocus: (() -> Void)?
@@ -309,8 +313,9 @@ final class MessageReader: NSObject {
         backButton.title = back ?? ""
         self.position.stringValue = position ?? ""
         for item in [self.position, upButton, downButton] as [NSView] { item.isHidden = position == nil }
-        expandButton.image = NSImage(systemSymbolName: focus ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                                     accessibilityDescription: focus ? "Leave focus" : "Focus on message")
+        expandButton.image = NSImage(
+            systemSymbolName: focus ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+            accessibilityDescription: focus ? "Leave focus" : "Focus on message")
         expandButton.toolTip = focus ? "Leave focus (Esc)" : "Focus on message (\u{21E7}\u{2318}\u{21A9})"
     }
 
@@ -363,8 +368,10 @@ final class MessageReader: NSObject {
 
     /// Asks the sidecar for the structure or the source of the open message, once a message: `loaded` remembers
     /// which one it was asked for, `show` gets the answer while that message is still open
-    private func load(_ method: String, uid: Int, loaded: inout (String, Int)?, _ params: [String: Any] = [:],
-                      show: @escaping ([String: Any]) -> Void) {
+    private func load(
+        _ method: String, uid: Int, loaded: inout (String, Int)?, _ params: [String: Any] = [:],
+        show: @escaping ([String: Any]) -> Void
+    ) {
         let path = self.path
         guard loaded.map({ $0 != (path, uid) }) ?? true else { return }
         loaded = (path, uid)
@@ -431,8 +438,12 @@ final class MessageReader: NSObject {
         details.setViews(rows.map(detailLine), in: .top)
 
         let attachments = message["attachments"] as? [[String: Any]] ?? []
-        attachmentChips = attachments.enumerated().map { (attachmentButton($0.offset, $0.element), $0.element["filename"] as? String ?? "",
-                                                          ($0.element["contentType"] as? String ?? "").lowercased()) }
+        attachmentChips = attachments.enumerated().map {
+            (
+                attachmentButton($0.offset, $0.element), $0.element["filename"] as? String ?? "",
+                ($0.element["contentType"] as? String ?? "").lowercased()
+            )
+        }
         attachmentButtons.setViews(attachmentChips.map(\.button), in: .leading)
         attachmentsBar.isHidden = attachments.isEmpty
 
@@ -448,11 +459,13 @@ final class MessageReader: NSObject {
     private func showSender() {
         let (name, address) = sender
         senderWidth = headerWidth
-        let nameText = NSAttributedString(string: name.isEmpty ? (address.isEmpty ? "(no sender)" : address) : name,
-                                          attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        let nameText = NSAttributedString(
+            string: name.isEmpty ? (address.isEmpty ? "(no sender)" : address) : name,
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold), .foregroundColor: NSColor.labelColor])
         let text = NSMutableAttributedString(attributedString: nameText)
         if !name.isEmpty, !address.isEmpty {
-            let addressText = NSAttributedString(string: address, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+            let addressText = NSAttributedString(
+                string: address, attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
             let fits = senderWidth <= 0 || nameText.size().width + 12 + addressText.size().width <= senderWidth
             text.append(NSAttributedString(string: fits ? "  " : "\n"))
             text.append(addressText)
@@ -691,8 +704,10 @@ final class ComposeSheet: NSObject, NSWindowDelegate {
         let grid = NSGridView(numberOfColumns: 2, rows: 0)
         grid.rowSpacing = 8
         grid.columnSpacing = 8
-        for (label, key, value, placeholder) in [("From", "from", from, ""), ("To", "to", "", "name@example.com, other@example.com"), ("Cc", "cc", "", ""),
-                                                  ("Subject", "subject", "", "")] {
+        for (label, key, value, placeholder) in [
+            ("From", "from", from, ""), ("To", "to", "", "name@example.com, other@example.com"), ("Cc", "cc", "", ""),
+            ("Subject", "subject", "", ""),
+        ] {
             let field = NSTextField(string: value)
             field.placeholderString = placeholder
             field.setAccessibilityName(label)

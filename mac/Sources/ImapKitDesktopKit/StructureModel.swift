@@ -88,8 +88,10 @@ struct StructureNode {
             default: "-"
             }
         }
-        return [field(part), String(depth), field(type), field(encoding), field(size), field(lines), field(details),
-                field(problems.map(\.id).joined(separator: ","))].joined(separator: " | ")
+        return [
+            field(part), String(depth), field(type), field(encoding), field(size), field(lines), field(details),
+            field(problems.map(\.id).joined(separator: ",")),
+        ].joined(separator: " | ")
     }
 
     /// Whether the filter (type, file name or Content-ID, any case) finds the part
@@ -156,7 +158,9 @@ struct StructureDocument {
         func count(_ number: Int, one: String, many: String) -> String? {
             number == 0 ? nil : number == 1 ? one : many.replacingOccurrences(of: "{n}", with: String(number))
         }
-        let parts = [count(warnings, one: Words.problemsWarningOne, many: Words.problemsWarnings), count(infos, one: Words.problemsInfoOne, many: Words.problemsInfos)]
+        let parts = [
+            count(warnings, one: Words.problemsWarningOne, many: Words.problemsWarnings), count(infos, one: Words.problemsInfoOne, many: Words.problemsInfos),
+        ]
         return parts.contains { $0 != nil } ? parts.compactMap { $0 }.joined(separator: ", ") : Words.problemsNone
     }
 

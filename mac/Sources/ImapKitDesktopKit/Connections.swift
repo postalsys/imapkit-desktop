@@ -379,7 +379,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
             let style = paragraph ?? hangingIndent(prefix, font: logFont)
             paragraph = style
             let color: NSColor = line.direction == "in" ? .systemBlue : line.direction == "out" ? .labelColor : .secondaryLabelColor
-            text.append(NSAttributedString(string: prefix, attributes: [.font: logFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
+            text.append(
+                NSAttributedString(string: prefix, attributes: [.font: logFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
             text.append(NSAttributedString(string: line.text + "\n", attributes: [.font: logFont, .foregroundColor: color, .paragraphStyle: style]))
         }
         return text
@@ -393,7 +394,8 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
         let lines = shownLines.suffix(5000)
         replacingLog = true
         if lines.isEmpty {
-            logView.textStorage?.setAttributedString(NSAttributedString(string: "No traffic yet.", attributes: [.font: logFont, .foregroundColor: NSColor.secondaryLabelColor]))
+            logView.textStorage?.setAttributedString(
+                NSAttributedString(string: "No traffic yet.", attributes: [.font: logFont, .foregroundColor: NSColor.secondaryLabelColor]))
         } else {
             logView.textStorage?.setAttributedString(logLines(lines))
         }
@@ -476,8 +478,10 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
 
     @objc private func injectRaw() {
         guard let session = selected, !session.closed, let window = view.window else { return }
-        window.prompt(title: "Send raw data to \(session.title)", text: "The line goes to the client as it is, the server adds CRLF.",
-                      label: "Data", value: "* OK [ALERT] Server maintenance in 5 minutes", action: "Send", width: 360) { [weak self] data in
+        window.prompt(
+            title: "Send raw data to \(session.title)", text: "The line goes to the client as it is, the server adds CRLF.",
+            label: "Data", value: "* OK [ALERT] Server maintenance in 5 minutes", action: "Send", width: 360
+        ) { [weak self] data in
             self?.app.sidecar.send("inject", ["id": session.id, "data": data]) { reply in self?.app.report(reply) }
         }
     }
@@ -488,16 +492,17 @@ final class ConnectionsView: NSObject, FullSectionView, NSTableViewDataSource, N
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let session = rows[row]
-        let text: String = switch tableColumn?.identifier.rawValue {
-        case "session": session.title
-        case "user": session.user ?? ""
-        case "state": session.closed ? "Closed" : session.state
-        case "mailbox": session.mailbox ?? ""
-        case "tls": session.secure ? "TLS" : ""
-        case "address": session.remoteAddress ?? ""
-        case "started": Self.startedFormatter.string(from: session.started)
-        default: ""
-        }
+        let text: String =
+            switch tableColumn?.identifier.rawValue {
+            case "session": session.title
+            case "user": session.user ?? ""
+            case "state": session.closed ? "Closed" : session.state
+            case "mailbox": session.mailbox ?? ""
+            case "tls": session.secure ? "TLS" : ""
+            case "address": session.remoteAddress ?? ""
+            case "started": Self.startedFormatter.string(from: session.started)
+            default: ""
+            }
         let label = NSTextField(labelWithString: text)
         label.lineBreakMode = .byTruncatingTail
         // closed sessions are quieter, still readable (secondary, not tertiary, for the contrast of WCAG AA)
