@@ -66,8 +66,10 @@ void Mode(bool dark) {
         Check(Contrast(TextOnAccent(dark), Over(Argb(alpha, accent), mica)) >= 4.5, dark ? "dark: words on the accent button" : "words on the accent button");
     }
     // the buttons' lines show on their faces: the standard one's on Mica, the accent one's lower edge on the accent
-    Check(Over(fill::ControlStroke(dark), Over(fill::Button(dark), mica)) != Over(fill::Button(dark), mica), dark ? "dark: a button's line shows" : "a button's line shows");
-    Check(Over(fill::AccentEdge(), accent) != accent && Over(fill::AccentStroke(dark), accent) != accent, dark ? "dark: the accent button's lines show" : "the accent button's lines show");
+    Check(Over(fill::ControlStroke(dark), Over(fill::Button(dark), mica)) != Over(fill::Button(dark), mica),
+          dark ? "dark: a button's line shows" : "a button's line shows");
+    Check(Over(fill::AccentEdge(), accent) != accent && Over(fill::AccentStroke(dark), accent) != accent,
+          dark ? "dark: the accent button's lines show" : "the accent button's lines show");
     // the state's dot shows on Mica (3 to 1), and each state has its own color
     ServerState states[] = {ServerState::Running, ServerState::Starting, ServerState::Failed, ServerState::Stopped};
     for (ServerState state : states) {

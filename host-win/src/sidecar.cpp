@@ -76,8 +76,7 @@ bool Sidecar::Start(HWND notify, std::wstring& error) {
         command += L" --data-dir \"" + dataDir + L"\"";
     }
     PROCESS_INFORMATION info = {};
-    BOOL created = CreateProcessW(node.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
-                                  nullptr, &startup, &info);
+    BOOL created = CreateProcessW(node.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &info);
     CloseHandle(stdinRead);
     CloseHandle(stdoutWrite);
     CloseHandle(stderrWrite);

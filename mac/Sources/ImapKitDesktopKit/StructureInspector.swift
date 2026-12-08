@@ -23,7 +23,8 @@ final class PixelImageView: NSView {
             }
         }
         NSGraphicsContext.current?.imageInterpolation = .none
-        image?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+        image?.draw(
+            in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
         NSColor.separatorColor.setStroke()
         NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
     }
@@ -224,13 +225,25 @@ final class StructureInspector: NSObject {
         }
         let heading = NSMutableAttributedString()
         if !node.part.isEmpty {
-            heading.append(NSAttributedString(string: node.part + "  ", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)]))
+            heading.append(
+                NSAttributedString(
+                    string: node.part + "  ", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)]))
         }
-        heading.append(NSAttributedString(string: node.type, attributes: [.foregroundColor: StructurePalette.color(node.majorType),
-                                                                          .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)]))
+        heading.append(
+            NSAttributedString(
+                string: node.type,
+                attributes: [
+                    .foregroundColor: StructurePalette.color(node.majorType),
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+                ]))
         if !node.details.isEmpty {
-            heading.append(NSAttributedString(string: "  " + node.details, attributes: [.foregroundColor: NSColor.secondaryLabelColor,
-                                                                                         .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]))
+            heading.append(
+                NSAttributedString(
+                    string: "  " + node.details,
+                    attributes: [
+                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                    ]))
         }
         title.attributedStringValue = heading
         title.setAccessibilityName([node.part, node.type, node.details].filter { !$0.isEmpty }.joined(separator: ", "))
@@ -327,7 +340,9 @@ final class StructureInspector: NSObject {
                 showImage(image)
                 // the sidecar's caption and the picture's size in pixels
                 let pixels = pixelSize(image)
-                info.stringValue += ", " + Words.inspectorImageSize.replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
+                info.stringValue +=
+                    ", "
+                    + Words.inspectorImageSize.replacingOccurrences(of: "{width}", with: String(Int(pixels.width)))
                     .replacingOccurrences(of: "{height}", with: String(Int(pixels.height)))
             } else {
                 showText("The image could not be read.", note: true)
@@ -346,10 +361,13 @@ final class StructureInspector: NSObject {
     private func showText(_ value: String, note: Bool) {
         textScroll.isHidden = false
         imageArea.isHidden = true
-        text.textStorage?.setAttributedString(NSAttributedString(string: value, attributes: [
-            .font: note ? NSFont.systemFont(ofSize: NSFont.systemFontSize) : NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
-            .foregroundColor: note ? NSColor.secondaryLabelColor : NSColor.labelColor,
-        ]))
+        text.textStorage?.setAttributedString(
+            NSAttributedString(
+                string: value,
+                attributes: [
+                    .font: note ? NSFont.systemFont(ofSize: NSFont.systemFontSize) : NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+                    .foregroundColor: note ? NSColor.secondaryLabelColor : NSColor.labelColor,
+                ]))
         text.scrollToBeginningOfDocument(nil)
     }
 

@@ -36,9 +36,10 @@ struct OutlineMetrics {
         gutter = 8 + max(numberWidth, 14) + 4 + 16 + 14
         foldDetails = width < 560
         foldEncoding = width < 480
-        let typeEnd = document.nodes.map { node in
-            content(node.depth) + Self.chip + 6 + (node.type as NSString).size(withAttributes: [.font: Self.typeFont]).width
-        }.max() ?? gutter
+        let typeEnd =
+            document.nodes.map { node in
+                content(node.depth) + Self.chip + 6 + (node.type as NSString).size(withAttributes: [.font: Self.typeFont]).width
+            }.max() ?? gutter
         let encodingWidth = (document.nodes.compactMap(\.encoding).map { ($0 as NSString).size(withAttributes: [.font: Self.smallFont]).width }.max() ?? 0) + 14
         // the type column takes what it needs, at most about half of a wide pane
         encodingX = min(typeEnd + 14, max(gutter + 160, width * (foldDetails ? 0.6 : 0.45)))
@@ -56,8 +57,11 @@ struct OutlineMetrics {
 
     /// The height of a text of the small font wrapped at a width
     static func wrappedHeight(_ text: String, width: CGFloat) -> CGFloat {
-        ceil((text as NSString).boundingRect(with: NSSize(width: max(width, 40), height: 100_000), options: [.usesLineFragmentOrigin],
-                                             attributes: [.font: smallFont]).height)
+        ceil(
+            (text as NSString).boundingRect(
+                with: NSSize(width: max(width, 40), height: 100_000), options: [.usesLineFragmentOrigin],
+                attributes: [.font: smallFont]
+            ).height)
     }
 
     /// Where the folded line under the type starts
@@ -228,8 +232,9 @@ final class StructureOutline: NSObject, NSTableViewDataSource, NSTableViewDelega
         let item = rows[row]
         let index = item.node
         let filtering = !owner.filter.trimmingCharacters(in: .whitespaces).isEmpty
-        cell.configure(row: item, document: document, metrics: metrics, folded: owner.folded.contains(index),
-                       envelopeOpen: owner.openEnvelopes.contains(index), dimmed: filtering && !document.nodes[index].matches(owner.filter))
+        cell.configure(
+            row: item, document: document, metrics: metrics, folded: owner.folded.contains(index),
+            envelopeOpen: owner.openEnvelopes.contains(index), dimmed: filtering && !document.nodes[index].matches(owner.filter))
         switch item {
         case .part: cell.onArrow = { [weak owner] in owner?.toggleFold(index) }
         case .envelope, .field: cell.onArrow = { [weak owner] in owner?.toggleEnvelope(index) }
@@ -349,16 +354,19 @@ final class StructureRowCell: NSTableCellView {
         case .part: drawPart(node, lineHeight: lineHeight)
         case .envelope:
             drawArrow(open: envelopeOpen, at: arrowRect)
-            draw(Words.structureEnvelope, x: metrics.content(depth) + 14, y: 0, height: bounds.height, font: OutlineMetrics.smallFont, color: .secondaryLabelColor,
-                 maxX: metrics.width - 8)
+            draw(
+                Words.structureEnvelope, x: metrics.content(depth) + 14, y: 0, height: bounds.height, font: OutlineMetrics.smallFont,
+                color: .secondaryLabelColor,
+                maxX: metrics.width - 8)
         case .field(_, let field):
             guard let entry = node.envelope?[field] else { return }
             let x = metrics.content(depth)
             draw(entry.label, x: x, y: 0, height: bounds.height, font: OutlineMetrics.smallFont, color: .secondaryLabelColor, maxX: x + 84)
             // NIL as Wire writes it: monospaced, in the NIL color
-            draw(entry.value ?? "NIL", x: x + 92, y: 0, height: bounds.height,
-                 font: entry.value == nil ? NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) : OutlineMetrics.smallFont,
-                 color: entry.value == nil ? StructureColors.nil.color : .labelColor, maxX: metrics.width - 8)
+            draw(
+                entry.value ?? "NIL", x: x + 92, y: 0, height: bounds.height,
+                font: entry.value == nil ? NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular) : OutlineMetrics.smallFont,
+                color: entry.value == nil ? StructureColors.nil.color : .labelColor, maxX: metrics.width - 8)
         }
     }
 
@@ -367,8 +375,9 @@ final class StructureRowCell: NSTableCellView {
         // the gutter: the number, the problem icon, the fold arrow
         let number = node.part as NSString
         let numberSize = number.size(withAttributes: [.font: OutlineMetrics.numberFont])
-        draw(node.part, x: 8 + max(metrics.numberWidth, 14) - numberSize.width, y: 0, height: lineHeight, font: OutlineMetrics.numberFont,
-             color: .secondaryLabelColor, maxX: metrics.gutter)
+        draw(
+            node.part, x: 8 + max(metrics.numberWidth, 14) - numberSize.width, y: 0, height: lineHeight, font: OutlineMetrics.numberFont,
+            color: .secondaryLabelColor, maxX: metrics.gutter)
         if let icon = StructurePalette.problemImage(node.problems) {
             icon.draw(in: NSRect(x: 8 + max(metrics.numberWidth, 14) + 2, y: (lineHeight - 14) / 2, width: 14, height: 14).integral)
         }
@@ -379,8 +388,10 @@ final class StructureRowCell: NSTableCellView {
         let chipPath = NSBezierPath(roundedRect: chip, xRadius: 4, yRadius: 4)
         (selectedLook ? NSColor.white.withAlphaComponent(0.25) : color.withAlphaComponent(0.16)).setFill()
         chipPath.fill()
-        if let symbol = StructurePalette.symbolImage(StructurePalette.symbol(node.majorType), pointSize: 9, weight: .semibold, color: ink(color),
-                                                     key: "\(node.majorType)|\(look)") {
+        if let symbol = StructurePalette.symbolImage(
+            StructurePalette.symbol(node.majorType), pointSize: 9, weight: .semibold, color: ink(color),
+            key: "\(node.majorType)|\(look)")
+        {
             let size = symbol.size
             symbol.draw(in: NSRect(x: chip.midX - size.width / 2, y: chip.midY - size.height / 2, width: size.width, height: size.height).integral)
         }
@@ -394,8 +405,9 @@ final class StructureRowCell: NSTableCellView {
         if let size = node.size {
             let text = sizeText(size) as NSString
             let width = text.size(withAttributes: [.font: OutlineMetrics.sizeFont]).width
-            draw(text as String, x: metrics.sizeX + OutlineMetrics.sizeWidth - width, y: 0, height: lineHeight, font: OutlineMetrics.sizeFont,
-                 color: .labelColor, maxX: metrics.barX)
+            draw(
+                text as String, x: metrics.sizeX + OutlineMetrics.sizeWidth - width, y: 0, height: lineHeight, font: OutlineMetrics.sizeFont,
+                color: .labelColor, maxX: metrics.barX)
             let track = NSRect(x: metrics.barX, y: lineHeight / 2 - 1.5, width: OutlineMetrics.barWidth, height: 3)
             (selectedLook ? NSColor.white.withAlphaComponent(0.25) : NSColor.labelColor.withAlphaComponent(0.08)).setFill()
             NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
@@ -415,8 +427,11 @@ final class StructureRowCell: NSTableCellView {
     }
 
     private func drawArrow(open: Bool, at rect: NSRect) {
-        guard let image = StructurePalette.symbolImage(open ? "chevron.down" : "chevron.right", pointSize: 9, weight: .bold, color: ink(.secondaryLabelColor),
-                                                       key: look) else { return }
+        guard
+            let image = StructurePalette.symbolImage(
+                open ? "chevron.down" : "chevron.right", pointSize: 9, weight: .bold, color: ink(.secondaryLabelColor),
+                key: look)
+        else { return }
         let size = image.size
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: min(rect.height, 26) / 2 - size.height / 2, width: size.width, height: size.height).integral)
     }
@@ -425,8 +440,9 @@ final class StructureRowCell: NSTableCellView {
     private func drawWrapped(_ text: String, x: CGFloat, y: CGFloat, maxX: CGFloat) {
         let width = max(40, maxX - x)
         let attributes: [NSAttributedString.Key: Any] = [.font: OutlineMetrics.smallFont, .foregroundColor: ink(.secondaryLabelColor)]
-        (text as NSString).draw(with: NSRect(x: x, y: y, width: width, height: OutlineMetrics.wrappedHeight(text, width: width)),
-                                options: [.usesLineFragmentOrigin], attributes: attributes)
+        (text as NSString).draw(
+            with: NSRect(x: x, y: y, width: width, height: OutlineMetrics.wrappedHeight(text, width: width)),
+            options: [.usesLineFragmentOrigin], attributes: attributes)
     }
 
     /// One line of text, vertically centered in its band and cut at maxX
@@ -436,7 +452,8 @@ final class StructureRowCell: NSTableCellView {
         style.lineBreakMode = .byTruncatingTail
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink(color), .paragraphStyle: style]
         let lineHeight = ceil(font.ascender - font.descender + font.leading)
-        (text as NSString).draw(with: NSRect(x: x, y: y + (height - lineHeight) / 2, width: maxX - x, height: lineHeight),
-                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+        (text as NSString).draw(
+            with: NSRect(x: x, y: y + (height - lineHeight) / 2, width: maxX - x, height: lineHeight),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 }

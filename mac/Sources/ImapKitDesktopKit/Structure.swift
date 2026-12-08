@@ -18,8 +18,9 @@ extension ThemeColor {
         let dark = self.dark
         return NSColor(name: nil) { appearance in
             let value = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                           blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+            return NSColor(
+                srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                blue: CGFloat(value & 0xFF) / 255, alpha: 1)
         }
     }
 }
@@ -65,8 +66,9 @@ enum StructurePalette {
     static func problemImage(_ problems: [PartProblem]) -> NSImage? {
         guard !problems.isEmpty else { return nil }
         let warning = problems.contains(where: \.warning)
-        return symbolImage(warning ? "exclamationmark.triangle.fill" : "info.circle", pointSize: 12, weight: .semibold,
-                           color: warning ? problem : .secondaryLabelColor, key: "problem", description: warning ? Words.problemWarning : Words.problemInfo)
+        return symbolImage(
+            warning ? "exclamationmark.triangle.fill" : "info.circle", pointSize: 12, weight: .semibold,
+            color: warning ? problem : .secondaryLabelColor, key: "problem", description: warning ? Words.problemWarning : Words.problemInfo)
     }
 
     /// the symbol images the rows and the gutter draw, by symbol, size and look, for the appearance they were made in
@@ -74,8 +76,10 @@ enum StructurePalette {
     private static var imagesAppearance: NSAppearance.Name?
 
     /// A tinted SF Symbol, made once per symbol, size, weight and `key` (the ink's look) while the appearance stays
-    static func symbolImage(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, key: String,
-                            description: String? = nil) -> NSImage? {
+    static func symbolImage(
+        _ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor, key: String,
+        description: String? = nil
+    ) -> NSImage? {
         let appearance = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua])
         if appearance != imagesAppearance {
             images = [:]
@@ -105,8 +109,9 @@ final class StructureRootView: LayoutView {
 final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let view = StructureRootView()
     /// Outline | Wire | Headers
-    let modeControl = NSSegmentedControl(labels: [Words.structureOutline, Words.structureWire, Words.structureHeaders], trackingMode: .selectOne,
-                                         target: nil, action: nil)
+    let modeControl = NSSegmentedControl(
+        labels: [Words.structureOutline, Words.structureWire, Words.structureHeaders], trackingMode: .selectOne,
+        target: nil, action: nil)
     let hintsToggle = NSButton(checkboxWithTitle: Words.showHints, target: nil, action: nil)
     let problemsButton = NSButton(title: "", target: nil, action: nil)
     let expandAllButton = NSButton(title: Words.expandAll, target: nil, action: nil)
@@ -251,9 +256,11 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
             ])
         }
 
-        for (button, symbol, tip) in [(expandAllButton, "rectangle.expand.vertical", Words.expandAll), (collapseAllButton, "rectangle.compress.vertical", Words.collapseAll),
-                                      (filterButton, "line.3.horizontal.decrease.circle", Words.structureFilter + " (\u{2318}F)"),
-                                      (copyButton, "doc.on.doc", "\(Words.copyBodystructure), as a FETCH sends it")] {
+        for (button, symbol, tip) in [
+            (expandAllButton, "rectangle.expand.vertical", Words.expandAll), (collapseAllButton, "rectangle.compress.vertical", Words.collapseAll),
+            (filterButton, "line.3.horizontal.decrease.circle", Words.structureFilter + " (\u{2318}F)"),
+            (copyButton, "doc.on.doc", "\(Words.copyBodystructure), as a FETCH sends it"),
+        ] {
             button.bezelStyle = .texturedRounded
             button.showsBorderOnlyWhileMouseInside = true
             button.controlSize = .small
@@ -381,9 +388,12 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         selected = document?.nodes.isEmpty == false ? 0 : nil
         let problems = document?.problems ?? []
         // "No problems" stays readable (the secondary color), it is not a disabled button
-        problemsButton.attributedTitle = NSAttributedString(string: document?.problemSummary ?? "", attributes: [
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: problems.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor,
-        ])
+        problemsButton.attributedTitle = NSAttributedString(
+            string: document?.problemSummary ?? "",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .foregroundColor: problems.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            ])
         problemsButton.image = StructurePalette.problemImage(problems.map(\.problem))
         problemsButton.setAccessibilityName("\(Words.structureProblemsTitle): \(problemsButton.title)")
         problemsList.setViews(problems.map(problemRow), in: .top)
@@ -505,17 +515,28 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
     private func problemRow(_ entry: (node: Int, problem: PartProblem)) -> NSView {
         let part = document?.nodes[entry.node].part ?? ""
         // the numbers line up in a column as wide as the longest
-        let width = (document?.problems ?? []).map { ((document?.nodes[$0.node].part ?? "") as NSString).size(withAttributes: [.font: Self.problemNumberFont]).width }.max() ?? 0
+        let width =
+            (document?.problems ?? []).map { ((document?.nodes[$0.node].part ?? "") as NSString).size(withAttributes: [.font: Self.problemNumberFont]).width }
+            .max() ?? 0
         let style = NSMutableParagraphStyle()
         style.tabStops = [NSTextTab(textAlignment: .left, location: ceil(width) + 8), NSTextTab(textAlignment: .left, location: ceil(width) + 30)]
-        let text = NSMutableAttributedString(string: part + "\t", attributes: [.font: Self.problemNumberFont, .foregroundColor: NSColor.secondaryLabelColor,
-                                                                              .paragraphStyle: style])
+        let text = NSMutableAttributedString(
+            string: part + "\t",
+            attributes: [
+                .font: Self.problemNumberFont, .foregroundColor: NSColor.secondaryLabelColor,
+                .paragraphStyle: style,
+            ])
         let glyph = NSTextAttachment()
         glyph.image = StructurePalette.problemImage([entry.problem])
         glyph.bounds = NSRect(x: 0, y: -2, width: 14, height: 14)
         text.append(NSAttributedString(attachment: glyph))
-        text.append(NSAttributedString(string: "\t" + entry.problem.text, attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-                                                                                       .foregroundColor: NSColor.labelColor, .paragraphStyle: style]))
+        text.append(
+            NSAttributedString(
+                string: "\t" + entry.problem.text,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                    .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+                ]))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
         let button = NSButton(title: "", target: nil, action: nil)
         button.attributedTitle = text
@@ -545,11 +566,12 @@ final class StructureView: NSObject, NSSplitViewDelegate, NSTableViewDataSource,
         modeControl.selectedSegment = mode.rawValue
         updateMode()
         if mode != .headers { outline.reload() }
-        let target: NSView = switch mode {
-        case .outline: outline.table
-        case .wire: wire.textView
-        case .headers: headerTable
-        }
+        let target: NSView =
+            switch mode {
+            case .outline: outline.table
+            case .wire: wire.textView
+            case .headers: headerTable
+            }
         if view.window?.firstResponder is NSView, (view.window?.firstResponder as? NSView)?.isDescendant(of: view) == true {
             view.window?.makeFirstResponder(target)
         }

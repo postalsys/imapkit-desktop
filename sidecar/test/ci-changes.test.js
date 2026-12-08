@@ -23,6 +23,9 @@ const all = { windows: 'true', mac: 'true', linux: 'true' };
 
 const cases = [
     ['documentation runs no platform', ['docs/design.md', 'README.md'], none],
+    ['the settings of Prettier run no platform', ['.prettierrc.json', '.prettierignore', 'package-lock.json'], none],
+    ['the root package.json runs all three, the builds take its version', ['package.json'], all],
+    ['the formatter settings of a shell run its platform', ['host-win/.clang-format', 'mac/.swift-format'], { ...none, windows: 'true', mac: 'true' }],
     ['the screenshot scripts run no platform', ['scripts/review-shots.sh', 'scripts/docs-screenshots.sh'], none],
     ['the feature map runs all three', ['scripts/feature-map.mjs', 'shell/features.json'], all],
     ['a Windows file runs Windows', ['host-win/src/main.cpp', 'scripts/win-ui-test.sh'], { ...none, windows: 'true' }],

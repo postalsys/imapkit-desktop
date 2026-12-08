@@ -116,8 +116,11 @@ function parseKey(key, owner) {
     return { primary: !!match[1], shift: !!match[2], name: match[3] };
 }
 
-// a command as one platform sees it: its [commands.<platform>] table over the common fields
-const commandOn = (command, platform) => ({ ...command, ...command[platform] });
+// a command or a settings row as one platform sees it: its <platform> table ([commands.mac]) over the common fields
+const fieldsOn = (item, platform) => ({ ...item, ...item[platform] });
+// the fields a settings row's platform table can replace
+const ROW_PLATFORM_FIELDS = ['title', 'description'];
+const rowsOn = (group, platform) => (group.rows || []).map(row => fieldsOn(row, platform));
 const onPlatform = (command, platform) => !command.platforms || command.platforms.includes(platform);
 
 // [messages_layout] as one level of names: a table's fields get its name before them
@@ -237,7 +240,7 @@ export function validate(ui, settings) {
     }
     for (const platform of PLATFORMS) {
         const keys = new Map(ui.sections.filter(s => s.key).map(s => [s.key, { id: 'section ' + s.id }]));
-        for (const command of ui.commands.filter(c => onPlatform(c, platform)).map(c => commandOn(c, platform))) {
+        for (const command of ui.commands.filter(c => onPlatform(c, platform)).map(c => fieldsOn(c, platform))) {
             if (!command.label) fail(`command ${command.id} has no label`);
             if (command.menu && !MENUS.includes(command.menu)) fail(`command ${command.id} has the unknown menu ${command.menu}`);
             if (command.access_key && !/^[A-Z0-9]$/.test(command.access_key))
@@ -275,6 +278,13 @@ export function validate(ui, settings) {
                 if (!row.key || !row.title) fail(`a row of ${group.id} has no key or title`);
                 if (!KINDS.includes(row.kind)) fail(`row ${row.key} has the unknown kind ${row.kind}`);
                 if (rows.has(row.key)) fail(`row ${row.key} is there twice`);
+                for (const platform of PLATFORMS.filter(p => row[p])) {
+                    for (const [field, value] of Object.entries(row[platform])) {
+                        if (!ROW_PLATFORM_FIELDS.includes(field))
+                            fail(`row ${row.key} replaces ${field} on ${platform}, only ${ROW_PLATFORM_FIELDS.join(' and ')} can be`);
+                        if (typeof value !== 'string' || !value) fail(`row ${row.key} has no words for ${field} on ${platform}`);
+                    }
+                }
                 if (row.kind === 'choice' && !(row.choices || []).length) fail(`choice ${row.key} has no choices`);
                 if (row.kind === 'number' && !(Number.isInteger(row.min) && Number.isInteger(row.max) && row.min <= row.max))
                     fail(`number ${row.key} needs min and max`);
@@ -319,7 +329,7 @@ function model({ ui, settings }, platform) {
         })),
         commands: ui.commands
             .filter(c => onPlatform(c, platform))
-            .map(c => commandOn(c, platform))
+            .map(c => fieldsOn(c, platform))
             .map(c => ({
                 id: c.id,
                 name: c.id,
@@ -352,7 +362,7 @@ function model({ ui, settings }, platform) {
                 custom: group.custom ?? null,
                 title: group.title,
                 description: group.description ?? null,
-                rows: (group.rows || []).map(row => ({
+                rows: rowsOn(group, platform).map(row => ({
                     key: row.key,
                     kind: row.kind,
                     title: row.title,
@@ -645,7 +655,8 @@ export function generateCpp(tables) {
 export function generateSwift(tables) {
     const m = model(tables, 'mac');
     const lang = LANGUAGES.swift;
-    const out = [`// ${HEADER}`, '', 'import CoreGraphics', ''];
+    // swift-format leaves the generated tables as they are
+    const out = [`// ${HEADER}`, '// swift-format-ignore-file', '', 'import CoreGraphics', ''];
     for (const [name, cases] of enums(m)) out.push(`public enum ${name}: CaseIterable, Sendable {`, `    case ${cases.map(camel).join(', ')}`, '}', '');
     for (const name of ORDER) out.push(...lang.declare(name), '');
     out.push(`public let groupTitles: [Group: String] = [${m.groups.map((g, i) => `.${camel(g)}: ${lang.value('text', m.groupTitles[i])}`).join(', ')}]`, '');

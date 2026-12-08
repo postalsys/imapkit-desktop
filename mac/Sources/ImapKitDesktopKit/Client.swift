@@ -126,7 +126,8 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
     /// An empty session says what to do, in a quiet line
     private func showEmpty() {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        session.textStorage?.setAttributedString(NSAttributedString(string: Words.clientEmpty, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
+        session.textStorage?.setAttributedString(
+            NSAttributedString(string: Words.clientEmpty, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
     }
 
     @objc private func applyPreset() {
@@ -184,7 +185,8 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
             connected = data["connected"] as? Bool ?? false
             let connecting = data["connecting"] as? Bool ?? false
             let target = "\(data["host"] as? String ?? ""):\(data["port"].map { "\($0)" } ?? "")"
-            state.stringValue = connected
+            state.stringValue =
+                connected
                 ? "Connected to \(target)" + (data["secure"] as? Bool == true ? " with TLS" : ", plaintext")
                 : connecting ? "Connecting to \(target)\u{2026}" : "Not connected"
             updateControls()
@@ -215,24 +217,25 @@ final class ClientView: NSObject, FullSectionView, NSTextFieldDelegate {
         if transcript.isEmpty { session.string = "" }
         transcript.append((kind, text))
         let font = Self.sessionFont
-        let (marker, color): (String, NSColor) = switch kind {
-        case "sent": ("C: ", .systemBlue)
-        case "data": ("S: ", .labelColor)
-        case "error": ("!  ", .systemRed)
-        default: ("   ", .secondaryLabelColor)
-        }
+        let (marker, color): (String, NSColor) =
+            switch kind {
+            case "sent": ("C: ", .systemBlue)
+            case "data": ("S: ", .labelColor)
+            case "error": ("!  ", .systemRed)
+            default: ("   ", .secondaryLabelColor)
+            }
         let atEnd = session.visibleRect.maxY >= session.bounds.maxY - 20
         // a wrapped line goes on under the text, not under the marker (every marker is three characters wide); a note
         // such as "  SHA-256: ..." of the TLS details goes on under its value, where the sidecar's indent says
         let paragraph = indent.map { hangingIndent("   " + String(repeating: " ", count: $0), font: font) } ?? Self.paragraph
-        session.textStorage?.append(NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
+        session.textStorage?.append(
+            NSAttributedString(string: marker, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph]))
         session.textStorage?.append(NSAttributedString(string: text + "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]))
         if atEnd { session.scrollToEndOfDocument(nil) }
     }
 
     private static let sessionFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private static let paragraph = hangingIndent("C: ", font: sessionFont)
-
 
     private func saveSession() {
         let panel = NSSavePanel()

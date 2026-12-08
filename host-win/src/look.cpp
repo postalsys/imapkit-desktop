@@ -70,8 +70,8 @@ struct AccentSteps {
 AccentSteps Accent() {
     BYTE palette[32] = {};
     DWORD size = sizeof(palette);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentPalette",
-                     RRF_RT_REG_BINARY, nullptr, palette, &size) != ERROR_SUCCESS ||
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent", L"AccentPalette", RRF_RT_REG_BINARY, nullptr,
+                     palette, &size) != ERROR_SUCCESS ||
         size < sizeof(palette)) {
         return {light::kAccentDark, dark::kAccentLight};
     }
@@ -200,8 +200,8 @@ void LoadDarkApi() {
 // Windows' app mode (Settings > Personalization > Colors > Choose your app mode) is dark
 bool AppModeDark() {
     DWORD light = 1, size = sizeof(light);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
-                        RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS &&
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme", RRF_RT_REG_DWORD,
+                        nullptr, &light, &size) == ERROR_SUCCESS &&
            light == 0;
 }
 
@@ -304,7 +304,7 @@ void ThemeControl(HWND window) {
         AllowDark(window);
         ThemeList(window);
     } else if (_wcsicmp(name, WC_LISTBOXW) == 0 || _wcsicmp(name, WC_SCROLLBARW) == 0 || _wcsicmp(name, TOOLTIPS_CLASSW) == 0 ||
-        _wcsicmp(name, WC_BUTTONW) == 0) {
+               _wcsicmp(name, WC_BUTTONW) == 0) {
         AllowDark(window);
         SetWindowTheme(window, explorer, nullptr);
     } else if ((_wcsicmp(name, WC_EDITW) == 0 && (GetWindowLongPtrW(window, GWL_STYLE) & WS_BORDER)) || _wcsicmp(name, WC_COMBOBOXW) == 0) {

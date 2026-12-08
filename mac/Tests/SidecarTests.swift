@@ -1,6 +1,7 @@
 // Unit tests of the parts of the Mac app that have logic of their own
 import Foundation
 import Testing
+
 @testable import ImapKitDesktopKit
 
 @Test func linesComeOutWhole() {

@@ -1,10 +1,13 @@
 // Unit tests of the logic of the Messages section (MessagesModel.swift)
 import Foundation
 import Testing
+
 @testable import ImapKitDesktopKit
 
-private func summary(_ uid: Int, from: String = "", subject: String = "", to: String = "", received: String? = nil, size: Int = 0,
-                     flags: [String] = []) -> MessageSummary {
+private func summary(
+    _ uid: Int, from: String = "", subject: String = "", to: String = "", received: String? = nil, size: Int = 0,
+    flags: [String] = []
+) -> MessageSummary {
     var data: [String: Any] = ["uid": uid, "fromName": from, "from": from, "subject": subject, "to": to, "size": size, "flags": flags]
     if let received { data["received"] = received }
     return MessageSummary(data)!
@@ -26,7 +29,8 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
 }
 
 @Test func theReaderFontGoesAfterThePolicy() {
-    let document = "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"><style>x{}</style></head><body>Hi</body></html>"
+    let document =
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\"><style>x{}</style></head><body>Hi</body></html>"
     let shown = readerDocument(document)
     #expect(shown.contains("content=\"default-src 'none'\"><style>html{font-family:-apple-system"))
     #expect(shown.range(of: "Content-Security-Policy")!.lowerBound < shown.range(of: "font-family")!.lowerBound)
@@ -52,8 +56,10 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
 }
 
 @Test func summariesReadTheSidecarsShape() {
-    let message = MessageSummary(["uid": 7, "flags": ["\\Seen"], "size": 452, "from": "A <a@example.com>", "fromName": "", "to": "b@example.com",
-                                  "subject": "Hi", "received": "2026-12-07T04:20:42.000Z", "hasAttachments": true, "emlName": "Hi.eml"])
+    let message = MessageSummary([
+        "uid": 7, "flags": ["\\Seen"], "size": 452, "from": "A <a@example.com>", "fromName": "", "to": "b@example.com",
+        "subject": "Hi", "received": "2026-12-07T04:20:42.000Z", "hasAttachments": true, "emlName": "Hi.eml",
+    ])
     #expect(message?.seen == true)
     #expect(message?.flagged == false)
     #expect(message?.sender == "A <a@example.com>")
@@ -83,7 +89,9 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(senderInitials(name: "Alice", address: "a@example.com") == "A")
     #expect(senderInitials(name: "", address: "bob@example.com") == "B")
     #expect(senderInitials(name: "", address: "") == "?")
-    #expect(addressList([["name": "Test User", "address": "t@example.com"], ["name": "", "address": "b@example.com"]]) == "Test User <t@example.com>, b@example.com")
+    #expect(
+        addressList([["name": "Test User", "address": "t@example.com"], ["name": "", "address": "b@example.com"]]) == "Test User <t@example.com>, b@example.com"
+    )
     #expect(addressList(nil) == "")
     #expect(sizeText(452) == "452 bytes")
 }

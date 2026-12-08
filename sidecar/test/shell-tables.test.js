@@ -190,6 +190,9 @@ const refused = [
         t => (t.ui.structure_problems.deep_nesting = 'Nested deeper than 12 levels'),
         /does not name 10, the MAX_DEPTH/
     ],
+    ['a row platform table that replaces its kind', t => (t.settings.pages[0].groups[0].rows[0].mac = { kind: 'text' }), /replaces kind on mac/],
+    ['a row platform table without words', t => (t.settings.pages[0].groups[0].rows[0].linux = { description: '' }), /no words for description on linux/],
+    ['a dash in the words of a row on one platform', t => (t.settings.pages[0].groups[0].rows[0].windows = { title: 'A \u2014 B' }), /dashes/],
     ["a content limit that is not the sidecar's", t => (t.ui.words.part_truncated = 'Truncated at 2 MB'), /does not name 1 MB, the MAX_CONTENT/]
 ];
 
@@ -206,6 +209,16 @@ test('a platform table replaces the fields of a command on that platform only', 
     const swift = generateSwift(t);
     assert.match(swift, /id: \.dark, name: "dark", label: "Dark", accessKey: nil, submenuAccessKey: nil, menu: \.app/);
     assert.match(generateRust(t), /id: Command::Dark, name: "dark", label: "Dark", access_key: None, submenu_access_key: None, menu: Menu::View/);
+});
+
+test('a platform table replaces the words of a settings row on that platform only', () => {
+    const t = tables();
+    t.settings.pages[0].groups[0].rows[0].description = 'Everywhere.';
+    t.settings.pages[0].groups[0].rows[0].mac = { description: 'On the Mac.' };
+    validate(t.ui, t.settings);
+    assert.match(generateSwift(t), /key: "rest\.enabled", kind: \.toggle, title: "A", description: "On the Mac\."/);
+    assert.match(generateRust(t), /key: "rest\.enabled", kind: RowKind::Toggle, title: "A", description: Some\("Everywhere\."\)/);
+    assert.match(generateCpp(t), /\{"rest\.enabled", RowKind::Toggle, L"A", L"Everywhere\."/);
 });
 
 test('port defaults come from the sidecar', () => {

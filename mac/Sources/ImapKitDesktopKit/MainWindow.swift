@@ -59,7 +59,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         // F6 moves between the sidebar and the section, as on Windows and Linux
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 97, event.window === self.window,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad]).isEmpty else { return event }
+                event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad]).isEmpty
+            else { return event }
             self.toggleFocus()
             return nil
         }
@@ -111,7 +112,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
-    public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    public func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool)
+        -> NSToolbarItem?
+    {
         sectionItems.first { $0.itemIdentifier == itemIdentifier }
     }
 
@@ -558,12 +561,13 @@ final class SectionContainerController: NSViewController {
         fullView?.view.removeFromSuperview()
         fullView = nil
         // Connections, Messages and Client fill the section, without the line under the title
-        let full: FullSectionView? = switch info.id {
-        case .connections: ConnectionsView(app: app)
-        case .messages: MessagesView(app: app)
-        case .client: ClientView(app: app)
-        default: nil
-        }
+        let full: FullSectionView? =
+            switch info.id {
+            case .connections: ConnectionsView(app: app)
+            case .messages: MessagesView(app: app)
+            case .client: ClientView(app: app)
+            default: nil
+            }
         if let full {
             fullView = full
             content = nil
@@ -599,9 +603,11 @@ final class SectionContainerController: NSViewController {
         barFloats = floating
         if floating {
             view.addSubview(bar)
-            barOverArea = [bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-                           bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-                           bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20)]
+            barOverArea = [
+                bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+                bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+                bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            ]
             NSLayoutConstraint.activate(barOverArea)
         } else {
             contentStack.insertArrangedSubview(bar, at: 1)

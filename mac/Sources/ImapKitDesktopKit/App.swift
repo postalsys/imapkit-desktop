@@ -168,7 +168,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
             if let account = self.overviewAccount { params["account"] = account }
             self.sidecar.send("overview", params) { [weak self] reply in
                 if let self, case .success(let value) = reply, let overview = value as? [String: Any],
-                   !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:]) {
+                    !NSDictionary(dictionary: overview).isEqual(to: self.overview ?? [:])
+                {
                     // an account that went away: the sidecar shows the first one, and so does the picker from now on
                     if let asked = self.overviewAccount, overview["account"] as? String != asked { self.overviewAccount = nil }
                     self.overview = overview
@@ -234,12 +235,14 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
                     menu.addItem(item(command))
                     continue
                 }
-                let holder = menu.items.first { $0.title == title && $0.submenu != nil } ?? {
-                    let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                    holder.submenu = NSMenu(title: title)
-                    menu.addItem(holder)
-                    return holder
-                }()
+                let holder =
+                    menu.items.first { $0.title == title && $0.submenu != nil }
+                    ?? {
+                        let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                        holder.submenu = NSMenu(title: title)
+                        menu.addItem(holder)
+                        return holder
+                    }()
                 holder.submenu?.addItem(item(command))
             }
         }
@@ -299,7 +302,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
         view.addItem(.separator())
         let sidebar = view.addItem(withTitle: "Show Sidebar", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
-        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f").keyEquivalentModifierMask = [
+            .command, .control,
+        ]
         submenu("View", view)
 
         let window = NSMenu(title: "Window")

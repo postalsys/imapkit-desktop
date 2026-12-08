@@ -194,7 +194,7 @@ bool IsoToLocal(const std::string& iso, SYSTEMTIME& local) {
     if (sscanf_s(iso.c_str(), "%d-%d-%dT%d:%d:%d.%d", &year, &month, &day, &hour, &minute, &second, &millis) < 6) {
         return false;
     }
-    SYSTEMTIME utc = {static_cast<WORD>(year), static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
+    SYSTEMTIME utc = {static_cast<WORD>(year),   static_cast<WORD>(month), 0, static_cast<WORD>(day), static_cast<WORD>(hour), static_cast<WORD>(minute),
                       static_cast<WORD>(second), static_cast<WORD>(millis)};
     if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
         local = utc;

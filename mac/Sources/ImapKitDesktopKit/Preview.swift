@@ -148,8 +148,10 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: navigation
 
     /// The document of loadHTMLString loads, nothing else: a link opens outside, everything else is cancelled
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
         preferences.allowsContentJavaScript = false
         let url = navigationAction.request.url
         if navigationAction.navigationType == .other, url?.scheme == "about", navigationAction.targetFrame?.isMainFrame == true {
@@ -183,8 +185,10 @@ final class MessagePreview: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// No new windows: a link with a target opens outside like any other
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
-                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
         if navigationAction.navigationType == .linkActivated, opensExternally(navigationAction.request.url), let url = navigationAction.request.url {
             NSWorkspace.shared.open(url)
         }

@@ -52,7 +52,8 @@ Store g_client;
 void Append(const std::string& kind, const std::wstring& text, size_t indent = 0) {
     g_client.transcript.push_back({kind, text, indent, g_client.nextSeq++});
     if (g_client.transcript.size() > kMaxLines) {
-        g_client.transcript.erase(g_client.transcript.begin(), g_client.transcript.begin() + static_cast<std::ptrdiff_t>(g_client.transcript.size() - kKeptLines));
+        g_client.transcript.erase(g_client.transcript.begin(),
+                                  g_client.transcript.begin() + static_cast<std::ptrdiff_t>(g_client.transcript.size() - kKeptLines));
         g_client.dropped++;
     }
 }
@@ -346,8 +347,8 @@ ClientView::ClientView(HWND parent, const Fonts& fonts) : impl_(std::make_unique
     v.save = ui::Button(parent, L"Save\u2026", kSave);
     v.clear = ui::Button(parent, L"Clear", kClear);
     v.state = ui::Label(parent, g_client.state, IDC_CLIENT_STATE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
-    v.session = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0,
-                                0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIENT_SESSION)), GetModuleHandleW(nullptr), nullptr);
+    v.session = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,
+                                parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_CLIENT_SESSION)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(v.session, EM_SETTEXTMODE, TM_RICHTEXT, 0);
     // past the default 32K characters a rich edit cuts what it is given
     SendMessageW(v.session, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
@@ -420,7 +421,9 @@ void ClientView::Layout(const RECT& area) {
     Impl& v = *impl_;
     int buttonHeight = ui::ButtonHeight(v.fonts.dpi), ring = ui::RingSpace(v.fonts.dpi);
     HDWP moves = BeginDeferWindowPos(16);
-    auto place = [&](HWND window, int x, int y, int w, int h) { moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE); };
+    auto place = [&](HWND window, int x, int y, int w, int h) {
+        moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+    };
     // the connection line: the server, host, port, TLS, Connect; on two lines when the window is narrow
     int y = area.top - v.Px(12);
     int width = area.right - area.left;

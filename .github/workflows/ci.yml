@@ -58,6 +58,29 @@ jobs:
                   SHELLS_PARTIAL: "${{ contains(github.event.pull_request.labels.*.name, 'shells: partial') }}"
               run: git diff --name-only HEAD^1 HEAD | scripts/check-shells.sh
 
+    # Prettier and clang-format, quick and on every change; swift-format runs in the Mac job, rustfmt in the Linux one
+    format:
+        name: Formatting
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci
+            - name: Prettier
+              run: npm run format:check
+            # pinned, another version formats some lines differently; host-win/.clang-format-ignore leaves out the
+            # generated header and the 0.5 reference
+            - name: clang-format
+              run: |
+                  pipx install clang-format==23.1.5
+                  npm run format:cpp:check
+
     sidecar:
         name: Sidecar tests (Node ${{ matrix.node }}, ${{ matrix.os }})
         strategy:
@@ -149,6 +172,11 @@ jobs:
                       build/node
                   key: mac-${{ hashFiles('mac/Package.swift', 'mac/Sources/**', 'scripts/node-version') }}
                   restore-keys: mac-
+            # the toolchain's swift-format; the generated tables carry swift-format-ignore-file
+            - name: swift-format
+              run: |
+                  swift format --version
+                  npm run format:swift:check
             - run: brew install librsvg
             # the Structure tests read the sidecar's structures of the fixtures, which the script writes
             - run: npm ci --prefix sidecar
