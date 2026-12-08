@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/postalsys/imapkit-desktop/compare/v1.0.0...v1.0.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **mac:** the Listen on setting says that macOS may ask about incoming connections ([b69fc40](https://github.com/postalsys/imapkit-desktop/commit/b69fc40ba624a6963e7aeb7e07d4b4cabfd8846c))
+
 ## [1.0.0](https://github.com/postalsys/imapkit-desktop/compare/v0.5.0...v1.0.0) (2026-12-08)
 
 
