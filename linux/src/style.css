@@ -206,3 +206,9 @@ row.conflict .subtitle {
     padding-top: 0;
     padding-bottom: 0;
 }
+
+/* The dash of an account whose mailboxes are not open yet: 2 px, in the secondary text color (at least 3:1) */
+.accounts-not-opened {
+    background-color: alpha(currentColor, 0.6);
+    margin-right: 2px;
+}
