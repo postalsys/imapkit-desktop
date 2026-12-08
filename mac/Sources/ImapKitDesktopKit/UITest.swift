@@ -59,6 +59,20 @@ final class UITest {
         check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
     }
 
+    /// Add of a section's list opens its sheet in the Mac dialog layout; Cancel closes it
+    func fieldSheet(_ window: NSWindow, _ title: String, _ name: String) async {
+        guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
+            return check(false, "\(title): the Add button")
+        }
+        add.performClick(nil)
+        await wait("\(title) opens a sheet") { window.attachedSheet.map { text(in: $0.contentView!).first == title } ?? false }
+        guard let sheet = window.attachedSheet else { return }
+        await shot(sheet, name)
+        dialogLayout(sheet, primary: "OK", title)
+        views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.cancel }?.performClick(nil)
+        await wait("Cancel closes \(title)") { window.attachedSheet == nil }
+    }
+
     /// A sheet in the Mac dialog layout: the title at the top left, Cancel and then the default button at the bottom right
     func dialogLayout(_ sheet: NSWindow, primary: String, _ name: String) {
         guard let content = sheet.contentView,
@@ -1325,6 +1339,12 @@ final class UITest {
                     checkNames(window, "\(section)")
                 }
                 await shot(window, "mac-\(appearance.rawValue)-\(section)")
+                // the field sheets of SMTP and OAuth share the account sheets' layout; OAuth in dark too
+                if section == .smtp && appearance == .light {
+                    await fieldSheet(window, "Reject a recipient", "mac-light-smtp-reject-sheet")
+                } else if section == .oauth {
+                    await fieldSheet(window, "Add client", "mac-\(appearance.rawValue)-oauth-client-sheet")
+                }
             }
             app.mainWindow.select(.overview)
         }
