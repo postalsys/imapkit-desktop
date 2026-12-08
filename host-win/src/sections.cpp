@@ -139,19 +139,18 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
     // a port's field, for Port and OptionalPort: a change from 1 to 65535 goes to the draft
     auto portField = [&] {
         return ui::Field(window, view.Handle(handler([setting, key, fieldText] {
-                             long long port;
-                             if (ParseNumber(fieldText(), 1, 65535, port)) {
-                                 EditSetting(key, port);
-                             }
-                         })),
+            long long port;
+            if (ParseNumber(fieldText(), 1, 65535, port)) {
+                EditSetting(key, port);
+            }
+        })),
                          ES_RIGHT | ES_NUMBER);
     };
     // the control of each kind in one switch, so a new kind fails the build until it is drawn
     switch (row.kind) {
         case gen::RowKind::Toggle:
-            setting->toggle = ui::Switch(window, title, view.Handle(handler([setting, key] {
-                                                                         EditSetting(key, SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED);
-                                                                     })));
+            setting->toggle = ui::Switch(
+                window, title, view.Handle(handler([setting, key] { EditSetting(key, SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED); })));
             controls = {setting->toggle};
             break;
         case gen::RowKind::Port:
@@ -164,24 +163,24 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
         case gen::RowKind::OptionalPort:
             setting->field = portField();
             setting->toggle = ui::Switch(window, title, view.Handle(handler([setting, key] {
-                                                                         bool on = SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
-                                                                         EditSetting(key, on ? setting->lastPort : 0);
-                                                                     })));
+                bool on = SendMessageW(setting->toggle, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                EditSetting(key, on ? setting->lastPort : 0);
+            })));
             view.SetWidth(setting->field, kNumberWidth);
             view.SetWidth(setting->toggle, kUnitWidth);
             controls = {setting->field, setting->toggle};
             break;
         case gen::RowKind::Number: {
             setting->field = ui::Field(window, view.Handle(handler([setting, key, fieldText] {
-                                           const gen::Row& r = *setting->row;
-                                           std::wstring text = fieldText();
-                                           long long value;
-                                           if (text.find_first_not_of(L' ') == std::wstring::npos && r.nullable) {
-                                               EditSetting(key, nullptr);
-                                           } else if (ParseNumber(text, r.min, r.max, value)) {
-                                               EditSetting(key, value);
-                                           }
-                                       })),
+                const gen::Row& r = *setting->row;
+                std::wstring text = fieldText();
+                long long value;
+                if (text.find_first_not_of(L' ') == std::wstring::npos && r.nullable) {
+                    EditSetting(key, nullptr);
+                } else if (ParseNumber(text, r.min, r.max, value)) {
+                    EditSetting(key, value);
+                }
+            })),
                                        ES_RIGHT);
             if (row.nullable) {
                 // the default the server uses when it is empty, else No limit
@@ -202,11 +201,11 @@ void AddSettingRow(SectionView& view, Group& group, const gen::Row& row) {
             break;
         case gen::RowKind::Choice:
             setting->choice = ui::Choice(window, view.Handle(handler([setting, key] {
-                                             auto index = SendMessageW(setting->choice, CB_GETCURSEL, 0, 0);
-                                             if (index >= 0 && static_cast<size_t>(index) < setting->row->choicesCount) {
-                                                 EditSetting(key, setting->row->choices[index].value);
-                                             }
-                                         })));
+                auto index = SendMessageW(setting->choice, CB_GETCURSEL, 0, 0);
+                if (index >= 0 && static_cast<size_t>(index) < setting->row->choicesCount) {
+                    EditSetting(key, setting->row->choices[index].value);
+                }
+            })));
             for (size_t i = 0; i < row.choicesCount; i++) {
                 SendMessageW(setting->choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row.choices[i].label));
             }
@@ -630,27 +629,28 @@ private:
     void EditAccount(int index) {
         json users = Items("users");
         json values = index >= 0 ? users[static_cast<size_t>(index)] : json::object();
-        bool ok = EditDialog(MainWindow(), index < 0 ? L"Add test account" : L"Edit test account", {{L"User name", "username", {}}, {L"Password", "password", {}}},
-                             values, [users, index](const json& v) -> std::wstring {
-                                 std::wstring name = JsonText(v, "username");
-                                 if (name.empty()) {
-                                     return gen::words::UserNameMissing;
-                                 }
-                                 if (name.find_first_of(L" \t") != std::wstring::npos) {
-                                     return gen::words::UserNameSpaces;
-                                 }
-                                 for (size_t i = 0; i < users.size(); i++) {
-                                     if (static_cast<int>(i) != index && JsonText(users[i], "username") == name) {
-                                         return Words(gen::words::AccountExists, {{L"{name}", name}});
-                                     }
-                                 }
-                                 if (JsonText(v, "password").empty()) {
-                                     return gen::words::PasswordMissing;
-                                 }
-                                 return L"";
-                             },
-                             // the primary button says what it does: Add a new account, OK for changes
-                             index < 0 ? L"Add" : L"OK");
+        bool ok = EditDialog(
+            MainWindow(), index < 0 ? L"Add test account" : L"Edit test account", {{L"User name", "username", {}}, {L"Password", "password", {}}}, values,
+            [users, index](const json& v) -> std::wstring {
+                std::wstring name = JsonText(v, "username");
+                if (name.empty()) {
+                    return gen::words::UserNameMissing;
+                }
+                if (name.find_first_of(L" \t") != std::wstring::npos) {
+                    return gen::words::UserNameSpaces;
+                }
+                for (size_t i = 0; i < users.size(); i++) {
+                    if (static_cast<int>(i) != index && JsonText(users[i], "username") == name) {
+                        return Words(gen::words::AccountExists, {{L"{name}", name}});
+                    }
+                }
+                if (JsonText(v, "password").empty()) {
+                    return gen::words::PasswordMissing;
+                }
+                return L"";
+            },
+            // the primary button says what it does: Add a new account, OK for changes
+            index < 0 ? L"Add" : L"OK");
         if (!ok) {
             return;
         }
@@ -708,8 +708,7 @@ private:
         group.accessory.push_back(clear);
         group.accessory.push_back(Button(L"Load…", [this] { LoadScript(); }));
         List(
-            group, [this] { return Items("script").dump(); },
-            gen::words::ScriptEmpty,
+            group, [this] { return Items("script").dump(); }, gen::words::ScriptEmpty,
             [this, clear](Group& g) {
                 json rules = Items("script");
                 // nothing to clear without rules
@@ -733,7 +732,8 @@ private:
     void LoadScript() {
         std::wstring file = OpenFileDialog(MainWindow(), L"Load script rules", L"JSON files (*.json)\0*.json\0All files (*.*)\0*.*\0");
         if (!file.empty()) {
-            view_.Ask("readScript", {{"file", Narrow(file)}}, [](const json& rules) { EditSetting("script", rules.is_array() ? rules : json::array({rules})); });
+            view_.Ask("readScript", {{"file", Narrow(file)}},
+                      [](const json& rules) { EditSetting("script", rules.is_array() ? rules : json::array({rules})); });
         }
     }
 
@@ -866,7 +866,8 @@ private:
                     }
                     int index = static_cast<int>(i);
                     Item(g, JsonText(client, "id"), detail,
-                         {Button(gen::words::Edit, [this, index] { EditClient(index); }), Button(gen::words::Remove, [this, index] { RemoveItem("oauth.clients", index); })});
+                         {Button(gen::words::Edit, [this, index] { EditClient(index); }),
+                          Button(gen::words::Remove, [this, index] { RemoveItem("oauth.clients", index); })});
                 }
             });
     }
@@ -879,8 +880,8 @@ private:
         }
         json values = index >= 0 ? clients[static_cast<size_t>(index)] : json{{"consent", "default"}};
         bool ok = EditDialog(MainWindow(), index < 0 ? L"Add client" : L"Edit client",
-                             {{L"Client ID", "id", {}}, {L"Name", "name", {}}, {L"Redirect URIs", "redirectUris", {}}, {L"Sign-in", "consent", consents}}, values,
-                             [clients, index](const json& v) -> std::wstring {
+                             {{L"Client ID", "id", {}}, {L"Name", "name", {}}, {L"Redirect URIs", "redirectUris", {}}, {L"Sign-in", "consent", consents}},
+                             values, [clients, index](const json& v) -> std::wstring {
                                  std::wstring id = JsonText(v, "id");
                                  if (id.empty()) {
                                      return gen::words::ClientIdMissing;
@@ -895,7 +896,9 @@ private:
         if (!ok) {
             return;
         }
-        json client = {{"id", values.value("id", "")}, {"name", values.value("name", "")}, {"redirectUris", values.value("redirectUris", "")},
+        json client = {{"id", values.value("id", "")},
+                       {"name", values.value("name", "")},
+                       {"redirectUris", values.value("redirectUris", "")},
                        {"consent", values.value("consent", "default")}};
         if (index >= 0) {
             clients[static_cast<size_t>(index)] = client;
@@ -935,7 +938,8 @@ private:
             [this](Group& g) {
                 std::wstring address = TheState().restUrl;
                 if (!address.empty()) {
-                    Item(g, address, L"Requests from other computers need the token.", {Button(gen::words::Copy, [address] { CopyToClipboard(MainWindow(), address); })});
+                    Item(g, address, L"Requests from other computers need the token.",
+                         {Button(gen::words::Copy, [address] { CopyToClipboard(MainWindow(), address); })});
                 }
             });
     }

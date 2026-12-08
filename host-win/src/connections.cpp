@@ -26,7 +26,6 @@ struct Session {
     bool closed = false;
 };
 
-
 // a line of the protocol log
 struct Line {
     std::string session;
@@ -119,9 +118,6 @@ std::wstring LogText(const std::vector<const Line*>& lines, bool dataOnly) {
     }
     return text;
 }
-
-
-
 
 // sizes at 96 DPI
 constexpr int kStatsEvery = 2000;
@@ -342,7 +338,8 @@ struct ConnectionsView::Impl {
         const Session* session = SelectedSession();
         bool open = session && !session->closed;
         EnableWindow(GetDlgItem(parent, kDisconnect), open);
-        EnableWindow(GetDlgItem(parent, kClearClosed), std::any_of(g_store.sessions.begin(), g_store.sessions.end(), [](const Session& s) { return s.closed; }));
+        EnableWindow(GetDlgItem(parent, kClearClosed),
+                     std::any_of(g_store.sessions.begin(), g_store.sessions.end(), [](const Session& s) { return s.closed; }));
         EnableWindow(GetDlgItem(parent, kInject), open && session->kind == L"imap");
     }
 
@@ -414,8 +411,13 @@ struct ConnectionsView::Impl {
         rows.clear();
         int index = 0;
         for (const Session* session : ordered) {
-            std::wstring cells[] = {session->title, session->user, session->closed ? L"Closed" : session->state, session->mailbox, session->secure ? L"TLS" : L"",
-                                    session->address, ClockTime(session->started, false)};
+            std::wstring cells[] = {session->title,
+                                    session->user,
+                                    session->closed ? L"Closed" : session->state,
+                                    session->mailbox,
+                                    session->secure ? L"TLS" : L"",
+                                    session->address,
+                                    ClockTime(session->started, false)};
             LVITEMW item = {LVIF_TEXT};
             item.iItem = index;
             item.pszText = cells[0].data();
@@ -579,7 +581,9 @@ void ConnectionsView::Layout(const RECT& area) {
     int buttonHeight = ui::ButtonHeight(v.fonts.dpi), ring = ui::RingSpace(v.fonts.dpi);
     int width = area.right - area.left;
     HDWP moves = BeginDeferWindowPos(16);
-    auto place = [&](HWND window, int x, int y, int w, int h) { moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE); };
+    auto place = [&](HWND window, int x, int y, int w, int h) {
+        moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+    };
     // the counters on a line of their own under the title, then the heading of the sessions with their buttons
     int y = area.top - v.Px(6);
     place(v.counters, area.left, y, width, v.Px(18));
@@ -685,7 +689,8 @@ bool ConnectionsView::Command(int id, int code) {
             }
             json values = {{"data", "* OK [ALERT] Server maintenance in 5 minutes"}};
             std::string sessionId = session->id;
-            if (EditDialog(MainWindow(), L"Send raw data to " + session->title, {{L"The line goes to the client as it is, the server adds CRLF.", "data", {}}}, values,
+            if (EditDialog(MainWindow(), L"Send raw data to " + session->title, {{L"The line goes to the client as it is, the server adds CRLF.", "data", {}}},
+                           values,
                            [](const json& value) { return JsonText(value, "data").empty() ? std::wstring(L"Enter the line to send.") : std::wstring(); })) {
                 TheSidecar().Call("inject", {{"id", sessionId}, {"data", values.value("data", "")}}, [](const json&, const std::string& error) {
                     if (!error.empty()) {
@@ -700,7 +705,8 @@ bool ConnectionsView::Command(int id, int code) {
             CopyToClipboard(MainWindow(), LogText(v.Shown(), id == kCopyData));
             return true;
         case kSave: {
-            std::wstring file = SaveFileDialog(MainWindow(), L"Save the protocol log", L"Text files (*.txt)\0*.txt\0All files (*.*)\0*.*\0", L"txt", L"protocol-log");
+            std::wstring file = SaveFileDialog(MainWindow(), L"Save the protocol log", L"Text files (*.txt)\0*.txt\0All files (*.*)\0*.*\0", L"txt",
+                                               L"protocol-log");
             if (!file.empty() && !WriteTextFile(file, LogText(v.Shown(), false))) {
                 ReportError("Could not write " + Narrow(file));
             }

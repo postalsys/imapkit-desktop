@@ -63,13 +63,14 @@ std::wstring ReaderDocument(const std::wstring& html, bool dark, bool remoteImag
         COLORREF card = look::Color(look::Role::Card);
         wchar_t cover[80] = L"";
         swprintf_s(cover, L"background:#%02x%02x%02x;", GetRValue(card), GetGValue(card), GetBValue(card));
-        blocked = L"img[src^=\"http\"]{display:inline-block;position:relative;box-sizing:border-box;min-width:64px;min-height:64px;"
-                  L"border:1px solid rgba(128,128,128,.6);overflow:hidden;vertical-align:top}"
-                  L"img[src^=\"http\"]::before{content:attr(alt);position:absolute;inset:0;padding:4px 3px;font-size:14px;" +
-                  std::wstring(cover) + L"}";
+        blocked =
+            L"img[src^=\"http\"]{display:inline-block;position:relative;box-sizing:border-box;min-width:64px;min-height:64px;"
+            L"border:1px solid rgba(128,128,128,.6);overflow:hidden;vertical-align:top}"
+            L"img[src^=\"http\"]::before{content:attr(alt);position:absolute;inset:0;padding:4px 3px;font-size:14px;" +
+            std::wstring(cover) + L"}";
     }
-    return html.substr(0, end + 1) +
-           L"<style>" + std::wstring(pane) + blocked + L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
+    return html.substr(0, end + 1) + L"<style>" + std::wstring(pane) + blocked +
+           L"html{font-family:\"Segoe UI\",sans-serif;font-size:14px}body{margin:12px 16px}"
            L":root{--mono:\"Cascadia Mono\",Consolas,monospace;--mono-size:12px}</style>" +
            html.substr(end + 1);
 }
@@ -106,7 +107,8 @@ void WithEnvironment(std::function<void(ICoreWebView2Environment*)> done) {
     g_creating = true;
     std::wstring folder = UserDataFolder();
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-        nullptr, folder.c_str(), nullptr, Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT result, ICoreWebView2Environment* environment) {
+        nullptr, folder.c_str(), nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT result, ICoreWebView2Environment* environment) {
             g_creating = false;
             if (SUCCEEDED(result)) {
                 g_environment = environment;
@@ -209,32 +211,30 @@ void Preview::Configure() {
         nullptr);
 
     // links open in the browser, the pane only ever shows the documents it is given
-    view_->add_NavigationStarting(
-        Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
-            LPWSTR uri = nullptr;
-            args->get_Uri(&uri);
-            if (!StartsWith(uri, L"data:") && !StartsWith(uri, L"about:")) {
-                args->put_Cancel(TRUE);
-                BOOL user = FALSE;
-                args->get_IsUserInitiated(&user);
-                if (user) {
-                    OpenExternally(uri);
-                }
-            }
-            CoTaskMemFree(uri);
-            return S_OK;
-        }).Get(),
-        nullptr);
-    view_->add_NewWindowRequested(
-        Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
-            LPWSTR uri = nullptr;
-            args->get_Uri(&uri);
-            args->put_Handled(TRUE);
-            OpenExternally(uri);
-            CoTaskMemFree(uri);
-            return S_OK;
-        }).Get(),
-        nullptr);
+    view_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
+                                      LPWSTR uri = nullptr;
+                                      args->get_Uri(&uri);
+                                      if (!StartsWith(uri, L"data:") && !StartsWith(uri, L"about:")) {
+                                          args->put_Cancel(TRUE);
+                                          BOOL user = FALSE;
+                                          args->get_IsUserInitiated(&user);
+                                          if (user) {
+                                              OpenExternally(uri);
+                                          }
+                                      }
+                                      CoTaskMemFree(uri);
+                                      return S_OK;
+                                  }).Get(),
+                                  nullptr);
+    view_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
+                                      LPWSTR uri = nullptr;
+                                      args->get_Uri(&uri);
+                                      args->put_Handled(TRUE);
+                                      OpenExternally(uri);
+                                      CoTaskMemFree(uri);
+                                      return S_OK;
+                                  }).Get(),
+                                  nullptr);
     view_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) {
                                        finished_++;
                                        // for the UI test: how many documents finished loading, on the window the preview lies in

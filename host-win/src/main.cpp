@@ -375,7 +375,6 @@ std::optional<gen::Command> Resolve(gen::Command command) {
     return std::nullopt;
 }
 
-
 // a question with the button of its action and the one that declines it (Cancel, Later), true for the action
 bool Ask(HWND owner, const wchar_t* title, const std::wstring& text, const wchar_t* action, const wchar_t* decline, PCWSTR icon) {
     TASKDIALOG_BUTTON buttons[] = {{IDOK, action}, {IDCANCEL, decline}};
@@ -555,9 +554,7 @@ std::wstring AccessKey(const std::wstring& label, std::wstring& used, const std:
             return take(at);
         }
     }
-    auto free = [&](size_t at) {
-        return iswalpha(label[at]) && !taken(at) && reserved.find(static_cast<wchar_t>(towlower(label[at]))) == std::wstring::npos;
-    };
+    auto free = [&](size_t at) { return iswalpha(label[at]) && !taken(at) && reserved.find(static_cast<wchar_t>(towlower(label[at]))) == std::wstring::npos; };
     for (size_t at = 0; at < label.size(); at++) {
         if (wordStart(at) && free(at)) {
             return take(at);
@@ -612,12 +609,14 @@ void FillMenu(HMENU popup, gen::Menu which) {
             if (!submenu || wcscmp(submenuTitle, info.submenu) != 0) {
                 submenu = CreatePopupMenu();
                 submenuTitle = info.submenu;
-                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), AccessKey(info.submenu, used[popup], reserved, info.submenuAccessKey).c_str());
+                AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu),
+                            AccessKey(info.submenu, used[popup], reserved, info.submenuAccessKey).c_str());
             }
             target = submenu;
         }
         // the first command after the sections has their separator already
-        bool afterSeparator = GetMenuItemCount(target) > 0 && (GetMenuState(target, static_cast<UINT>(GetMenuItemCount(target) - 1), MF_BYPOSITION) & MF_SEPARATOR);
+        bool afterSeparator = GetMenuItemCount(target) > 0 &&
+                              (GetMenuState(target, static_cast<UINT>(GetMenuItemCount(target) - 1), MF_BYPOSITION) & MF_SEPARATOR);
         if (info.separatorBefore && GetMenuItemCount(target) > 0 && !afterSeparator) {
             AppendMenuW(target, MF_SEPARATOR, 0, nullptr);
         }
@@ -1045,15 +1044,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     // 101 is the icon of app.rc
-    wc.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
-                                             GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIcon = static_cast<HICON>(
+        LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
     wc.hIconSm = SmallIcon();
     wc.lpszClassName = kMainClass;
     RegisterClassExW(&wc);
 
     // made hidden at the system's place, sized for the DPI of its screen, shown once the sidecar said hello
-    HWND hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kMainClass, gen::words::AppName, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
-                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, BuildMenu(), instance, nullptr);
+    HWND hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kMainClass, gen::words::AppName, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
+                                CW_USEDEFAULT, CW_USEDEFAULT, nullptr, BuildMenu(), instance, nullptr);
     UINT dpi = look::WindowDpi(hwnd);
     // 1280 by 800 where that is at most 85 percent of the screen's work area, else 1040 by 700
     MONITORINFO screen = {sizeof(screen)};

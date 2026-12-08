@@ -76,7 +76,12 @@ std::vector<uint8_t> Base64(const std::string& text) {
     std::vector<uint8_t> out;
     int value = 0, bits = -8;
     for (char c : text) {
-        int digit = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        int digit = c >= 'A' && c <= 'Z'   ? c - 'A'
+                    : c >= 'a' && c <= 'z' ? c - 'a' + 26
+                    : c >= '0' && c <= '9' ? c - '0' + 52
+                    : c == '+'             ? 62
+                    : c == '/'             ? 63
+                                           : -1;
         if (digit < 0) {
             continue;
         }
@@ -104,8 +109,8 @@ HBITMAP DecodePicture(const std::vector<uint8_t>& octets, SIZE& size) {
     ComPtr<IWICFormatConverter> converter;
     UINT width = 0, height = 0;
     if (!stream || FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
-        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 || width > 8192 || height > 8192 ||
-        FAILED(wic->CreateFormatConverter(converter.GetAddressOf())) ||
+        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 || width > 8192 ||
+        height > 8192 || FAILED(wic->CreateFormatConverter(converter.GetAddressOf())) ||
         FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
         return nullptr;
     }
@@ -129,8 +134,8 @@ HBITMAP DecodePicture(const std::vector<uint8_t>& octets, SIZE& size) {
 
 // the Headers tab: the header fields in their order, in a list view (Name, Value)
 HWND MakeHeadersList(HWND parent, int id, UINT dpi) {
-    HWND list = CreateWindowExW(0, WC_LISTVIEWW, L"Headers", WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER, 0, 0,
-                                0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+    HWND list = CreateWindowExW(0, WC_LISTVIEWW, L"Headers", WS_CHILD | WS_TABSTOP | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_NOSORTHEADER, 0, 0, 0,
+                                0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
     const wchar_t* titles[] = {L"Name", L"Value"};
     int widths[] = {150, 400};
@@ -274,10 +279,12 @@ struct StructureEditor::Impl {
         raw = Button(gen::words::PartRaw, IDC_STRUCT_RAW, look::ButtonKind::Subtle);
         decoded = Button(gen::words::PartDecoded, IDC_STRUCT_DECODED, look::ButtonKind::Subtle);
         info = ui::Label(host, L"", IDC_STRUCT_PART_INFO, SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS);
-        content = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0, 0,
-                                  0, host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STRUCT_CONTENT)), instance, nullptr);
+        content = CreateWindowExW(0, L"EDIT", L"",
+                                  WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL, 0, 0, 0, 0,
+                                  host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STRUCT_CONTENT)), instance, nullptr);
         SendMessageW(content, EM_SETLIMITTEXT, 0, 0);
-        image = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_OWNERDRAW, 0, 0, 0, 0, host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STRUCT_IMAGE)), instance, nullptr);
+        image = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_OWNERDRAW, 0, 0, 0, 0, host, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_STRUCT_IMAGE)),
+                                instance, nullptr);
         problemList = ui::Label(host, L"", IDC_STRUCT_PROBLEM_LIST, SS_LEFT | SS_NOPREFIX);
         problemRows = List(IDC_STRUCT_PROBLEM_ROWS, gen::words::StructureProblemsTitle);
         AccessibleGroup(host, gen::words::ViewStructure);
@@ -306,8 +313,8 @@ struct StructureEditor::Impl {
         if (!host) {
             return;
         }
-        for (HWND window : {outlineTab, wireTab, headersTab, hints, expand, collapse, copy, filter, problems, headers, noMatch, close, command, raw, decoded, info, problemList,
-                            commandCopy}) {
+        for (HWND window : {outlineTab, wireTab, headersTab, hints, expand, collapse, copy, filter, problems, headers, noMatch, close, command, raw, decoded,
+                            info, problemList, commandCopy}) {
             SendMessageW(window, WM_SETFONT, reinterpret_cast<WPARAM>(fonts.text), FALSE);
         }
         for (int i = 0; i < 4; i++) {
@@ -432,9 +439,7 @@ struct StructureEditor::Impl {
     // "2 warnings, 1 info", or No problems
     std::wstring ProblemCountText() const {
         int warnings = model.warnings, infos = model.infos;
-        auto count = [](int n, const wchar_t* one, const wchar_t* many) {
-            return n == 1 ? std::wstring(one) : Words(many, {{L"{n}", std::to_wstring(n)}});
-        };
+        auto count = [](int n, const wchar_t* one, const wchar_t* many) { return n == 1 ? std::wstring(one) : Words(many, {{L"{n}", std::to_wstring(n)}}); };
         std::wstring text;
         if (warnings) {
             text = count(warnings, gen::words::ProblemsWarningOne, gen::words::ProblemsWarnings);
@@ -660,7 +665,8 @@ struct StructureEditor::Impl {
             bool hidden = part >= 0 && !shown[static_cast<size_t>(part)];
             if (!Filtering()) {
                 for (int at = part; at >= 0 && !hidden; at = model.parts[static_cast<size_t>(at)].parent) {
-                    hidden = folded.count(at) > 0 && static_cast<int>(i) > partStart[static_cast<size_t>(at)] && static_cast<int>(i) < partEnd[static_cast<size_t>(at)];
+                    hidden = folded.count(at) > 0 && static_cast<int>(i) > partStart[static_cast<size_t>(at)] &&
+                             static_cast<int>(i) < partEnd[static_cast<size_t>(at)];
                 }
             }
             if (hidden) {
@@ -863,7 +869,9 @@ struct StructureEditor::Impl {
         }
     }
 
-    const structure::Part* Selected() const { return selected >= 0 && static_cast<size_t>(selected) < model.parts.size() ? &model.parts[static_cast<size_t>(selected)] : nullptr; }
+    const structure::Part* Selected() const {
+        return selected >= 0 && static_cast<size_t>(selected) < model.parts.size() ? &model.parts[static_cast<size_t>(selected)] : nullptr;
+    }
 
     void Select(int part) {
         if (part < 0 || static_cast<size_t>(part) >= model.parts.size()) {
@@ -963,7 +971,8 @@ struct StructureEditor::Impl {
         std::string text = part->wire;
         if (!part->hasWire && partStart.size() > static_cast<size_t>(selected) && partStart[static_cast<size_t>(selected)] >= 0) {
             // past the 1 MB of slices: the part's lines without their hints, which give its BODYSTRUCTURE
-            for (int i = partStart[static_cast<size_t>(selected)]; i <= std::max(partStart[static_cast<size_t>(selected)], partEnd[static_cast<size_t>(selected)]); i++) {
+            for (int i = partStart[static_cast<size_t>(selected)];
+                 i <= std::max(partStart[static_cast<size_t>(selected)], partEnd[static_cast<size_t>(selected)]); i++) {
                 for (const structure::Piece& piece : model.wireLines[static_cast<size_t>(i)].pieces) {
                     text += piece.kind == structure::Token::Hint ? std::string() : piece.text;
                 }
@@ -1032,7 +1041,8 @@ struct StructureEditor::Impl {
         SetWindowTextW(command, Widen(part->command).c_str());
         std::wstring list;
         for (const structure::Problem& problem : part->problems) {
-            list += (list.empty() ? L"" : L"\n") + std::wstring(problem.level == "warning" ? gen::words::ProblemWarning : gen::words::ProblemInfo) + L": " + ProblemText(problem);
+            list += (list.empty() ? L"" : L"\n") + std::wstring(problem.level == "warning" ? gen::words::ProblemWarning : gen::words::ProblemInfo) + L": " +
+                    ProblemText(problem);
         }
         SetWindowTextW(problemList, list.c_str());
         Layout();
@@ -1090,7 +1100,8 @@ struct StructureEditor::Impl {
             if (picture) {
                 std::wstring words = L"Picture, " + std::to_wstring(pictureSize.cx) + L" x " + std::to_wstring(pictureSize.cy) + L" px";
                 SetWindowTextW(image, words.c_str());
-                note += L", " + Words(gen::words::InspectorImageSize, {{L"{width}", std::to_wstring(pictureSize.cx)}, {L"{height}", std::to_wstring(pictureSize.cy)}});
+                note += L", " +
+                        Words(gen::words::InspectorImageSize, {{L"{width}", std::to_wstring(pictureSize.cx)}, {L"{height}", std::to_wstring(pictureSize.cy)}});
             } else {
                 note += L", the picture could not be read";
             }
@@ -1167,7 +1178,8 @@ struct StructureEditor::Impl {
         int buttonHeight = ui::ButtonHeight(fonts.dpi), ring = ui::RingSpace(fonts.dpi);
         HDWP moves = BeginDeferWindowPos(40);
         auto place = [&](HWND window, int x, int y, int w, int h, bool shown) {
-            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h),
+                                   SWP_NOZORDER | SWP_NOACTIVATE | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
         };
         // the bar: the modes as a segmented control at the left, the actions at the right. The tabs' faces, the filter's
         // frame and the reading pane's switcher above start on one inset, 16 pixels from the pane's edge (the editor lies
@@ -1228,10 +1240,12 @@ struct StructureEditor::Impl {
         place(noMatch, view.left, view.top + Px(24), view.right - view.left, Px(24), tree && Filtering() && rows.empty());
         // the Problems list: its heading drawn here, Close at its right
         bool problemsShown = lower && g_bottom == Bottom::Problems;
-        place(problemRows, inspectorBox.left, inspectorBox.top + Px(40), inspectorBox.right - inspectorBox.left, inspectorBox.bottom - inspectorBox.top - Px(40), problemsShown);
+        place(problemRows, inspectorBox.left, inspectorBox.top + Px(40), inspectorBox.right - inspectorBox.left,
+              inspectorBox.bottom - inspectorBox.top - Px(40), problemsShown);
         LayoutInspector(place, inspector, lower);
         EndDeferWindowPos(moves);
-        ListView_SetColumnWidth(headers, 1, std::max<int>(Px(200), view.right - view.left - ListView_GetColumnWidth(headers, 0) - GetSystemMetrics(SM_CXVSCROLL)));
+        ListView_SetColumnWidth(headers, 1,
+                                std::max<int>(Px(200), view.right - view.left - ListView_GetColumnWidth(headers, 0) - GetSystemMetrics(SM_CXVSCROLL)));
         RECT outlineClient;
         GetClientRect(outline, &outlineClient);
         if (outlineClient.right != outlineWidth) {
@@ -1253,7 +1267,8 @@ struct StructureEditor::Impl {
     void ShowWireSelection() {
         for (size_t i = 0; i < visual.size(); i++) {
             int line = visual[i].line;
-            if (line >= 0 && model.wireLines[static_cast<size_t>(line)].part == selected && model.wireLines[static_cast<size_t>(line)].opens && visual[i].first) {
+            if (line >= 0 && model.wireLines[static_cast<size_t>(line)].part == selected && model.wireLines[static_cast<size_t>(line)].opens &&
+                visual[i].first) {
                 SendMessageW(wire, LB_SETCURSEL, i, 0);
                 return;
             }
@@ -1427,7 +1442,8 @@ struct StructureEditor::Impl {
         }
         bool warning = std::any_of(part.problems.begin(), part.problems.end(), [](const structure::Problem& p) { return p.level == "warning"; });
         const look::AlphaMask& mark = CachedIcon(warning ? "warning" : "info", Px(14));
-        canvas.Mask(mark, GlyphX() + (Px(16) - mark.size) / 2, top + (height - mark.size) / 2, warning ? Theme(gen::structure_colors::Problem) : Theme(gen::structure_colors::Nil));
+        canvas.Mask(mark, GlyphX() + (Px(16) - mark.size) / 2, top + (height - mark.size) / 2,
+                    warning ? Theme(gen::structure_colors::Problem) : Theme(gen::structure_colors::Nil));
     }
 
     void DrawChevron(look::Canvas& canvas, bool open, int top, int height) {
@@ -1558,10 +1574,12 @@ struct StructureEditor::Impl {
         int x = face.left + Px(10);
         if (glyph) {
             const look::AlphaMask& mark = CachedIcon(warnings ? "warning" : "info", Px(14));
-            canvas.Mask(mark, x, (face.top + face.bottom - mark.size) / 2, warnings ? Theme(gen::structure_colors::Problem) : Theme(gen::structure_colors::Nil));
+            canvas.Mask(mark, x, (face.top + face.bottom - mark.size) / 2,
+                        warnings ? Theme(gen::structure_colors::Problem) : Theme(gen::structure_colors::Nil));
         }
         RECT text = {x + glyph, face.top, face.right - Px(8), face.bottom};
-        canvas.Text(words, text, look::Color(disabled ? look::Role::GrayText : look::Role::Text), fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        canvas.Text(words, text, look::Color(disabled ? look::Role::GrayText : look::Role::Text), fonts.text,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             canvas.FocusRing(face, Px(4));
         }
@@ -1683,7 +1701,8 @@ struct StructureEditor::Impl {
         // the Problems list's heading
         if (IsWindowVisible(problemRows)) {
             RECT heading = {inspectorBox.left + Px(14), inspectorBox.top + Px(8), inspectorBox.right - Px(48), inspectorBox.top + Px(36)};
-            canvas.Text(gen::words::StructureProblemsTitle, heading, look::Color(look::Role::Text), fonts.semibold, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            canvas.Text(gen::words::StructureProblemsTitle, heading, look::Color(look::Role::Text), fonts.semibold,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         if (editorBox.bottom > editorBox.top) {
             RECT top = {editorBox.left, editorBox.top, editorBox.right, editorBox.top + 1};
@@ -1691,7 +1710,8 @@ struct StructureEditor::Impl {
             canvas.Fill({editorBox.left, editorBox.top + 1, editorBox.right, editorBox.bottom}, look::Argb(255, surfaceColor));
         }
         if (splitBox.bottom > splitBox.top) {
-            RECT split = {splitBox.left, splitBox.top + (splitBox.bottom - splitBox.top) / 2, splitBox.right, splitBox.top + (splitBox.bottom - splitBox.top) / 2 + 1};
+            RECT split = {splitBox.left, splitBox.top + (splitBox.bottom - splitBox.top) / 2, splitBox.right,
+                          splitBox.top + (splitBox.bottom - splitBox.top) / 2 + 1};
             canvas.Fill(split, look::Argb(255, line));
             RECT grip = {(splitBox.left + splitBox.right) / 2 - Px(16), split.top - Px(1), (splitBox.left + splitBox.right) / 2 + Px(16), split.top + Px(2)};
             canvas.Fill(grip, look::Argb(255, look::Color(look::Role::GrayText)), Px(1));

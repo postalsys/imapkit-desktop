@@ -147,8 +147,8 @@ std::string GoldenLine(const Part& part) {
     for (const Problem& problem : part.problems) {
         problems += (problems.empty() ? "" : ",") + problem.id;
     }
-    return field(part.number) + " | " + std::to_string(part.depth) + " | " + field(part.type) + " | " + field(part.encoding) + " | " + number(part.size) + " | " +
-           number(part.lines) + " | " + field(part.details) + " | " + field(problems);
+    return field(part.number) + " | " + std::to_string(part.depth) + " | " + field(part.type) + " | " + field(part.encoding) + " | " + number(part.size) +
+           " | " + number(part.lines) + " | " + field(part.details) + " | " + field(problems);
 }
 
 std::string GoldenText(const Model& model) {

@@ -499,7 +499,8 @@ bool DrawButton(const DRAWITEMSTRUCT& item) {
     RECT face = item.rcItem;
     int ring = Px(item.hwndItem, kRingSpace);
     InflateRect(&face, -ring, -ring);
-    look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
+    look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0,
+                                       (item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT));
     auto* icon = static_cast<const char*>(GetPropW(item.hwndItem, kIcon));
     auto* lead = static_cast<const char*>(GetPropW(item.hwndItem, kLead));
     UINT dpi = look::WindowDpi(item.hwndItem);

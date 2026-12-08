@@ -80,8 +80,8 @@ void Sidebar::Create(HWND parent) {
     parent_ = parent;
     HINSTANCE instance = GetModuleHandleW(nullptr);
     auto child = [&](const wchar_t* className, const wchar_t* text, DWORD style, int id) {
-        HWND control = CreateWindowExW(0, className, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, parent,
-                                       reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+        HWND control = CreateWindowExW(0, className, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                                       instance, nullptr);
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(fonts_.text), FALSE);
         return control;
     };
@@ -346,8 +346,9 @@ void Sidebar::DrawRow(const DRAWITEMSTRUCT& item) {
         // a count as a dot on the icon, the number is in the row's name for screen readers
         if (BadgeCount(shown_, gen::kSections[row.index].badge) > 0) {
             int size = Px(6);
-            canvas.Ellipse({iconLeft + icon.size - size / 2, middle - icon.size / 2 - size / 2, iconLeft + icon.size + size / 2, middle - icon.size / 2 + size / 2},
-                           look::Argb(255, look::Color(look::Role::Accent)));
+            canvas.Ellipse(
+                {iconLeft + icon.size - size / 2, middle - icon.size / 2 - size / 2, iconLeft + icon.size + size / 2, middle - icon.size / 2 + size / 2},
+                look::Argb(255, look::Color(look::Role::Accent)));
         }
     } else {
         DrawRowWords(canvas, row, pill, iconLeft);
@@ -413,7 +414,8 @@ void Sidebar::DrawButton(const DRAWITEMSTRUCT& item) {
         // the filled glyph of what a click does; the words stay the button's name
         look::DrawButton(canvas, face, kind, state, L"", fonts_.text, fonts_.dpi, Px(kRingSpace));
         look::AlphaMask icon = IconMask(shown_.server == ServerState::Running ? "stop_filled" : "play_filled", Px(16));
-        COLORREF ink = kind == look::ButtonKind::Accent && !state.disabled ? RGB(255, 255, 255) : look::Color(state.disabled ? look::Role::GrayText : look::Role::Text);
+        COLORREF ink = kind == look::ButtonKind::Accent && !state.disabled ? RGB(255, 255, 255)
+                                                                           : look::Color(state.disabled ? look::Role::GrayText : look::Role::Text);
         if (kind == look::ButtonKind::Accent && !state.disabled && look::Dark()) {
             ink = RGB(0, 0, 0);
         }
@@ -458,8 +460,7 @@ LRESULT CALLBACK Sidebar::ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
         case WM_KEYDOWN:
         case WM_SETFOCUS:
             // the focus ring only while the keyboard moved the focus, as Fluent's focus visuals
-            if (bool pointer = message == WM_LBUTTONDOWN || (message == WM_SETFOCUS && GetKeyState(VK_LBUTTON) < 0);
-                pointer != sidebar->listPointer_) {
+            if (bool pointer = message == WM_LBUTTONDOWN || (message == WM_SETFOCUS && GetKeyState(VK_LBUTTON) < 0); pointer != sidebar->listPointer_) {
                 sidebar->listPointer_ = pointer;
                 invalidate(static_cast<int>(SendMessageW(hwnd, LB_GETCURSEL, 0, 0)));
             }

@@ -58,7 +58,8 @@ int main(int argc, char** argv) {
                 closes = closes || (line.part == static_cast<int>(i) && line.closes);
             }
             if (!opens || !closes) {
-                std::cerr << "FAIL " << name << ": Wire has no " << (opens ? "end" : "start") << " of part " << model.parts[i].number << " (" << model.parts[i].type << ")\n";
+                std::cerr << "FAIL " << name << ": Wire has no " << (opens ? "end" : "start") << " of part " << model.parts[i].number << " ("
+                          << model.parts[i].type << ")\n";
                 failed++;
             }
         }

@@ -121,8 +121,8 @@ inline COLORREF TextOnAccent(bool dark) {
 
 // a color with an opacity, for what is drawn over Mica (WinUI's translucent fills): 0xAARRGGBB, as GDI+ takes it
 constexpr uint32_t Argb(int alpha, COLORREF color) {
-    return (static_cast<uint32_t>(alpha) << 24) | (static_cast<uint32_t>(GetRValue(color)) << 16) |
-           (static_cast<uint32_t>(GetGValue(color)) << 8) | GetBValue(color);
+    return (static_cast<uint32_t>(alpha) << 24) | (static_cast<uint32_t>(GetRValue(color)) << 16) | (static_cast<uint32_t>(GetGValue(color)) << 8) |
+           GetBValue(color);
 }
 
 // `argb` laid over the opaque `under`, the color it shows as

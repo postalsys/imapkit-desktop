@@ -46,8 +46,8 @@ void SectionView::Create(HWND parent) {
         wc.lpszClassName = kSectionClass;
         RegisterClassW(&wc);
     }
-    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSectionClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_VSCROLL, 0, 0, 0, 0,
-                            parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION)), instance, this);
+    hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kSectionClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPCHILDREN | WS_VSCROLL, 0, 0, 0, 0, parent,
+                            reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_SECTION)), instance, this);
     // the scroll bar as Windows 11's own apps have it, light or dark (again on a change of the look, OnLookChange)
     look::ThemeScrollHost(hwnd_);
     title_ = ui::Label(hwnd_, L"", IDC_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
@@ -435,7 +435,9 @@ int SectionView::LayoutRow(Placer& placer, Row& row, int left, int width, int y)
     for (size_t i = 0; i < row.controls.size(); i++) {
         HWND control = row.controls[i];
         bool label = !ui::IsButton(control) && IsClass(control, L"Static");
-        controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight : label ? std::max(Px(34), TextHeightOf(control, widths[i]) + Px(8)) : Px(34));
+        controlsHeight = std::max(controlsHeight, ui::IsButton(control) ? buttonHeight
+                                                  : label               ? std::max(Px(34), TextHeightOf(control, widths[i]) + Px(8))
+                                                                        : Px(34));
     }
     int textLeft = left + Px(kRowPadding);
     int textWidth = width - 2 * Px(kRowPadding) - controlsWidth;
@@ -707,7 +709,9 @@ LRESULT SectionView::ControlColor(UINT message, HDC dc, HWND control) {
         }
     }
     auto ink = inks_.find(control);
-    look::Role role = ink != inks_.end() ? ink->second : (GetDlgCtrlID(control) == IDC_COUNTERS || GetDlgCtrlID(control) == IDC_CLIENT_STATE) ? look::Role::GrayText : look::Role::Text;
+    look::Role role = ink != inks_.end()                                                                     ? ink->second
+                      : (GetDlgCtrlID(control) == IDC_COUNTERS || GetDlgCtrlID(control) == IDC_CLIENT_STATE) ? look::Role::GrayText
+                                                                                                             : look::Role::Text;
     if (full_ && full_->Quiet(control)) {
         role = look::Role::GrayText;
     }

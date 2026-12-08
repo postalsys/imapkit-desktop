@@ -168,8 +168,8 @@ HWND MakeFolderPanel(HWND parent) {
         wc.style = CS_DROPSHADOW;
         RegisterClassW(&wc);
     }
-    HWND panel = CreateWindowExW(WS_EX_CONTROLPARENT, kFolderPanelClass, L"Folders", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr,
-                                 instance, nullptr);
+    HWND panel = CreateWindowExW(WS_EX_CONTROLPARENT, kFolderPanelClass, L"Folders", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0,
+                                 parent, nullptr, instance, nullptr);
     SetPropW(panel, kSectionProp, parent);
     return panel;
 }
@@ -214,7 +214,6 @@ std::wstring Lower(std::wstring text) {
     return text;
 }
 
-
 std::wstring Format(const SYSTEMTIME& time, bool date, DWORD flags) {
     wchar_t buffer[80] = L"";
     if (date) {
@@ -255,9 +254,6 @@ std::wstring HeaderDate(const std::string& iso) {
     return IsoToLocal(iso, local) ? Format(local, true, DATE_LONGDATE) + L" " + Format(local, false, TIME_NOSECONDS) : L"";
 }
 
-
-
-
 // the initials of a sender: the first letters of the first two words of the name, or of the address
 std::wstring Initials(const std::wstring& name, const std::wstring& address) {
     std::wstring initials;
@@ -277,8 +273,6 @@ std::wstring Initials(const std::wstring& name, const std::wstring& address) {
     }
     return initials.empty() ? L"?" : initials;
 }
-
-
 
 const wchar_t* kEmlFilter = L"Email messages (*.eml)\0*.eml\0All files (*.*)\0*.*\0";
 
@@ -598,10 +592,10 @@ struct MessagesView::Impl {
             auto chosen = std::find(v.accounts.begin(), v.accounts.end(), g_place.account);
             if (chosen == v.accounts.end() && !v.accounts.empty()) {
                 Place place = g_place;
-            place.account = v.accounts[0];
-            place.path = "INBOX";
-            place.uid = -1;
-            g_place = place;
+                place.account = v.accounts[0];
+                place.path = "INBOX";
+                place.uid = -1;
+                g_place = place;
                 chosen = v.accounts.begin();
             }
             SendMessageW(v.account, CB_SETCURSEL, chosen - v.accounts.begin(), 0);
@@ -657,7 +651,6 @@ struct MessagesView::Impl {
         });
     }
 
-
     void LoadOutbox() {
         TheSidecar().Call("outboxStatus", json::object(), [](const json& result, const std::string& error) {
             if (!g_view || !error.empty()) {
@@ -686,7 +679,8 @@ struct MessagesView::Impl {
         };
         for (size_t i = 0; i < mailboxes.size(); i++) {
             const Mailbox& mailbox = mailboxes[i];
-            add(static_cast<int>(i), mailbox.name + (mailbox.unseen ? L", " + std::to_wstring(mailbox.unseen) + L" unread" : L""), mailbox.path == g_place.path);
+            add(static_cast<int>(i), mailbox.name + (mailbox.unseen ? L", " + std::to_wstring(mailbox.unseen) + L" unread" : L""),
+                mailbox.path == g_place.path);
         }
         add(-2, L"SMTP", false);
         add(-1, std::wstring(L"Outbox") + (outboxUnseen ? L", " + std::to_wstring(outboxUnseen) + L" unread" : L""), IsOutbox());
@@ -1017,14 +1011,19 @@ struct MessagesView::Impl {
             drafts = mailbox && !draftsPath.empty() && mailbox->path == draftsPath;
         }
         json values = {{"from", JsonString(Account(), "address")}};
-        bool ok = EditDialog(MainWindow(), L"New message in " + name,
-                             {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message text", "text", {}, true}}, values,
-                             [](const json&) { return std::wstring(); }, L"Add message", 560, gen::words::ComposeNote);
+        bool ok = EditDialog(
+            MainWindow(), L"New message in " + name,
+            {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message text", "text", {}, true}}, values,
+            [](const json&) { return std::wstring(); }, L"Add message", 560, gen::words::ComposeNote);
         if (!ok) {
             return;
         }
-        json params = {{"path", path}, {"from", values.value("from", "")}, {"to", values.value("to", "")}, {"cc", values.value("cc", "")},
-                       {"subject", values.value("subject", "")}, {"text", values.value("text", "")}};
+        json params = {{"path", path},
+                       {"from", values.value("from", "")},
+                       {"to", values.value("to", "")},
+                       {"cc", values.value("cc", "")},
+                       {"subject", values.value("subject", "")},
+                       {"text", values.value("text", "")}};
         // a draft is a draft, and the writer has read it
         if (drafts) {
             params["flags"] = {"\\Draft", "\\Seen"};
@@ -1054,15 +1053,14 @@ struct MessagesView::Impl {
         }
     }
 
-
     // ---- folders ----
 
     void NewFolder(const Mailbox* in) {
         json values = {{"name", ""}};
         std::wstring heading = in ? L"New folder in “" + in->name + L"”" : L"New folder";
-        if (!EditDialog(MainWindow(), heading, {{L"Name", "name", {}}}, values, [](const json& v) {
-                return JsonText(v, "name").empty() ? std::wstring(L"Enter a name for the folder.") : std::wstring();
-            }, L"Create")) {
+        if (!EditDialog(
+                MainWindow(), heading, {{L"Name", "name", {}}}, values,
+                [](const json& v) { return JsonText(v, "name").empty() ? std::wstring(L"Enter a name for the folder.") : std::wstring(); }, L"Create")) {
             return;
         }
         json params = {{"name", values.value("name", "")}, {"parent", in ? json(in->path) : json(nullptr)}};
@@ -1071,9 +1069,9 @@ struct MessagesView::Impl {
 
     void RenameFolder(Mailbox mailbox) {
         json values = {{"name", Narrow(mailbox.name)}};
-        if (!EditDialog(MainWindow(), L"Rename “" + mailbox.name + L"”", {{L"Name", "name", {}}}, values, [](const json& v) {
-                return JsonText(v, "name").empty() ? std::wstring(L"Enter a name for the folder.") : std::wstring();
-            }, L"Rename") ||
+        if (!EditDialog(
+                MainWindow(), L"Rename “" + mailbox.name + L"”", {{L"Name", "name", {}}}, values,
+                [](const json& v) { return JsonText(v, "name").empty() ? std::wstring(L"Enter a name for the folder.") : std::wstring(); }, L"Rename") ||
             values.value("name", "") == Narrow(mailbox.name)) {
             return;
         }
@@ -1415,14 +1413,13 @@ struct MessagesView::Impl {
             });
         }
         if (view == ReaderView::Source && sourceUid != shownUid) {
-            LoadForMessage(
-                "messageSource",
-                [](Impl& v, long long uid, const json& result) {
-                    v.sourceUid = uid;
-                    v.sourceDocument = JsonText(result, "sourceDocument");
-                    v.ShowDocument();
-                },
-                {{"wrap", g_place.wrapSource}});
+            LoadForMessage("messageSource",
+                           [](Impl& v, long long uid, const json& result) {
+                               v.sourceUid = uid;
+                               v.sourceDocument = JsonText(result, "sourceDocument");
+                               v.ShowDocument();
+                           },
+                           {{"wrap", g_place.wrapSource}});
         }
     }
 
@@ -1448,9 +1445,7 @@ struct MessagesView::Impl {
     COLORREF themedCard = CLR_INVALID;
     bool themedDark = false;
 
-    void ThemeLists() {
-        editor.ThemeChanged();
-    }
+    void ThemeLists() { editor.ThemeChanged(); }
 
     // which parts of the reading pane show: the message, or the note when none is open
     void Arrange() {
@@ -1643,7 +1638,8 @@ struct MessagesView::Impl {
             int textHeight = height(remoteText, textWidth);
             int barHeight = std::max(Px(44), textHeight + Px(20));
             remoteBar = {pane.left + Px(12), y, pane.right - Px(12), y + barHeight};
-            MoveWindow(pictures, remoteBar.right - Px(6) - buttonWidth, y + (barHeight - ui::ButtonHeight(fonts.dpi)) / 2, buttonWidth, ui::ButtonHeight(fonts.dpi), FALSE);
+            MoveWindow(pictures, remoteBar.right - Px(6) - buttonWidth, y + (barHeight - ui::ButtonHeight(fonts.dpi)) / 2, buttonWidth,
+                       ui::ButtonHeight(fonts.dpi), FALSE);
             MoveWindow(remoteText, remoteBar.left + Px(40), y + (barHeight - textHeight) / 2, textWidth, textHeight, FALSE);
             y = remoteBar.bottom + Px(8);
         } else {
@@ -1676,7 +1672,8 @@ struct MessagesView::Impl {
         }
         int chevron = Px(12);
         RECT words = {box.left + Px(12), box.top, box.right - Px(12) - chevron - Px(8), box.bottom};
-        canvas.Text(GetWindowString(picker), words, look::Color(look::Role::Text), fonts.semibold, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        canvas.Text(GetWindowString(picker), words, look::Color(look::Role::Text), fonts.semibold,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         HDC dc = canvas.dc();
         int used = std::min<int>(look::TextWidth(dc, fonts.semibold, GetWindowString(picker)), words.right - words.left);
         const look::AlphaMask& mark = CachedIcon("chevron_down", chevron);
@@ -1844,7 +1841,8 @@ struct MessagesView::Impl {
 
     void StoreEvent(const json& data) {
         std::string type = JsonString(data, "type"), path = JsonString(data, "path");
-        if (type == "flags" && path == g_place.path && (data.contains("account") ? JsonString(data, "account") == g_place.account || g_place.account.empty() : true) &&
+        if (type == "flags" && path == g_place.path &&
+            (data.contains("account") ? JsonString(data, "account") == g_place.account || g_place.account.empty() : true) &&
             UpdateFlags(data.value("messages", json::array()))) {
             // the rows changed in place: only the counts of the folder (the Outbox's are its own) are asked again
             if (path == kOutbox) {
@@ -1952,8 +1950,8 @@ struct MessagesView::Impl {
             words.right -= look::TextWidth(canvas.dc(), fonts.semibold, count) + Px(8);
         }
         bool selectable = !mailbox || mailbox->selectable;
-        canvas.Text(mailbox ? mailbox->name : L"Outbox", words, look::Color(selectable ? look::Role::Text : look::Role::GrayText), unseen > 0 ? fonts.semibold : fonts.text,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        canvas.Text(mailbox ? mailbox->name : L"Outbox", words, look::Color(selectable ? look::Role::Text : look::Role::GrayText),
+                    unseen > 0 ? fonts.semibold : fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             canvas.FocusRing(pill, Px(4));
         }
@@ -2002,8 +2000,8 @@ struct MessagesView::Impl {
         int dateWidth = std::max(Px(44), look::TextWidth(canvas.dc(), dateFont, date) + Px(2));
         canvas.Text(date, {right - dateWidth, top, right, top + line}, s.seen ? gray : look::Color(look::Role::Accent), dateFont,
                     DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {left, top, right - dateWidth - Px(8), top + line}, text, s.seen ? fonts.body : fonts.heading,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {left, top, right - dateWidth - Px(8), top + line}, text,
+                    s.seen ? fonts.body : fonts.heading, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         int second = top + line + Px(2);
         int subjectLeft = left;
         if (s.flagged) {
@@ -2021,8 +2019,8 @@ struct MessagesView::Impl {
             canvas.Mask(clip, subjectRight - clip.size, second + (line - clip.size) / 2, gray);
             subjectRight -= clip.size + Px(6);
         }
-        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {subjectLeft, second, subjectRight, second + line}, s.subject.empty() ? gray : text, fonts.text,
-                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {subjectLeft, second, subjectRight, second + line}, s.subject.empty() ? gray : text,
+                    fonts.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
             canvas.FocusRing(pill, Px(4));
         }
@@ -2105,7 +2103,8 @@ struct MessagesView::Impl {
         int middle = (pill.top + pill.bottom) / 2;
         if (!s.seen) {
             int size = Px(8);
-            canvas.Ellipse({edges.flags + Px(2), middle - size / 2, edges.flags + Px(2) + size, middle - size / 2 + size}, look::Argb(255, look::Color(look::Role::Accent)));
+            canvas.Ellipse({edges.flags + Px(2), middle - size / 2, edges.flags + Px(2) + size, middle - size / 2 + size},
+                           look::Argb(255, look::Color(look::Role::Accent)));
         }
         if (s.flagged) {
             const look::AlphaMask& flag = CachedIcon("flag", Px(14));
@@ -2117,10 +2116,12 @@ struct MessagesView::Impl {
         }
         HFONT font = s.seen ? fonts.text : fonts.semibold;
         UINT single = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
-        canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {edges.sender, pill.top, edges.subject - Px(12), pill.bottom}, text, font, DT_LEFT | single);
-        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {edges.subject, pill.top, edges.date - Px(12), pill.bottom}, s.subject.empty() ? gray : text, font,
+        canvas.Text(s.Sender().empty() ? L"(no sender)" : s.Sender(), {edges.sender, pill.top, edges.subject - Px(12), pill.bottom}, text, font,
                     DT_LEFT | single);
-        canvas.Text(ListDate(s.received), {edges.date, pill.top, edges.size - Px(12), pill.bottom}, s.seen ? gray : look::Color(look::Role::Accent), font, DT_LEFT | single);
+        canvas.Text(s.subject.empty() ? gen::words::NoSubject : s.subject, {edges.subject, pill.top, edges.date - Px(12), pill.bottom},
+                    s.subject.empty() ? gray : text, font, DT_LEFT | single);
+        canvas.Text(ListDate(s.received), {edges.date, pill.top, edges.size - Px(12), pill.bottom}, s.seen ? gray : look::Color(look::Role::Accent), font,
+                    DT_LEFT | single);
         canvas.Text(SizeText(s.size), {edges.size, pill.top, pill.right - Px(10), pill.bottom}, gray, fonts.text, DT_RIGHT | single);
     }
 
@@ -2157,7 +2158,8 @@ struct MessagesView::Impl {
                 LRESULT hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, 0, lParam);
                 int index = LOWORD(hit);
                 RECT box;
-                if (!HIWORD(hit) && static_cast<size_t>(index) < v->rows.size() && SendMessageW(hwnd, LB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&box)) != LB_ERR) {
+                if (!HIWORD(hit) && static_cast<size_t>(index) < v->rows.size() &&
+                    SendMessageW(hwnd, LB_GETITEMRECT, index, reinterpret_cast<LPARAM>(&box)) != LB_ERR) {
                     int x = GET_X_LPARAM(lParam) - box.left, y = GET_Y_LPARAM(lParam) - box.top;
                     const Summary& s = v->rows[static_cast<size_t>(index)];
                     if (x < v->Px(22) && y < v->Px(32)) {
@@ -2325,8 +2327,8 @@ bool MessagesView::Mouse(UINT message, POINT at) {
     int over = 0;
     if (v.folderPane.right > v.folderPane.left && onLine(v.folderPane.right, at.x) && at.y >= v.card.top && at.y <= v.card.bottom) {
         over = 1;
-    } else if (!bottom && v.listPane.right > v.listPane.left && v.readerPane.right > v.readerPane.left && onLine(v.listPane.right, at.x) && at.y >= v.card.top &&
-               at.y <= v.card.bottom && v.tier == Impl::Tier::Wide) {
+    } else if (!bottom && v.listPane.right > v.listPane.left && v.readerPane.right > v.readerPane.left && onLine(v.listPane.right, at.x) &&
+               at.y >= v.card.top && at.y <= v.card.bottom && v.tier == Impl::Tier::Wide) {
         over = 2;
     } else if (bottom && onLine(v.listPane.bottom, at.y) && at.x >= v.listPane.left && at.x <= v.listPane.right) {
         over = 3;
@@ -2347,7 +2349,9 @@ bool MessagesView::Mouse(UINT message, POINT at) {
             }
             v.dragging = over;
             v.dragFrom = over == 3 ? at.y : at.x;
-            v.dragValue = over == 1 ? v.folderPane.right - v.folderPane.left : over == 2 ? v.listPane.right - v.listPane.left : v.listPane.bottom - v.listPane.top;
+            v.dragValue = over == 1   ? v.folderPane.right - v.folderPane.left
+                          : over == 2 ? v.listPane.right - v.listPane.left
+                                      : v.listPane.bottom - v.listPane.top;
             SetCapture(v.parent);
             return true;
         case WM_MOUSEMOVE: {
@@ -2386,15 +2390,17 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.parent = parent;
     v.fonts = fonts;
     // the section's toolbar: making mail; Structure and Source are the reading pane's switcher (and their menu items)
-    v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE), ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT)};
+    v.tools = {ui::IconButton(parent, "compose", L"New message", IDC_MSG_COMPOSE),
+               ui::IconButton(parent, "arrow_import", L"Import .eml files", IDC_MSG_IMPORT)};
     // the message actions, in the reading pane's bar so they stay in focus mode
     v.actions = {ui::IconButton(parent, "mail_read", L"Mark as read (Ctrl+Q)", IDC_MSG_READ), ui::IconButton(parent, "flag", L"Flag (Insert)", IDC_MSG_FLAG),
                  ui::IconButton(parent, "folder_arrow_right", L"Move to", IDC_MSG_MOVE), ui::IconButton(parent, "delete", L"Delete (Del)", IDC_MSG_DELETE),
                  ui::IconButton(parent, "save", gen::words::SaveEml, IDC_MSG_SAVE)};
     v.folderPanel = MakeFolderPanel(parent);
     v.account = ui::Choice(v.folderPanel, IDC_MSG_ACCOUNT);
-    v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-                                0, 0, 0, 0, v.folderPanel, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
+    v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders",
+                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0,
+                                0, 0, v.folderPanel, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
     // the picker draws its words (cut short) and its chevron, which always shows (DrawPicker)
     v.picker = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY, 0, 0, 0, 0, parent,
                                reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_PICKER)), GetModuleHandleW(nullptr), nullptr);
@@ -2410,9 +2416,10 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.search = ui::Field(parent, IDC_MSG_SEARCH);
     ui::Placeholder(v.search, gen::words::Search, L"Search messages");
     v.sort = ui::Button(parent, L"", IDC_MSG_SORT);
-    v.list = CreateWindowExW(0, L"LISTBOX", L"Messages", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY |
-                                 LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT,
-                             0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_LIST)), GetModuleHandleW(nullptr), nullptr);
+    v.list = CreateWindowExW(
+        0, L"LISTBOX", L"Messages",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT, 0, 0, 0, 0,
+        parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_LIST)), GetModuleHandleW(nullptr), nullptr);
     DragAcceptFiles(v.list, TRUE);
     AccessibleName(v.list, L"Messages");
     SetWindowSubclass(v.list, Impl::ListProc, 0, reinterpret_cast<DWORD_PTR>(&v));
@@ -2457,8 +2464,9 @@ MessagesView::~MessagesView() {
     if (v.storeTimer) {
         KillTimer(nullptr, v.storeTimer);
     }
-    std::vector<HWND> windows = {v.account, v.folders, v.folderPanel, v.picker, v.back, v.position, v.stepBack, v.stepOn, v.focusButton, v.wrap, v.title, v.search, v.sort, v.list, v.from, v.address, v.subject, v.details, v.empty, v.remoteText, v.pictures, v.saveAll,
-                                 v.editor.hwnd()};
+    std::vector<HWND> windows = {v.account,     v.folders, v.folderPanel, v.picker,     v.back,     v.position, v.stepBack,     v.stepOn,
+                                 v.focusButton, v.wrap,    v.title,       v.search,     v.sort,     v.list,     v.from,         v.address,
+                                 v.subject,     v.details, v.empty,       v.remoteText, v.pictures, v.saveAll,  v.editor.hwnd()};
     windows.insert(windows.end(), std::begin(v.views), std::end(v.views));
     windows.insert(windows.end(), v.tools.begin(), v.tools.end());
     windows.insert(windows.end(), v.actions.begin(), v.actions.end());
@@ -2623,13 +2631,13 @@ void MessagesView::Paint(look::Canvas& canvas) {
         // the selected items of the switchers
         COLORREF accent = look::Color(look::Role::Accent);
         canvas.Fill(v.viewPill, look::Argb(255, accent), v.Px(2));
-
     }
     if (v.message.is_object() && v.view == ReaderView::Message) {
         // the sender's initials in a circle of the accent's tint
         canvas.Ellipse(v.avatar, look::Argb(255, look::Color(look::Role::Note)));
         canvas.Text(v.initials, v.avatar, look::Color(look::Role::Accent), v.fonts.heading, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        canvas.Fill({v.readerPane.left + v.Px(16), v.header.bottom, v.readerPane.right - v.Px(16), v.header.bottom + 1}, look::Argb(255, look::Color(look::Role::Divider)));
+        canvas.Fill({v.readerPane.left + v.Px(16), v.header.bottom, v.readerPane.right - v.Px(16), v.header.bottom + 1},
+                    look::Argb(255, look::Color(look::Role::Divider)));
     }
     if (v.remoteBar.bottom > v.remoteBar.top) {
         canvas.Fill(v.remoteBar, look::Argb(255, look::Color(look::Role::Note)), v.Px(4));

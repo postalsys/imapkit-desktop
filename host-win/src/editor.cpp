@@ -157,9 +157,9 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             GetClassNameW(control, name, 16);
             bool field = message == WM_CTLCOLOREDIT || _wcsicmp(name, L"Edit") == 0;
             // the buttons lie on the footer
-            look::Role back = field ? look::Role::Field : (editor && control == GetDlgItem(hwnd, IDOK)) || (editor && control == GetDlgItem(hwnd, IDCANCEL))
-                                                              ? look::Role::Mica
-                                                              : look::Role::Layer;
+            look::Role back = field                                                                                                ? look::Role::Field
+                              : (editor && control == GetDlgItem(hwnd, IDOK)) || (editor && control == GetDlgItem(hwnd, IDCANCEL)) ? look::Role::Mica
+                                                                                                                                   : look::Role::Layer;
             SetTextColor(dc, look::Color(editor && control == editor->error ? look::Role::ErrorText : look::Role::Text));
             SetBkColor(dc, look::Color(back));
             return reinterpret_cast<LRESULT>(look::Brush(back));
@@ -285,8 +285,8 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     GetWindowRect(root, &ownerRect);
     GetWindowRect(dialog, &frame);
     int frameWidth = frame.right - frame.left, frameHeight = frame.bottom - frame.top;
-    SetWindowPos(dialog, nullptr, ownerRect.left + (ownerRect.right - ownerRect.left - frameWidth) / 2, ownerRect.top + (ownerRect.bottom - ownerRect.top - frameHeight) / 3, 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER);
+    SetWindowPos(dialog, nullptr, ownerRect.left + (ownerRect.right - ownerRect.left - frameWidth) / 2,
+                 ownerRect.top + (ownerRect.bottom - ownerRect.top - frameHeight) / 3, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     EnableWindow(root, FALSE);
     ShowWindow(dialog, SW_SHOW);
     if (!editor.controls.empty()) {
