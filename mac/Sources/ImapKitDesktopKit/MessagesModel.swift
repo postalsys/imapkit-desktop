@@ -138,7 +138,16 @@ func listDateText(_ date: Date?, now: Date = Date(), locale: Locale = .current, 
     } else {
         formatter.dateStyle = .short
         formatter.timeStyle = .none
-        formatter.doesRelativeDateFormatting = true
+        // DateFormatter names days ("Yesterday") against the real clock, so ask it about the same distance in days
+        // from today, and keep the name only when it gives one
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: Date())).day ?? 0
+        if let moved = calendar.date(byAdding: .day, value: days, to: date) {
+            let absolute = formatter.string(from: moved)
+            formatter.doesRelativeDateFormatting = true
+            let relative = formatter.string(from: moved)
+            formatter.doesRelativeDateFormatting = false
+            if relative != absolute { return relative }
+        }
     }
     return formatter.string(from: date)
 }

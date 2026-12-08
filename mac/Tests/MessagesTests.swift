@@ -70,6 +70,11 @@ private func summary(_ uid: Int, from: String = "", subject: String = "", to: St
     #expect(listDateText(parseISODate("2026-12-06T09:05:00Z"), now: now, locale: locale, timeZone: utc) == "Yesterday")
     #expect(listDateText(parseISODate("2026-11-20T09:05:00Z"), now: now, locale: locale, timeZone: utc) == "11/20/26")
     #expect(listDateText(nil) == "")
+    // the day names follow now, not the clock of the machine the test runs on
+    let later = parseISODate("2031-03-02T12:00:00Z")!
+    #expect(listDateText(parseISODate("2031-03-01T08:00:00Z"), now: later, locale: locale, timeZone: utc) == "Yesterday")
+    #expect(listDateText(parseISODate("2031-02-27T08:00:00Z"), now: later, locale: locale, timeZone: utc) == "2/27/31")
+    #expect(listDateText(Date().addingTimeInterval(-86_400 * 30), locale: locale, timeZone: utc) != "Yesterday")
     #expect(headerDateText(parseISODate("2026-11-20T09:05:00Z"), locale: locale, timeZone: utc) == "November 20, 2026 at 9:05\u{202F}AM")
 }
 
