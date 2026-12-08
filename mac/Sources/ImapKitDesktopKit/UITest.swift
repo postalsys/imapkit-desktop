@@ -25,6 +25,16 @@ final class UITest {
         if !ok { failures += 1 }
     }
 
+    /// The state of the message list, said after a failed check of Messages so the log shows what the list was
+    func listState(_ view: MessagesView, since before: Int) {
+        guard failures > before else { return }
+        let selected = view.selectedUids.map(String.init).joined(separator: ",")
+        say(
+            "     list: \(view.path), \(view.rows.count) of \(view.allMessages.count) shown, search \"\(view.search.stringValue)\", "
+                + "selected [\(selected)], reader \"\(view.reader.subjectLabel.stringValue)\", key window \(NSApp.keyWindow?.title ?? "none"), "
+                + "first responder \(NSApp.keyWindow?.firstResponder.map { String(describing: Swift.type(of: $0)) } ?? "none"), active \(NSApp.isActive)")
+    }
+
     func pause(_ seconds: Double) async {
         try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
     }
@@ -824,10 +834,12 @@ final class UITest {
         await shot(window, "mac-light-messages-outbox")
         // Source and Structure switch the reading pane, no sheet
         let sourceLoads = view.reader.sourcePreview.finishedLoads
+        let beforeSource = failures
         view.showSource()
         await wait("Source shows in the reading pane") {
             view.reader.mode == .source && !view.reader.sourcePreview.view.isHidden && view.reader.sourcePreview.finishedLoads > sourceLoads
         }
+        listState(view, since: beforeSource)
         check(window.attachedSheet == nil, "Source opens no sheet")
         check(view.reader.modeSwitcher.selectedSegment == ReaderMode.source.rawValue, "the switcher says Source")
         await shot(window, "mac-light-messages-source")
@@ -847,7 +859,9 @@ final class UITest {
         view.reader.setMode(.message)
         await wait("Message shows the message again") { view.reader.mode == .message && !view.reader.preview.view.isHidden }
         view.openFolder("INBOX")
+        let beforeInbox = failures
         await wait("back in the INBOX") { row(welcome) != nil }
+        listState(view, since: beforeInbox)
 
         view.newFolder(parent: nil)
         await wait("New folder asks for a name") { window.attachedSheet != nil }
@@ -1301,7 +1315,9 @@ final class UITest {
 
         view.reader.setMode(.message)
         view.openFolder("INBOX")
+        let beforeInbox = failures
         await wait("back in the INBOX") { view.rows.contains { $0.subject == "Welcome to ImapKit Desktop" } }
+        listState(view, since: beforeInbox)
     }
 
     func run() async {

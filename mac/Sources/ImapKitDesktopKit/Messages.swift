@@ -62,7 +62,7 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     private let folderTitle = NSTextField(labelWithString: "")
     private let folderCount = NSTextField(labelWithString: "")
     private let sortButton = NSPopUpButton(frame: .zero, pullsDown: true)
-    private var allMessages: [MessageSummary] = []
+    private(set) var allMessages: [MessageSummary] = []
     private(set) var rows: [MessageSummary] = []
     private var sortKey = SortKey.date
     private var sortAscending = false
