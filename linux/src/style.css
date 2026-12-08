@@ -195,3 +195,14 @@ row.conflict .subtitle {
     color: var(--accent-color);
     font-weight: bold;
 }
+
+/* The Accounts table: its headings readable (at least 4.5:1), its rows without padding of their own, so their heights
+   stay whole pixels (accounts.rs, ROW_HEIGHT) */
+.accounts-table > header > button > box {
+    color: alpha(currentColor, 0.75);
+}
+
+.accounts-table > listview > row > cell {
+    padding-top: 0;
+    padding-bottom: 0;
+}

@@ -290,6 +290,10 @@ impl MessagesView {
             .margin_end(6)
             .build();
         crate::a11y::name(&accounts, "Account");
+        // its search says what it looks for, as every account search does
+        for search in descendants::<gtk::SearchEntry>(accounts.upcast_ref()) {
+            search.set_placeholder_text(Some(words::ACCOUNTS_SEARCH));
+        }
         let folder_list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
