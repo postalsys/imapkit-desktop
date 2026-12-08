@@ -25,6 +25,8 @@ param(
     # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
     # client or messages
     [string]$Only = '',
+    # with -Only: in the dark pass instead of the light one
+    [switch]$Dark,
     # a smaller screen than the machine's, as a CI runner's (width x height, 96 DPI pixels), to try the steps there
     [string]$Screen = ''
 )
@@ -288,15 +290,17 @@ function AccountsSteps([string]$appearance = 'light') {
     # what the addition set off (the list asked again, the counters) done first: the keystrokes are timed alone
     Settle
     $slowest = 0
+    $times = @()
     foreach ($typed in 'u', 'us', 'use', 'user', 'user0', 'user07') {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         SetText $search $typed
         $shown = TextOf $count
         $slowest = [Math]::Max($slowest, $watch.ElapsedMilliseconds)
+        $times += $watch.ElapsedMilliseconds
     }
     # user0700 to user0799
     Check ((@(CountsOf $shown) -join ',') -eq "100,$total") "user07 leaves 100 accounts ($shown)"
-    Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms)"
+    Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms of $($times -join ', '))"
     MouseAway
     [void](Shot "win-$appearance-accounts-filtered")
     # the search's clear button empties it
@@ -446,6 +450,8 @@ function ItemSheetsSteps([string]$appearance = 'light') {
         GoToSection $form.Section
         $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
         if (-not $add) { Check $false "$($form.Section) has Add"; continue }
+        # (the Clients group lies below the window at 150 percent: scrolled to, WM_VSCROLL SB_BOTTOM, as a user does)
+        [void][Native.Win]::SendMessage((Section), 0x0115, [IntPtr]7, [IntPtr]::Zero)
         ClickWindow $add
         $editor = EditorWindow
         if (-not $editor) { Check $false "Add opens the $($form.Section) form"; continue }
@@ -1409,6 +1415,8 @@ if (Get-Process ImapKitDesktop -ErrorAction SilentlyContinue) {
 }
 
 foreach ($appearance in 'light', 'dark') {
+    # -Only with -Dark: the steps of one section in the dark pass
+    if ($Only -and $Dark -and $appearance -eq 'light') { continue }
     Say "-- the $appearance pass"
     $data = Join-Path $env:TEMP ("imapkit-desktop-ui-e2e-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -1439,7 +1447,7 @@ foreach ($appearance in 'light', 'dark') {
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
         if ($Only) {
-            & "$($Only)Steps"
+            & "$($Only)Steps" $appearance
             [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
             [void]$process.WaitForExit(15000)
             break
