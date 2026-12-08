@@ -171,6 +171,8 @@ void SectionView::Show(gen::Section section) {
         full_ = std::make_unique<ClientView>(hwnd_, fonts_);
     } else if (section == gen::Section::Messages) {
         full_ = std::make_unique<MessagesView>(hwnd_, fonts_);
+    } else if (section == gen::Section::Accounts) {
+        full_ = std::make_unique<AccountsView>(hwnd_, fonts_);
     } else {
         BuildSection(*this, section);
     }
@@ -482,13 +484,15 @@ void SectionView::LayoutChildren() {
     int room = client.right + (barShown ? scrollBar : 0) - scrollBar;
     int width = std::max(Px(240), std::min<int>(Px(kTextWidth), room - left - Px(kRight)));
     Placer placer = {BeginDeferWindowPos(64)};
-    int top = LayoutRestartBar(placer, left, width);
+    // the restart bar takes its own room at the top and the content starts under it; over a full view (Messages,
+    // Connections, Client, Accounts) it is as wide as the view's content
+    int fullRight = client.right - Px(kFullMargin);
+    int top = LayoutRestartBar(placer, left, full_ ? fullRight - left : width);
 
     if (full_) {
         // Connections, Messages and Client fill the section: the title with the view's toolbar on its row, no line
         // under it. The title and the content start where the other sections' do, so the title stays still between
         // sections (as in File Explorer and Settings); 16 pixel margins at the right and the bottom
-        int margin = Px(kFullMargin);
         int y = top + Px(20);
         int titleHeight = TextHeightOf(title_, client.right);
         HDC dc = GetDC(title_);
@@ -497,9 +501,9 @@ void SectionView::LayoutChildren() {
         placer.Place(title_, left, y, titleWidth, titleHeight);
         ShowWindow(subtitle_, SW_HIDE);
         EndDeferWindowPos(placer.moves);
-        full_->LayoutTitleRow({left + titleWidth + Px(24), y, client.right - margin, y + titleHeight});
+        full_->LayoutTitleRow({left + titleWidth + Px(24), y, fullRight, y + titleHeight});
         y += titleHeight + Px(12);
-        full_->Layout({left, y, client.right - margin, client.bottom - margin});
+        full_->Layout({left, y, fullRight, client.bottom - Px(kFullMargin)});
         contentHeight_ = 0;
         SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
         InvalidateRect(hwnd_, nullptr, FALSE);
