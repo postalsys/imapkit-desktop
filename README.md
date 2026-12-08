@@ -123,7 +123,7 @@ scripts/linux-build.sh [arm64|amd64]     # build/linux/<arch>/, laid out as it i
 scripts/linux-package.sh [arm64|amd64]   # the .deb and the tarball in dist/, both architectures when none is given
 ```
 
-arm64 is native on Apple silicon, amd64 is emulated. `scripts/linux-package.sh` installs each package in clean Debian 13 and Ubuntu 26.04 containers and starts it with `--version` (`NO_BOOT_TEST=1` skips that).
+arm64 is native on Apple silicon, amd64 is emulated. `scripts/linux-package.sh` installs each package in clean containers and starts it with `--version`: the .deb on Debian 13 and Ubuntu 26.04, the tarball with `install.sh` on Debian 13, Fedora and Arch (amd64 only, Arch has no arm64 image). `NO_BOOT_TEST=1` skips that.
 
 The version comes from `package.json`; `sidecar/package.json` has to match it. CI builds all three on every push to `next` and master (pull requests run the platforms whose files they touch), with the unsigned setup, the unsigned DMG and the Linux packages as artifacts of the run.
 
@@ -170,7 +170,16 @@ scripts/linux-test.sh [arm64|amd64]                                         # Li
 | Mac      | `scripts/mac-ui-e2e.sh` (a second executable in the bundle drives the app from inside)                     | `build/ui-e2e-mac`, `mac-*.png`     |
 | Linux    | `scripts/linux-ui-e2e.sh [arm64\|amd64]` (an `e2e` build drives the app from inside, under Xvfb in Docker) | `build/ui-e2e-linux`, `linux-*.png` |
 
-The Windows test needs a logged in, unlocked desktop session on the build machine at 100 percent scaling (build first with `scripts/win-build.sh`); the Mac and Linux tests need no permission and no desktop. Each test fails when a check does not hold, and CI runs all three. The screenshots of the imapkit.com page come from these runs.
+The Windows test needs a logged in, unlocked desktop session on the build machine at 100 percent scaling (build first with `scripts/win-build.sh`); the Mac and Linux tests need no permission and no desktop. Each test fails when a check does not hold, and CI runs all three.
+
+Every feature has its screenshots in `shell/features.json`, and CI runs `node scripts/feature-map.mjs <win|mac|linux> <folder>` after each UI test, which fails when a feature's screenshot is missing. A pull request that changes `shell/*.toml`, `docs/protocol.md` or `shell/features.json` has to change all three apps, or carry the `shells: partial` label (`scripts/check-shells.sh`).
+
+```
+scripts/review-shots.sh build/review messages structure   # the three runs' pictures of the views named, for the UX review
+scripts/docs-screenshots.sh [folder]                       # the pictures of the imapkit.com page, into ../imapkit/docs/static/img/desktop
+```
+
+`scripts/review-shots.sh` takes the pictures from `build/ui-e2e-win`, `build/ui-e2e-win-150` (Windows at 150%), `build/ui-e2e-mac` and `build/ui-e2e-linux` (or `WIN_SHOTS`, `WIN150_SHOTS`, `MAC_SHOTS`, `LINUX_SHOTS`) and names them `<platform>-<theme>[-<scale>]-<view>.png` for `.claude/agents/ux-reviewer.md`; without view words it takes every view. `scripts/docs-screenshots.sh` takes the same folders; it needs the wide Messages window, which the Windows test takes only on a screen of 1460 by 920 or more (the build machine, not CI), and scales the Mac's Retina pictures down to 1600 pixels wide.
 
 ## Licenses
 
