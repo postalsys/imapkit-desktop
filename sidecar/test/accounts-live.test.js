@@ -284,6 +284,24 @@ describe('1,000 accounts', () => {
         assert.equal(filtered.accounts.length, 10);
         assert.deepEqual([filtered.accounts[0].user, filtered.accounts.at(-1).user], ['user079@example.com', 'user070@example.com']);
 
+        // nor does the older accounts method: the accounts not opened are described from their starting mailboxes
+        started = performance.now();
+        const summaries = await sidecar.call('accounts');
+        assert.ok(performance.now() - started < 500, 'accounts took ' + (performance.now() - started) + ' ms');
+        assert.equal(summaries.length, 1000);
+        assert.deepEqual(summaries[1], {
+            user: 'user001@example.com',
+            address: 'user001@example.com',
+            sessions: 0,
+            messages: 1,
+            draftsPath: 'Drafts',
+            trashPath: 'Trash'
+        });
+        assert.deepEqual(
+            (await sidecar.call('accountList')).accounts.filter(account => account.messages !== null).map(account => account.user),
+            ['testuser']
+        );
+
         // saving builds no store either: the stored mailboxes are only the ones of used accounts
         await sidecar.call('stop');
         const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'storage.json'), 'utf8'));

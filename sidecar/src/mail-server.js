@@ -67,6 +67,43 @@ export function firstAccount(users) {
     return users && users[0] ? users[0].username : 'testuser';
 }
 
+/**
+ * The messages and the Drafts and Trash paths of mailboxes in the shape of the imapkit storage option, as ImapKit
+ * will index them (the paths the way IMAPServer#indexFolders() builds them), without building a store
+ *
+ * @param {Object} storage Storage of an account
+ * @return {Object} `{ messages, draftsPath, trashPath }`
+ */
+export function storageSummary(storage) {
+    const summary = { messages: 0, draftsPath: null, trashPath: null };
+    const visit = (path, mailbox) => {
+        summary.messages += Array.isArray(mailbox.messages) ? mailbox.messages.length : 0;
+        const uses = [].concat(mailbox['special-use'] || []);
+        if (uses.includes('\\Drafts') && !summary.draftsPath) {
+            summary.draftsPath = path;
+        }
+        if (uses.includes('\\Trash') && !summary.trashPath) {
+            summary.trashPath = path;
+        }
+    };
+    const walk = (path, separator, folders) => {
+        for (const [name, mailbox] of Object.entries(folders || {})) {
+            const current = (path ? path + (path.slice(-1) !== separator ? separator : '') : '') + name;
+            visit(current, mailbox);
+            walk(current, separator, mailbox.folders);
+        }
+    };
+    for (const [key, namespace] of Object.entries(storage || {})) {
+        if (key === 'INBOX') {
+            visit('INBOX', namespace || {});
+        } else if (namespace) {
+            // "INBOX." uses "." as the separator, an empty prefix "/"
+            walk(key, namespace.separator || (/[^a-z0-9]$/i.test(key) ? key.slice(-1) : '/'), namespace.folders);
+        }
+    }
+    return summary;
+}
+
 // the counters of an account whose mailboxes were not opened
 const NOT_BUILT = Object.freeze({ messages: null, sessions: 0 });
 
@@ -348,27 +385,25 @@ export class MailServer extends EventEmitter {
     }
 
     /**
-     * The test accounts with their sessions and counters
+     * The test accounts with their sessions and counters, kept for compatibility (the shells use accountRows()). It
+     * opens no mailboxes: an account not opened yet is described from the mailboxes it will start with
      *
      * @return {Array} `[{ user, address, sessions, messages, draftsPath, trashPath }]` in the order of the settings
      */
     accounts() {
-        if (!this.imap) {
-            this.build();
-        }
-        return (this.config.users || []).map(user => {
-            // listing builds the account's store, a store is cheap and snapshot() builds them all anyway
-            const mailboxes = this.imap.control.account(user.username).listMailboxes();
-            const store = this.imap.stores.get(user.username);
-            return {
-                user: user.username,
-                address: accountAddress(user.username),
-                sessions: store ? store.sessions.size : 0,
-                messages: mailboxes.reduce((sum, mailbox) => sum + (mailbox.messages || 0), 0),
+        const counts = this.accountCounts();
+        let defaults = null;
+        return (this.config.users || []).map(({ username }) => {
+            const { messages, sessions } = counts.get(username) || NOT_BUILT;
+            const summary = { user: username, address: accountAddress(username), sessions };
+            if (messages !== null) {
+                // an opened account: its mailboxes as they are now, listing them opens nothing
+                const mailboxes = this.imap.control.account(username).listMailboxes();
                 // the folders New Message and Delete use, so the shells do not look for them
-                draftsPath: specialPath(mailboxes, '\\Drafts'),
-                trashPath: specialPath(mailboxes, '\\Trash')
-            };
+                return Object.assign(summary, { messages, draftsPath: specialPath(mailboxes, '\\Drafts'), trashPath: specialPath(mailboxes, '\\Trash') });
+            }
+            // not opened yet: the mailboxes it will start with, read from the saved or the default storage
+            return Object.assign(summary, storageSummary(this.storage.accounts[username] || (defaults = defaults || defaultStorage())));
         });
     }
 

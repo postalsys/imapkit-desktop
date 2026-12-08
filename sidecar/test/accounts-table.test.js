@@ -1,6 +1,8 @@
 // The helpers of the Accounts section (src/accounts.js): user name and password checks, the default account, the names
 // of Add several, ImapKit's users file and the order of the table
 import { describe, it, before, after } from 'node:test';
+import { storageSummary } from '../src/mail-server.js';
+import { defaultStorage } from '../src/defaults.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -192,5 +194,22 @@ describe('the table', () => {
             changeSummary({ created: 1, updated: 2, removed: 1, disconnected: 3 }),
             'Added 1 account, changed the password of 2 accounts, removed 1 account, disconnected 3 sessions.'
         );
+    });
+});
+
+describe('the mailboxes of an account not opened yet', () => {
+    it('are read from its storage the way ImapKit indexes them', () => {
+        assert.deepEqual(storageSummary(defaultStorage()), { messages: 1, draftsPath: 'Drafts', trashPath: 'Trash' });
+        const storage = {
+            INBOX: { messages: [{ raw: 'a' }, { raw: 'b' }] },
+            'INBOX.': {
+                folders: {
+                    Work: { messages: [{ raw: 'c' }], folders: { Bin: { 'special-use': ['\\Trash'] } } },
+                    Concepts: { 'special-use': '\\Drafts' }
+                }
+            }
+        };
+        assert.deepEqual(storageSummary(storage), { messages: 3, draftsPath: 'INBOX.Concepts', trashPath: 'INBOX.Work.Bin' });
+        assert.deepEqual(storageSummary({}), { messages: 0, draftsPath: null, trashPath: null });
     });
 });
