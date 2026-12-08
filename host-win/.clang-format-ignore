@@ -1,0 +1,4 @@
+# written by scripts/gen-shells.mjs
+src/generated/*
+# the pages of 0.5, kept as they were for reference and not built
+src/v05/*

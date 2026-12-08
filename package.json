@@ -5,5 +5,12 @@
     "private": true,
     "description": "A desktop mock IMAP and SMTP server for testing email clients, powered by ImapKit",
     "homepage": "https://github.com/postalsys/imapkit-desktop",
-    "license": "MIT"
+    "license": "MIT",
+    "scripts": {
+        "format": "prettier --write .",
+        "format:check": "prettier --check ."
+    },
+    "devDependencies": {
+        "prettier": "3.10.2"
+    }
 }

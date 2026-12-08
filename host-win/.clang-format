@@ -1,0 +1,16 @@
+# The style of the Windows shell's C++ (host-win/src and host-win/tests): Chromium's, with 4-space indents and 160
+# columns like the rest of the repository. Checked in CI with the clang-format version pinned there (ci.yml); format
+# with the same version: pip install clang-format==23.1.5
+BasedOnStyle: Chromium
+IndentWidth: 4
+ColumnLimit: 160
+AccessModifierOffset: -4
+IndentCaseLabels: true
+BinPackParameters: true
+BinPackArguments: true
+AllowAllParametersOfDeclarationOnNextLine: true
+AllowAllArgumentsOnNextLine: true
+AlignTrailingComments: Leave
+PenaltyBreakAssignment: 100
+BreakStringLiterals: false
+SortIncludes: Never
