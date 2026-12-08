@@ -78,9 +78,15 @@ for arch in $arches; do
     done
     tarball_test debian:13 : 'sudo apt install libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4' \
         'apt-get update -qq && apt-get install -y -qq --no-install-recommends libgtk-4-1 libadwaita-1-0 libwebkitgtk-6.0-4'
-    # the Fedora image has no su
-    tarball_test fedora:latest 'dnf install -y -q util-linux' 'sudo dnf install gtk4 libadwaita webkitgtk6.0' \
-        'dnf install -y -q --setopt=install_weak_deps=False gtk4 libadwaita webkitgtk6.0'
+    # Fedora's tar cannot unpack the tarball ("Cannot open: Function not implemented") when its amd64 image runs
+    # emulated, as on an Apple silicon Mac; it works natively, and CI's amd64 runner tests it there
+    if [ "$arch" = amd64 ] && [ "$(docker info -f '{{.Architecture}}')" != x86_64 ]; then
+        echo "The tarball in a clean fedora:latest ($arch): skipped, emulated here, tested natively in CI"
+    else
+        # the Fedora image has no su
+        tarball_test fedora:latest 'dnf install -y -q util-linux' 'sudo dnf install gtk4 libadwaita webkitgtk6.0' \
+            'dnf install -y -q --setopt=install_weak_deps=False gtk4 libadwaita webkitgtk6.0'
+    fi
     if [ "$arch" = amd64 ]; then
         # pacman's download sandbox fails where seccomp is limited, as in emulated containers
         tarball_test archlinux:latest : 'sudo pacman -S gtk4 libadwaita webkitgtk-6.0' \

@@ -111,11 +111,13 @@ if building linux; then
     ./scripts/linux-package.sh
 fi
 
-# the assets of the platforms not built now come from the release, so hashes.txt covers what users download
+# the assets of the platforms not built now come from the release, so hashes.txt covers what users download; a copy
+# left in dist by an earlier run never counts (it is not on the release, and publishing would leave it out)
 missing=()
 for platform in $ALL_PLATFORMS; do
     for asset in $(assets "$platform"); do
         if ! building "$platform" && [ "$BUILD_ONLY" != "yes" ]; then
+            rm -f "dist/${asset}"
             gh release download "$TAG" --repo "$REPO" --pattern "$asset" --dir dist --clobber >/dev/null 2>&1 || true
         fi
         [ -f "dist/${asset}" ] || missing+=("$asset")
