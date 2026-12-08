@@ -285,11 +285,17 @@ final class SectionContent: NSObject {
         }
     }
 
-    private func reloadOAuth() {
+    private func reloadOAuth(then: (() -> Void)? = nil) {
         app.sidecar.send("oauthView") { [weak self] reply in
-            guard let self, case .success(let value) = reply else { return }
+            guard let self else { return }
+            guard case .success(let value) = reply else {
+                // a form that waits for the answer says why it does not open
+                if then != nil { self.app.report(reply) }
+                return
+            }
             self.oauth = value as? [String: Any]
             self.refreshers.forEach { $0() }
+            then?()
         }
     }
 
@@ -357,8 +363,16 @@ final class SectionContent: NSObject {
     }
 
     private func editClient(_ index: Int?) {
+        // the Sign-in choices come with the OAuth answer: opened before it is in (right after the section shows), the
+        // form waits for it, so the choice is never empty
+        guard let consentList = oauth?["consents"] as? [[String: String]], !consentList.isEmpty else {
+            return reloadOAuth { [weak self] in
+                guard let self, (self.oauth?["consents"] as? [[String: String]])?.isEmpty == false else { return }
+                self.editClient(index)
+            }
+        }
         let clients = items("oauth.clients")
-        let consents = (oauth?["consents"] as? [[String: String]] ?? []).map { Choice(value: $0["value"] ?? "", label: $0["label"] ?? "") }
+        let consents = consentList.map { Choice(value: $0["value"] ?? "", label: $0["label"] ?? "") }
         editSheet(
             title: index == nil ? "Add client" : "Edit client", primary: index == nil ? Words.addItem : Words.saveItem,
             fields: [
@@ -856,7 +870,8 @@ extension NSWindow {
             var result = values
             for (key, control, choices) in controls {
                 if let popup = control as? NSPopUpButton, let choices {
-                    result[key] = choices[popup.indexOfSelectedItem].value
+                    // no choice selected (none to choose from) leaves the value as it was
+                    if choices.indices.contains(popup.indexOfSelectedItem) { result[key] = choices[popup.indexOfSelectedItem].value }
                 } else {
                     result[key] = (control as? NSTextField)?.stringValue.trimmingCharacters(in: .whitespaces) ?? ""
                 }

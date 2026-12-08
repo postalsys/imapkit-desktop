@@ -59,6 +59,21 @@ final class UITest {
         check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
     }
 
+    /// Add client right after OAuth shows, before the sidecar's OAuth answer is in: the form waits for the Sign-in
+    /// choices, so Sign-in has its value
+    func addClientAtOnce(_ window: NSWindow) async {
+        guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
+            return check(false, "OAuth has its Add button at once")
+        }
+        add.performClick(nil)
+        await wait("Add client opens right after OAuth shows") { window.attachedSheet.map { text(in: $0.contentView!).first == "Add client" } ?? false }
+        guard let content = window.attachedSheet?.contentView else { return }
+        let signIn = views(NSPopUpButton.self, in: content).first
+        check(signIn?.titleOfSelectedItem?.isEmpty == false, "Sign-in has its value (\(signIn?.titleOfSelectedItem ?? "none"))")
+        views(NSButton.self, in: content).first { $0.title == Words.cancel }?.performClick(nil)
+        await wait("Cancel closes Add client") { window.attachedSheet == nil }
+    }
+
     /// Add of a section's list opens its sheet in the Mac dialog layout; Cancel closes it
     func fieldSheet(_ window: NSWindow, _ title: String, _ name: String) async {
         guard let add = views(NSButton.self, in: window.contentView!).first(where: { $0.title == Words.add }) else {
@@ -1338,6 +1353,9 @@ final class UITest {
             }
             for section in Section.allCases {
                 app.mainWindow.select(section)
+                if section == .oauth && appearance == .light {
+                    await addClientAtOnce(window)
+                }
                 check(window.title == sections.first { $0.id == section }!.title, "\(section) is shown")
                 if section == .connections, let table = views(NSTableView.self, in: window.contentView!).first {
                     let closed = app.connections.ordered.filter { $0.closed && $0.kind == "imap" }.count
