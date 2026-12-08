@@ -222,7 +222,7 @@ function AccountsSteps([string]$appearance = 'light') {
         SetText $fields[0] 'testuser'
         SetText $fields[1] 'secret'
         $ok = [Native.Win]::GetDlgItem($editor, 1)
-        Check ((TextOf $ok) -eq 'Add') "the form's primary button says Add ($(TextOf $ok))"
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the form's primary button says Add ($(TextOf $ok))"
         $taken = $uiWords.account_exists.Replace('{name}', 'testuser')
         Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq $taken } 5)) 'a name that is taken shows why as it is typed'
         Check (-not [Native.Win]::IsWindowEnabled($ok)) 'Add stays off while the name is taken'
@@ -433,6 +433,35 @@ function AccountPickerSteps([string]$appearance = 'light') {
         [Native.Win]::Press(0x0D, 0)
     }
     Check ([bool](WaitFor { (TextOf $box) -eq 'testuser' } 5)) "the picker goes back to testuser ($(TextOf $box))"
+}
+
+# The item forms of SMTP (Reject a recipient) and OAuth (Add client): the default button says Add, is off while the
+# required field is empty and on once it is filled (the dark pass: OAuth only)
+function ItemSheetsSteps([string]$appearance = 'light') {
+    Say "-- the item forms ($appearance)"
+    $forms = @(@{ Section = 'SMTP'; Shot = 'smtp-reject-sheet'; Value = 'nobody@example.com' }, @{ Section = 'OAuth'; Shot = 'oauth-client-sheet'; Value = 'my-app' })
+    foreach ($form in $forms) {
+        if ($appearance -eq 'dark' -and $form.Section -ne 'OAuth') { continue }
+        GoToSection $form.Section
+        $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
+        if (-not $add) { Check $false "$($form.Section) has Add"; continue }
+        ClickWindow $add
+        $editor = EditorWindow
+        if (-not $editor) { Check $false "Add opens the $($form.Section) form"; continue }
+        $ok = [Native.Win]::GetDlgItem($editor, 1)
+        $first = @([Native.Win]::Children($editor, 'Edit'))[0]
+        # the required field empty (Reject a recipient's address starts empty, as the client ID)
+        SetText $first ''
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the $($form.Section) form's default button says $($uiWords.add_item) ($(TextOf $ok))"
+        Check ([bool](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)) "it is off while the required field is empty"
+        SetText $first $form.Value
+        Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) "it turns on once the field is filled"
+        SetText $first ''
+        [void](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)
+        [void](Shot "win-$appearance-$($form.Shot)" -Keep)
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]2, [Native.Win]::GetDlgItem($editor, 2))
+        [void](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)
+    }
 }
 
 # the steps of the accounts at scale together (-Only accountsall), to work on them
@@ -1413,6 +1442,7 @@ foreach ($appearance in 'light', 'dark') {
             OverviewSteps
             ExtensionsSteps
             AccountsSteps
+            ItemSheetsSteps
             ConnectionsSteps
             ClientSteps
             MessagesSteps
@@ -1422,6 +1452,7 @@ foreach ($appearance in 'light', 'dark') {
             AccessibilitySteps
         } else {
             AccountsSteps 'dark'
+            ItemSheetsSteps 'dark'
             AccountPickerSteps 'dark'
             RestartBarSteps 'dark'
         }

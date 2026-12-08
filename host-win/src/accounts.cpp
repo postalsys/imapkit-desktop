@@ -618,8 +618,8 @@ struct AccountsView::Impl {
                 }
                 return L"";
             },
-            // the primary button says what it does: Add a new account, OK for changes
-            row ? L"OK" : L"Add");
+            // the primary button says what it does: Add a new account, Save the changes
+            row ? gen::words::SaveItem : gen::words::AddItem);
         if (!ok) {
             return;
         }
