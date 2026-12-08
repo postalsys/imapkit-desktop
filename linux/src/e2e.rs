@@ -637,14 +637,21 @@ impl Test {
             };
             self.wait(&format!("{picture}: the section has Add"), || find().is_some())
                 .await;
-            // the section's answer from the sidecar first (the sign-in choices of a client)
-            pause(1000).await;
             if let Some(add) = find() {
                 add.emit_clicked();
             }
             self.wait(&format!("{picture}: Add opens the form"), || dialog().is_some())
                 .await;
             let Some(sheet) = dialog() else { continue };
+            // opened at once after the section shows, the client form still has its Sign-in choice
+            if section == Section::Oauth {
+                self.check(
+                    descendants::<adw::ComboRow>(sheet.upcast_ref())
+                        .iter()
+                        .any(|row| row.selected_item().is_some()),
+                    &format!("{picture}: Sign-in has its value"),
+                );
+            }
             let accept = descendants::<gtk::Button>(sheet.upcast_ref())
                 .into_iter()
                 .find(|button| button.widget_name() == "accept");

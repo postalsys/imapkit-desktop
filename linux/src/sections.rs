@@ -930,7 +930,28 @@ impl SectionContent {
         });
     }
 
-    fn edit_client(&self, app: &Rc<App>, index: Option<usize>) {
+    /// The client form; its Sign-in choices come from the sidecar (oauthView), asked for first when the section
+    /// has not had them yet, so the row is never empty
+    fn edit_client(self: &Rc<Self>, app: &Rc<App>, index: Option<usize>) {
+        if self.oauth_value("consents").as_array().is_none_or(Vec::is_empty) {
+            let Some(sidecar) = app.sidecar().cloned() else { return };
+            let (weak, app) = (Rc::downgrade(self), Rc::downgrade(app));
+            sidecar.send("oauthView", json!({}), move |reply| {
+                let (Some(content), Some(app), Ok(view)) = (weak.upgrade(), app.upgrade(), reply) else {
+                    return;
+                };
+                let has_choices = view
+                    .get("consents")
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| !list.is_empty());
+                content.oauth.replace(Some(view));
+                content.refresh();
+                if has_choices {
+                    content.edit_client(&app, index);
+                }
+            });
+            return;
+        }
         let clients = app.state.borrow().items("oauth.clients");
         let consents: Vec<(String, String)> = self
             .oauth_value("consents")
