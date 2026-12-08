@@ -204,6 +204,8 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
     @objc private func showPicker() {
         // a popover needs a view in a window to point at (AppKit throws otherwise)
         guard let holder = pickerPopover.contentViewController?.view, picker.window != nil else { return }
+        // the folders, not the accounts left from the last time
+        accountPicker.closeInline()
         if folderPane.superview !== holder {
             folderPane.removeFromSuperview()
             folderPane.translatesAutoresizingMaskIntoConstraints = false
@@ -566,9 +568,28 @@ final class MessagesView: NSObject, FullSectionView, NSOutlineViewDataSource, NS
 
     private var accountsLoaded = false
 
+    /// The height of the folder picker's popover (the UI test)
+    var folderPickerHeight: CGFloat { pickerPopover.contentSize.height }
+
     /// The picker: a search over the accounts, for one or a thousand
     func openAccountPicker() {
-        accountPicker.show(app.accounts.names, chosen: place.account, under: accountPopup)
+        let names = app.accounts.names
+        let defaultAccount = app.accounts.defaultAccount
+        // in a narrow window the folders are in the folder picker's popover: the accounts take their place there
+        if let holder = pickerPopover.contentViewController?.view, folderPane.superview === holder, pickerPopover.isShown {
+            folderPane.isHidden = true
+            accountPicker.onResize = { [weak self] height in
+                guard let self else { return }
+                self.pickerPopover.contentSize = NSSize(width: 260, height: min(MessagesLayoutMetrics.pickerMaxHeight, height))
+            }
+            accountPicker.showInline(names, chosen: place.account, defaultAccount: defaultAccount, in: holder) { [weak self] in
+                guard let self else { return }
+                self.folderPane.isHidden = false
+                self.fitPicker()
+            }
+            return
+        }
+        accountPicker.show(names, chosen: place.account, defaultAccount: defaultAccount, under: accountPopup)
     }
 
     /// Another account: its folders and messages, from its Inbox

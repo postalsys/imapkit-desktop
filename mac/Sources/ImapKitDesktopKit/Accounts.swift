@@ -135,13 +135,18 @@ struct AccountSort: Equatable {
 
 /// The words of the count over the table: "1,000 accounts", "12 of 1,000 accounts" while a search keeps some
 func accountsCountText(shown: Int, total: Int, filtering: Bool, locale: Locale = .current) -> String {
+    let format = { (number: Int) in groupedNumber(number, locale: locale) }
+    if filtering { return Words.accountsFiltered.replacingOccurrences(of: "{shown}", with: format(shown)).replacingOccurrences(of: "{n}", with: format(total)) }
+    return total == 1 ? Words.accountsCountOne : Words.accountsCount.replacingOccurrences(of: "{n}", with: format(total))
+}
+
+/// A number with the digit groups of the locale: "1,000" in English
+func groupedNumber(_ number: Int, locale: Locale) -> String {
     let formatter = NumberFormatter()
     formatter.numberStyle = .decimal
     formatter.usesGroupingSeparator = true
     formatter.locale = locale
-    let format = { (number: Int) in formatter.string(from: NSNumber(value: number)) ?? String(number) }
-    if filtering { return Words.accountsFiltered.replacingOccurrences(of: "{shown}", with: format(shown)).replacingOccurrences(of: "{n}", with: format(total)) }
-    return total == 1 ? Words.accountsCountOne : Words.accountsCount.replacingOccurrences(of: "{n}", with: format(total))
+    return formatter.string(from: NSNumber(value: number)) ?? String(number)
 }
 
 /// The table: Return edits the selected account, Delete and Backspace remove the selection (keys of the table, so
@@ -228,6 +233,8 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         moreItem.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: Words.more)
         moreItem.showsIndicator = false
         let menu = NSMenu()
+        // the items say themselves whether they apply (Make default with one account), AppKit does not decide
+        menu.autoenablesItems = false
         menu.delegate = self
         moreItem.menu = menu
         searchItem.searchField.placeholderString = Words.accountsSearch
@@ -262,6 +269,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         table.onEdit = { [weak self] in self?.editSelected() }
         table.onRemove = { [weak self] in self?.removeSelected() }
         let rowMenu = NSMenu()
+        rowMenu.autoenablesItems = false
         rowMenu.delegate = self
         table.menu = rowMenu
         let scroll = NSScrollView()
@@ -270,20 +278,28 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         scroll.autohidesScrollers = true
 
         countLabel.textColor = .secondaryLabelColor
-        countLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         countLabel.setAccessibilityName("Accounts count")
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.isHidden = true
 
-        for item in [countLabel, scroll, emptyLabel] as [NSView] {
+        // the section's description, then the count, on the line over the table
+        let description = NSTextField(labelWithString: sections.first { $0.id == .accounts }?.subtitle ?? "")
+        description.textColor = .secondaryLabelColor
+        description.lineBreakMode = .byTruncatingTail
+        description.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let header = NSStackView(views: [description, countLabel])
+        header.spacing = 12
+        header.alignment = .firstBaseline
+        for item in [header, scroll, emptyLabel] as [NSView] {
             item.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(item)
         }
         NSLayoutConstraint.activate([
-            countLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
-            countLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
-            scroll.topAnchor.constraint(equalTo: countLabel.bottomAnchor, constant: 6),
+            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 22),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -378,7 +394,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
             // an account not opened yet has no count: opening its mailboxes only to count them would cost too much
             cell.textField?.stringValue = account.messages.map { $0.formatted() } ?? "-"
             cell.textField?.toolTip = account.messages == nil ? Words.notOpened : nil
-            cell.textField?.textColor = account.messages == nil ? .tertiaryLabelColor : .labelColor
+            cell.textField?.textColor = account.messages == nil ? .secondaryLabelColor : .labelColor
             cell.textField?.setAccessibilityName(account.messages == nil ? Words.notOpened : nil)
         default:
             cell.textField?.stringValue = account.sessions.formatted()
@@ -443,7 +459,15 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
             case .removeAccounts: removeItem.isEnabled
             default: true
             }
-        add(menu, info.label, enabled: enabled) { [weak self] in self?.app.run(command) }
+        add(menu, command == .copyCredentials ? copyCredentialsTitle : info.label, enabled: enabled) { [weak self] in self?.app.run(command) }
+    }
+
+    /// Copy credentials says whose: the selected accounts', or all of them ("Copy all credentials") without a selection
+    private var copyCredentialsTitle: String {
+        let count = selectedUsers.count
+        if count == 0 { return commands.first { $0.id == .copyCredentials }?.label ?? "" }
+        if count == 1 { return Words.copyCredentialsOne }
+        return Words.copyCredentialsSome.replacingOccurrences(of: "{n}", with: groupedNumber(count, locale: Self.locale))
     }
 
     private func add(_ menu: NSMenu, _ title: String, enabled: Bool, _ handler: @escaping () -> Void) {
@@ -490,7 +514,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         }
         let values: [String: Any] = account.map { ["username": $0.user, "password": $0.password] } ?? [:]
         app.mainWindow.window?.editSheet(
-            title: account == nil ? "Add test account" : "Edit test account", primary: account == nil ? Words.add : "OK",
+            title: account == nil ? "Add test account" : "Edit test account", primary: account == nil ? Words.importUsersAdd : "OK",
             fields: [("User name", "username", nil, false), ("Password", "password", nil, false)], values: values, ready: validName,
             check: { values in
                 let name = values["username"] as? String ?? ""
@@ -601,7 +625,8 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
     }
 
     func addSeveral() {
-        guard let window = app.mainWindow.window else { return }
+        // one at a time: asked again (the menu works while a sheet shows) it leaves the one that shows or waits
+        guard let window = app.mainWindow.window, !window.sheets.contains(where: { $0.identifier == AddSeveralSheet.identifier }) else { return }
         AddSeveralSheet(app: app) { [weak self] text in self?.showStatus(text) }.begin(on: window)
     }
 }
@@ -651,7 +676,7 @@ final class TagView: NSView {
     private let label: NSTextField
     var emphasized = false {
         didSet {
-            label.textColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            label.textColor = emphasized ? .alternateSelectedControlTextColor : .controlAccentColor
             needsDisplay = true
         }
     }
@@ -660,7 +685,7 @@ final class TagView: NSView {
         label = NSTextField(labelWithString: text)
         super.init(frame: .zero)
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
-        label.textColor = .secondaryLabelColor
+        label.textColor = .controlAccentColor
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
@@ -675,7 +700,7 @@ final class TagView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func draw(_ dirtyRect: NSRect) {
-        (emphasized ? NSColor.white.withAlphaComponent(0.25) : NSColor.quaternaryLabelColor).setFill()
+        (emphasized ? NSColor.white.withAlphaComponent(0.25) : NSColor.controlAccentColor.withAlphaComponent(0.15)).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
     }
 }
@@ -683,11 +708,16 @@ final class TagView: NSView {
 /// Add several: a user name pattern with {n}, how many, from which number, padded or not, and one password for all or
 /// a generated one each. The preview under the fields (previewAccounts) says the first and last names and how many
 /// exist already; creating them is one call (addAccounts)
+private var addSeveralOwnerKey: UInt8 = 0
+
 @MainActor
 final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     private unowned let app: AppController
     private let done: (String) -> Void
-    private let alert = NSAlert()
+    /// a sheet of its own (not an alert), so its buttons sit side by side at the bottom right as in a Mac dialog
+    private let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+    let addButton = NSButton(title: Words.addSeveralAction, target: nil, action: nil)
+    let cancelButton = NSButton(title: Words.cancel, target: nil, action: nil)
     let pattern = NSTextField(string: Words.addSeveralPatternDefault)
     let count = NSTextField(string: "10")
     let first = NSTextField(string: "1")
@@ -698,7 +728,7 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     let preview = NSTextField(wrappingLabelWithString: "")
     private let previewRequest = SingleRequest()
     private var previewOK = false
-    private static var shown: AddSeveralSheet?
+    static let identifier = NSUserInterfaceItemIdentifier("addSeveral")
 
     init(app: AppController, done: @escaping (String) -> Void) {
         self.app = app
@@ -719,9 +749,6 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     }
 
     func begin(on window: NSWindow) {
-        alert.messageText = Words.addSeveralTitle
-        alert.addButton(withTitle: Words.addSeveralAction)
-        alert.addButton(withTitle: Words.cancel)
         for field in [pattern, count, first, password] {
             field.delegate = self
         }
@@ -752,17 +779,47 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
         preview.textColor = .secondaryLabelColor
         preview.preferredMaxLayoutWidth = 400
         preview.setAccessibilityName("Preview")
-        let stack = NSStackView(views: [grid, preview])
+        let title = NSTextField(labelWithString: Words.addSeveralTitle)
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 1)
+        addButton.bezelStyle = .push
+        addButton.keyEquivalent = "\r"
+        addButton.onClick { [weak self] in self?.submit(window) }
+        cancelButton.bezelStyle = .push
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.onClick { [weak self] in
+            guard let self else { return }
+            window.endSheet(self.sheet)
+        }
+        // Cancel, then the default button at the trailing end
+        // the buttons at the bottom right, the space before them taking the rest of the row
+        let buttons = NSStackView(views: [NSView(), cancelButton, addButton])
+        buttons.spacing = 12
+        let stack = NSStackView(views: [title, grid, preview, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
-        stack.frame = NSRect(origin: .zero, size: NSSize(width: 420, height: stack.fittingSize.height))
-        alert.accessoryView = stack
-        alert.window.initialFirstResponder = pattern
-        alert.buttons[0].onClick { [weak self] in self?.submit(window) }
+        stack.spacing = 16
+        stack.setCustomSpacing(20, after: preview)
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stack.widthAnchor.constraint(equalToConstant: 480),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48),
+        ])
+        sheet.contentView = content
+        sheet.initialFirstResponder = pattern
+        sheet.setContentSize(content.fittingSize)
         choiceChanged()
-        Self.shown = self
-        alert.beginSheetModal(for: window) { _ in Self.shown = nil }
+        sheet.identifier = Self.identifier
+        // the sheet keeps this alive until it ends: AppKit does not hold a sheet that waits behind another one, and a
+        // released one crashes the window when its turn comes
+        objc_setAssociatedObject(sheet, &addSeveralOwnerKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        window.beginSheet(sheet) { [sheet] _ in objc_setAssociatedObject(sheet, &addSeveralOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
     private func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text + ":") }
@@ -800,7 +857,7 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     /// The first and last names and how many exist, asked as the fields change; Add waits for a preview that worked
     func updatePreview() {
         previewOK = false
-        alert.buttons.first?.isEnabled = false
+        addButton.isEnabled = false
         previewRequest.run { [weak self] finish in
             guard let self else { return finish() }
             guard var params = self.params else {
@@ -814,7 +871,10 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
                 switch reply {
                 case .success(let value):
                     let info = value as? [String: Any] ?? [:]
-                    let range = Words.addSeveralPreview.replacingOccurrences(of: "{first}", with: info["first"] as? String ?? "")
+                    let count = info["count"] as? Int ?? 0
+                    let range = (count == 1 ? Words.addSeveralPreviewOne : Words.addSeveralPreview)
+                        .replacingOccurrences(of: "{count}", with: groupedNumber(count, locale: AccountsView.locale))
+                        .replacingOccurrences(of: "{first}", with: info["first"] as? String ?? "")
                         .replacingOccurrences(of: "{last}", with: info["last"] as? String ?? "")
                     let text = [range, info["text"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
                     self.previewOK = (info["count"] as? Int ?? 0) > (info["existing"] as? Int ?? 0)
@@ -823,7 +883,7 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
                     self.show(error.message, error: true)
                 }
                 let passwordReady = self.samePassword.state == .off || !self.password.stringValue.isEmpty
-                self.alert.buttons.first?.isEnabled = self.previewOK && passwordReady
+                self.addButton.isEnabled = self.previewOK && passwordReady
             }
         }
     }
@@ -835,13 +895,13 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
 
     private func submit(_ window: NSWindow) {
         guard let params else { return }
-        alert.buttons[0].isEnabled = false
+        addButton.isEnabled = false
         app.sidecar.send("addAccounts", params) { [weak self] reply in
             guard let self else { return }
             switch reply {
             case .success(let value):
                 let result = value as? [String: Any] ?? [:]
-                window.endSheet(self.alert.window, returnCode: .alertFirstButtonReturn)
+                window.endSheet(self.sheet)
                 self.done(result["text"] as? String ?? "")
             case .failure(let error):
                 self.show(error.message, error: true)

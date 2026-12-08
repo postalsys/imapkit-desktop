@@ -311,6 +311,7 @@ final class UITest {
         view.table.selectRowIndexes(IndexSet(integersIn: 2...6), byExtendingSelection: false)
         await shot(window, "mac-dark-accounts-multi")
         let more = NSMenu()
+        more.autoenablesItems = false
         view.menuNeedsUpdate(more)
         menuShot(more, under: moreButton(window), in: window, "mac-dark-accounts-menu")
         view.addSeveral()
@@ -321,8 +322,17 @@ final class UITest {
             views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.cancel }?.performClick(nil)
             await wait("Cancel closes it") { window.attachedSheet == nil }
         }
+        // the menu works while a sheet shows: Add several asked again leaves the one that shows, and a sheet that
+        // waits behind another one lives until its turn (a released one crashed the window when the first ended)
+        app.run(.addAccounts)
+        app.run(.addAccounts)
+        await wait("Add several asked twice opens one sheet") { window.attachedSheet != nil }
+        check(window.sheets.count == 1, "only one Add several sheet shows or waits (\(window.sheets.count))")
+        window.attachedSheet?.contentView.map { views(NSButton.self, in: $0).first { $0.title == Words.cancel }?.performClick(nil) }
+        await wait("Cancel closes the one sheet") { window.attachedSheet == nil }
         await messagesPicker(window, "dark")
         await restartBarPlace(window, "dark")
+        check(window.sheets.isEmpty, "the Accounts steps leave no sheet open")
         app.setPreferences(["appearance": "light"])
         await wait("the window is light again") { window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua }
     }
@@ -333,7 +343,7 @@ final class UITest {
         await wait("Add opens a sheet") { window.attachedSheet != nil }
         guard let sheet = window.attachedSheet else { return }
         let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
-        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.add }
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.importUsersAdd }
         check(ok?.isEnabled == false, "Add is disabled until the name is valid")
         func typed(_ field: NSTextField?, _ text: String) {
             field?.stringValue = text
@@ -368,8 +378,14 @@ final class UITest {
             if let action = pad.action { NSApp.sendAction(action, to: pad.target, from: pad) }
         }
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: dialog)
-        await wait("the preview says the first and the last name") { text(in: sheet.contentView!).contains("user0001@example.com to user1000@example.com") }
+        await wait("the preview says the first and the last name") {
+            text(in: sheet.contentView!).contains { $0.contains("user0001@example.com to user1000@example.com") }
+        }
         await shot(sheet, "mac-light-accounts-add-several")
+        if let content = sheet.contentView, let add = views(NSButton.self, in: content).first(where: { $0.title == Words.addSeveralAction }) {
+            let right = content.bounds.maxX - add.convert(add.bounds, to: content).maxX
+            check(right > 16 && right < 32, "Add accounts sits at the bottom right (\(Int(right)) points from the edge)")
+        }
         views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.addSeveralAction }?.performClick(nil)
         await wait("Add several adds a thousand accounts", timeout: 60) { window.attachedSheet == nil && view.shown.count == 1002 }
         await wait("the count says so") {
@@ -399,11 +415,15 @@ final class UITest {
         check(view.selectedUsers.count == 5 && view.removeItem.isEnabled, "Remove acts on a selection of several")
         await shot(window, "mac-light-accounts-multi")
         let more = NSMenu()
+        more.autoenablesItems = false
         view.menuNeedsUpdate(more)
         menuShot(more, under: moreButton(window), in: window, "mac-light-accounts-menu")
         let titles = more.items.map(\.title)
+        // Make default needs exactly one account
+        check(more.items.first { $0.title == "Make default" }?.isEnabled == false, "Make default is off with five accounts selected")
         check(
-            ["Add several\u{2026}", "Import users file\u{2026}", "Export users file\u{2026}", "Copy credentials", "Make default"].allSatisfy(titles.contains),
+            ["Add several\u{2026}", "Import users file\u{2026}", "Export users file\u{2026}", "Copy credentials of 5 accounts", "Make default"].allSatisfy(
+                titles.contains),
             "More has Add several, Import, Export, Copy credentials and Make default")
     }
 
@@ -486,12 +506,14 @@ final class UITest {
         await wait("the account button shows") { messages.accountPopup.window != nil }
         messages.openAccountPicker()
         let picker = messages.accountPicker
-        await wait("the picker opens with every account") { picker.popover.isShown && picker.shown.count == 1000 }
+        await wait("the picker opens with every account") { picker.isOpen && picker.shown.count == 1000 }
         picker.search.stringValue = "user012"
         picker.filter()
         check(picker.shown.count == 10, "typing finds the accounts (\(picker.shown.count))")
         await pause(0.2)
-        check(picker.popover.contentSize.height < 400, "the popover fits the ten accounts it shows (\(Int(picker.popover.contentSize.height)))")
+        // one popover: in a narrow window the list is in the folder picker's, not in a second one over it
+        let height = picker.popover.isShown ? picker.popover.contentSize.height : messages.folderPickerHeight
+        check(height < 420, "the popover fits the ten accounts it shows (\(Int(height)))")
         await pause(0.3)
         await shot(window, "mac-\(look)-messages-accounts")
         picker.choose(0)
@@ -796,8 +818,14 @@ final class UITest {
             sheet.makeFirstResponder(nil)
             views(NSTextView.self, in: sheet.contentView!).first { !$0.isFieldEditor }?.string = "The client showed every folder.\n\nThanks"
             await shot(sheet, "mac-light-messages-compose")
+            // a sheet asked for from the menu while this one shows waits its turn and shows when this one ends
+            app.run(.resetMailboxes)
+            check(window.sheets.count == 2 && window.attachedSheet === sheet, "Reset mailboxes waits behind the new message")
             views(NSButton.self, in: sheet.contentView!).first { $0.title == "Add message" }?.performClick(nil)
             await wait("the new message shows in the list") { row("Notes from the test") != nil }
+            await wait("Reset mailboxes asks once the new message is added") { window.attachedSheet != nil && window.attachedSheet !== sheet }
+            window.attachedSheet?.contentView.map { views(NSButton.self, in: $0).first { $0.title == Words.cancel }?.performClick(nil) }
+            await wait("Cancel keeps the mailboxes") { window.attachedSheet == nil && row("Notes from the test") != nil }
         }
 
         await open(welcome)
