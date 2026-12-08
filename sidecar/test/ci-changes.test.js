@@ -23,6 +23,8 @@ const all = { windows: 'true', mac: 'true', linux: 'true' };
 
 const cases = [
     ['documentation runs no platform', ['docs/design.md', 'README.md'], none],
+    ['the screenshot scripts run no platform', ['scripts/review-shots.sh', 'scripts/docs-screenshots.sh'], none],
+    ['the feature map runs all three', ['scripts/feature-map.mjs', 'shell/features.json'], all],
     ['a Windows file runs Windows', ['host-win/src/main.cpp', 'scripts/win-ui-test.sh'], { ...none, windows: 'true' }],
     ['a Mac file runs the Mac', ['mac/Sources/ImapKitDesktopKit/App.swift'], { ...none, mac: 'true' }],
     ['a Linux file runs Linux', ['linux/src/main.rs', 'scripts/linux-build.sh'], { ...none, linux: 'true' }],
