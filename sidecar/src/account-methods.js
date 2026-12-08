@@ -70,14 +70,10 @@ export function accountsSection(server, { saveConfig, saveStorage, send }) {
         timer = null;
         const accounts = [];
         const known = userNames();
-        for (const name of dirty) {
-            if (!known.has(name)) {
-                continue;
-            }
-            const counters = server.accountCounters(name);
-            const last = sent.get(name);
+        for (const counters of server.accountCounters([...dirty].filter(name => known.has(name)))) {
+            const last = sent.get(counters.user);
             if (!last || last.messages !== counters.messages || last.sessions !== counters.sessions) {
-                sent.set(name, counters);
+                sent.set(counters.user, counters);
                 accounts.push(counters);
             }
         }
