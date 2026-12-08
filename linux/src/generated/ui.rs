@@ -366,6 +366,8 @@ pub mod words {
     pub const RESET_TEXT: &str = "Every message and folder of every test account is removed and the default mailboxes come back.";
     pub const RESET_ACTION: &str = "Reset";
     pub const CANCEL: &str = "Cancel";
+    pub const ADD_ITEM: &str = "Add";
+    pub const SAVE_ITEM: &str = "Save";
     pub const UPDATE_AVAILABLE: &str = "ImapKit Desktop {latest} is available, you have {current}.";
     pub const UPDATE_LATEST: &str = "ImapKit Desktop {current} is the latest version.";
     pub const UPDATE_FAILED: &str = "Could not check for updates: {error}";

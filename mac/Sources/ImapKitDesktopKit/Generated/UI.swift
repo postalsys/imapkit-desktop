@@ -293,6 +293,8 @@ public enum Words {
     public static let resetText = "Every message and folder of every test account is removed and the default mailboxes come back."
     public static let resetAction = "Reset"
     public static let cancel = "Cancel"
+    public static let addItem = "Add"
+    public static let saveItem = "Save"
     public static let updateAvailable = "ImapKit Desktop {latest} is available, you have {current}."
     public static let updateLatest = "ImapKit Desktop {current} is the latest version."
     public static let updateFailed = "Could not check for updates: {error}"
