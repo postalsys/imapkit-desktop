@@ -667,8 +667,11 @@ impl AccountsView {
             } else {
                 "Edit test account"
             },
-            // the dialog's button does it, no ellipsis
-            if account.is_none() { "Add" } else { "Save" },
+            if account.is_none() {
+                words::ADD_ITEM
+            } else {
+                words::SAVE_ITEM
+            },
             vec![
                 Field::Text("User name", "username"),
                 Field::Text("Password", "password"),

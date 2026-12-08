@@ -593,6 +593,91 @@ impl Test {
             .await;
     }
 
+    /// The forms that add an item name their action and wait for their required fields: Reject a recipient (SMTP),
+    /// Add client (OAuth), in light and the client form in dark too
+    async fn item_sheets(&self) {
+        let main = self.app.main().clone();
+        let dialog = || {
+            descendants::<adw::Dialog>(main.window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        let sheets: [Sheet; 3] = [
+            (
+                Section::Smtp,
+                "add-rejected",
+                "light-smtp-reject-sheet",
+                &[("address", "*")],
+            ),
+            (
+                Section::Oauth,
+                "add-client",
+                "light-oauth-client-sheet",
+                &[("id", "my-app")],
+            ),
+            (
+                Section::Oauth,
+                "add-client",
+                "dark-oauth-client-sheet",
+                &[("id", "my-app")],
+            ),
+        ];
+        for (section, button, picture, fields) in sheets {
+            let dark = picture.starts_with("dark");
+            if dark {
+                self.app.set_preferences(json!({ "appearance": "dark" }));
+                self.wait("the window is dark", || adw::StyleManager::default().is_dark())
+                    .await;
+            }
+            main.select(section);
+            let find = || {
+                descendants::<gtk::Button>(main.window.upcast_ref())
+                    .into_iter()
+                    .find(|add| add.widget_name() == button && add.is_mapped())
+            };
+            self.wait(&format!("{picture}: the section has Add"), || find().is_some())
+                .await;
+            // the section's answer from the sidecar first (the sign-in choices of a client)
+            pause(1000).await;
+            if let Some(add) = find() {
+                add.emit_clicked();
+            }
+            self.wait(&format!("{picture}: Add opens the form"), || dialog().is_some())
+                .await;
+            let Some(sheet) = dialog() else { continue };
+            let accept = descendants::<gtk::Button>(sheet.upcast_ref())
+                .into_iter()
+                .find(|button| button.widget_name() == "accept");
+            self.check(
+                accept
+                    .as_ref()
+                    .is_some_and(|accept| accept.label().as_deref() == Some(words::ADD_ITEM) && !accept.is_sensitive()),
+                &format!("{picture}: Add waits for the required fields"),
+            );
+            for (key, value) in fields {
+                if let Some(entry) = descendants::<adw::EntryRow>(sheet.upcast_ref())
+                    .into_iter()
+                    .find(|row| row.widget_name() == *key)
+                {
+                    entry.set_text(value);
+                }
+            }
+            self.check(
+                accept.as_ref().is_some_and(|accept| accept.is_sensitive()),
+                &format!("{picture}: filled in, Add goes"),
+            );
+            pause(300).await;
+            self.shot(&format!("linux-{picture}")).await;
+            sheet.close();
+            self.wait("the form closes", || dialog().is_none()).await;
+            if dark {
+                self.app.set_preferences(json!({ "appearance": "light" }));
+                self.wait("the window is light", || !adw::StyleManager::default().is_dark())
+                    .await;
+            }
+        }
+    }
+
     /// Connections: a real IMAP client logs in and out, its session and its lines show
     async fn connections(&self) {
         let main = self.app.main().clone();
@@ -1449,6 +1534,7 @@ impl Test {
         self.overview().await;
         self.extensions().await;
         self.accounts().await;
+        self.item_sheets().await;
         self.connections().await;
         self.client().await;
         self.messages().await;
@@ -1642,6 +1728,14 @@ impl Test {
         button.popdown();
     }
 }
+
+/// A form of the UI test: its section, the name of its Add button, its picture, and the fields to fill in
+type Sheet = (
+    Section,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
 
 /// Logs in over IMAP and says whether the server took the login
 fn imap_login(port: u16, user: &str, password: &str) -> bool {

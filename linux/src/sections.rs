@@ -718,6 +718,7 @@ impl SectionContent {
 
     fn rejected_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let add = button(words::ADD);
+        add.set_widget_name("add-rejected");
         Self::header(form, &[add.upcast_ref()]);
         self.connect(&add, |_, app| edit_rejected(app, None));
         let list = ListGroup::new(form);
@@ -868,6 +869,7 @@ impl SectionContent {
 
     fn oauth_clients_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let add = button(words::ADD);
+        add.set_widget_name("add-client");
         Self::header(form, &[add.upcast_ref()]);
         self.connect(&add, |content, app| content.edit_client(app, None));
         let list = ListGroup::new(form);
@@ -949,7 +951,11 @@ impl SectionContent {
         edit_dialog(
             app,
             if index.is_none() { "Add client" } else { "Edit client" },
-            if index.is_none() { "Add" } else { "Save" },
+            if index.is_none() {
+                words::ADD_ITEM
+            } else {
+                words::SAVE_ITEM
+            },
             vec![
                 Field::Text("Client ID", "id"),
                 Field::Text("Name", "name"),
@@ -957,7 +963,10 @@ impl SectionContent {
                 Field::Choice("Sign-in", "consent", consents),
             ],
             values,
-            None,
+            Some({
+                let clients = clients.clone();
+                Box::new(move |values: &Values| forms::client_ready(&clients, index, values))
+            }),
             move |values| forms::check_client(&clients, index, values),
             move |values| {
                 if let Some(app) = weak.upgrade() {
@@ -1211,14 +1220,18 @@ fn edit_rejected(app: &Rc<App>, index: Option<usize>) {
         } else {
             "Edit rejected recipient"
         },
-        if index.is_none() { "Add" } else { "Save" },
+        if index.is_none() {
+            words::ADD_ITEM
+        } else {
+            words::SAVE_ITEM
+        },
         vec![
             Field::Text("Address", "address"),
             Field::Text("Reply code", "code"),
             Field::Text("Reply text", "message"),
         ],
         values,
-        None,
+        Some(Box::new(forms::rejected_ready)),
         forms::check_rejected,
         move |values| {
             if let Some(app) = weak.upgrade() {
