@@ -494,7 +494,7 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
     SendMessageW(v.scope, CB_SETCURSEL, 1, 0);
     AccessibleName(v.scope, L"Sessions to show in the log");
     v.filter = ui::Field(parent, kFilter);
-    ui::Placeholder(v.filter, L"Filter the log");
+    ui::SearchField(v.filter, L"Filter the log");
     v.logButtons = {ui::Button(parent, gen::words::Copy, kCopy), ui::Button(parent, L"Copy data only", kCopyData), ui::Button(parent, L"Save\u2026", kSave),
                     ui::Button(parent, L"Clear", kClear)};
     v.log = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,

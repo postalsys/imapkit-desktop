@@ -266,8 +266,9 @@ function AccountsSteps([string]$appearance = 'light') {
     $pad = ButtonNamed $editor $uiWords.add_several_pad
     if ($pad) { ClickWindow $pad }
     $preview = [Native.Win]::GetDlgItem($editor, 51)
-    $expected = $uiWords.add_several_preview.Replace('{first}', 'user0001@example.com').Replace('{last}', 'user1000@example.com')
-    Check ([bool](WaitFor { (TextOf $preview) -eq $expected } 5)) "the form shows the first and the last name ($(TextOf $preview))"
+    # "1,000 accounts: user0001@example.com to user1000@example.com" (the count grouped as the user's settings say)
+    $names = $uiWords.add_several_preview.Replace('{count} accounts', '').Replace('{first}', 'user0001@example.com').Replace('{last}', 'user1000@example.com')
+    Check ([bool](WaitFor { $words = TextOf $preview; $words.EndsWith($names) -and @(CountsOf $words.Substring(0, $words.Length - $names.Length))[0] -eq 1000 } 5)) "the form shows how many, the first and the last name ($(TextOf $preview))"
     [void](Shot "win-$appearance-accounts-add-several" -Keep)
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, [Native.Win]::GetDlgItem($editor, 1))
@@ -290,6 +291,13 @@ function AccountsSteps([string]$appearance = 'light') {
     Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms)"
     MouseAway
     [void](Shot "win-$appearance-accounts-filtered")
+    # the search's clear button empties it
+    $clear = @([Native.Win]::Children($search, 'Button'))[0]
+    Check ($clear -and [Native.Win]::IsWindowVisible($clear)) 'the search shows its clear button while it has words'
+    if ($clear) {
+        ClickWindow $clear
+        Check ([bool](WaitFor { (TextOf $search) -eq '' -and @(CountsOf (TextOf $count)).Count -eq 1 } 5)) "the clear button empties the search ($(TextOf $count))"
+    }
     SetText $search 'nobody-has-this-name'
     Check (@(CountsOf (TextOf $count))[0] -eq 0) "a search without matches counts 0 ($(TextOf $count))"
     SetText $search ''
@@ -321,13 +329,18 @@ function AccountsSteps([string]$appearance = 'light') {
     MouseAway
     [void](Shot "win-$appearance-accounts-multi")
     ClickWindow $remove
-    $question = WaitFor { @([Native.Win]::Children([IntPtr]::Zero, '#32770') | Where-Object { [Native.Win]::IsWindowVisible($_) -and (TextOf $_) -eq $uiWords.app_name })[0] } 10
-    Check ([bool]$question) 'Remove asks first when connected sessions go with the accounts'
+    # the app's own dialog, its caption the question (accountSessions' title)
+    $question = EditorWindow
+    Check ([bool]$question -and (TextOf $question) -eq 'Remove 2 accounts?') "Remove asks first when connected sessions go with the accounts ($(if ($question) { TextOf $question }))"
     if ($question) {
         [void](Shot "win-$appearance-accounts-remove" -Keep)
         if ($appearance -eq 'light') {
-            # the default button is Remove
+            # Enter is Cancel: removing is for good
             [Native.Win]::Press(0x0D, 0)
+            Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($question) } 5) -and (@(CountsOf (TextOf $count)) -join ',') -eq "$total") 'Enter cancels the removal'
+            ClickWindow $remove
+            $question = EditorWindow
+            if ($question) { ClickWindow ([Native.Win]::GetDlgItem($question, 1)) }
             Check ([bool](WaitFor { (@(CountsOf (TextOf $count)) -join ',') -eq "$($total - 2)" } 10)) "Remove removes the two accounts ($(TextOf $count))"
             $bye = try { $clients[0].Reader.ReadLine() } catch { '' }
             Check ($bye -match '^\* BYE') "their sessions get BYE ($bye)"
@@ -434,15 +447,21 @@ function RestartBarSteps([string]$appearance = 'light') {
         $own = @($IDC_RESTART, $IDC_DISCARD, $IDC_BAR_TEXT)
         $viewRect = New-Object Native.Win+RECT
         [void][Native.Win]::GetWindowRect($view, [ref]$viewRect)
-        # the bar: 12 pixels from the top, 52 high (host-win/src/section.cpp)
-        $barBottom = $viewRect.Top + [int]((12 + 52) * $Dpi / 96)
+        # the bar under the title: 52 high around its buttons (host-win/src/section.cpp); the title above it, the
+        # content under it, nothing over it
+        $restartRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect([Native.Win]::GetDlgItem($view, $IDC_RESTART), [ref]$restartRect)
+        $middle = [int](($restartRect.Top + $restartRect.Bottom) / 2)
+        $barTop = $middle - [int](26 * $Dpi / 96); $barBottom = $middle + [int](26 * $Dpi / 96)
+        $titleRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect([Native.Win]::GetDlgItem($view, $IDC_TITLE), [ref]$titleRect)
         $over = @([Native.Win]::Children($view, '') | Where-Object {
                 $id = [Native.Win]::GetDlgCtrlID($_)
                 $rect = New-Object Native.Win+RECT
                 [void][Native.Win]::GetWindowRect($_, [ref]$rect)
-                [Native.Win]::IsWindowVisible($_) -and $own -notcontains $id -and $rect.Bottom -gt $viewRect.Top -and $rect.Top -lt $barBottom -and $rect.Bottom -gt $rect.Top
+                [Native.Win]::IsWindowVisible($_) -and $own -notcontains $id -and $rect.Bottom -gt $barTop -and $rect.Top -lt $barBottom -and $rect.Bottom -gt $rect.Top
             } | ForEach-Object { "$([Native.Win]::ClassOf($_)) $([Native.Win]::GetDlgCtrlID($_))" })
-        Check (BarShown -and $over.Count -eq 0) "$($section.Title): the restart bar takes its own room ($($over -join ', '))"
+        Check (BarShown -and $over.Count -eq 0 -and $titleRect.Bottom -le $barTop) "$($section.Title): the restart bar takes its own room under the title ($($over -join ', '))"
         if ($section.Id -eq 'messages') {
             MouseAway
             [void](Shot "win-$appearance-messages-restart")
