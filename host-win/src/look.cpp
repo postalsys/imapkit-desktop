@@ -634,11 +634,11 @@ void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& 
     bool dark = Dark();
     int radius = Scale(4, dpi);
     COLORREF ink;
-    if (kind == ButtonKind::Subtle || kind == ButtonKind::Link) {
+    if (kind == ButtonKind::Subtle) {
         if (state.pressed || (state.hot && !state.disabled)) {
             canvas.Fill(face, state.pressed ? fill::Selected(dark) : fill::Hot(dark), radius);
         }
-        ink = Color(state.disabled ? Role::Disabled : kind == ButtonKind::Link ? Role::Accent : Role::Text);
+        ink = Color(state.disabled ? Role::Disabled : Role::Text);
     } else if (kind == ButtonKind::Accent) {
         if (state.disabled) {
             // WinUI's AccentFillColorDisabled (black at 22 percent, white at 16 in dark) with its pale words

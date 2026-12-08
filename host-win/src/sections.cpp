@@ -335,9 +335,13 @@ private:
                     bool note = row.value("note", false);
                     std::vector<HWND> controls = {text};
                     if (JsonString(row, "link") == "accounts") {
-                        controls.push_back(Button(gen::words::ShowAccounts, [] { OpenSection(gen::Section::Accounts); }, look::ButtonKind::Link));
+                        controls.push_back(Button(gen::words::ShowAccounts, [] { OpenSection(gen::Section::Accounts); }));
                     } else if (!note) {
                         controls.push_back(Button(gen::words::Copy, [value] { CopyToClipboard(MainWindow(), value); }));
+                    }
+                    // the buttons in one column, as wide as Show accounts, so the values end on one edge
+                    if (controls.size() > 1) {
+                        view_.SetWidth(controls.back(), ButtonColumn());
                     }
                     // what the server listens on now; the value after the restart as a dim second line
                     std::wstring after;
@@ -349,6 +353,19 @@ private:
                 }
             }
         };
+    }
+
+    // the width of the client settings' buttons at 96 DPI: Show accounts with its padding and focus ring
+    static int ButtonColumn() {
+        static int width = 0;
+        if (!width) {
+            HFONT font = look::MakeFont(9, FW_NORMAL, 96);
+            HDC dc = GetDC(nullptr);
+            width = std::max(72, look::TextWidth(dc, font, gen::words::ShowAccounts) + 24) + 2 * 3;
+            ReleaseDC(nullptr, dc);
+            DeleteObject(font);
+        }
+        return width;
     }
 
     // ---- Extensions ----
@@ -367,7 +384,7 @@ private:
         }));
         searchField_ = search;
         // its name for screen readers says what it searches: the heading that named it is gone
-        ui::Placeholder(search, gen::words::Search, L"Search extensions");
+        ui::SearchField(search, gen::words::Search, L"Search extensions");
         // the search takes the width Presets and Restore defaults leave, the heading's words go (the title says it)
         view_.SetWidth(search, SectionView::kFill);
         view_.DropHeading(group);

@@ -452,11 +452,11 @@ struct AccountsView::Impl {
         COLORREF ink = look::Color(look::Role::Text), quiet = look::Color(look::Role::GrayText);
         for (int column = 0; column < kColumns; column++) {
             RECT cell;
-            if (ListView_GetColumnWidth(list, column) <= 0 || !ListView_GetSubItemRect(list, index, column, LVIR_LABEL, &cell)) {
+            if (ListView_GetColumnWidth(list, column) <= 0 || !Header_GetItemRect(ListView_GetHeader(list), column, &cell)) {
                 continue;
             }
             bool number = column == kMessages || column == kSessions;
-            RECT text = {cell.left + Px(number ? 4 : 10), box.top, cell.right - Px(number ? 12 : 4), box.bottom};
+            RECT text = CellWords(cell, box);
             std::wstring words = CellText(*row, column);
             UINT format = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | (number ? DT_RIGHT : DT_LEFT);
             if (column == kUser && row->user == g_model.defaultAccount) {
@@ -471,6 +471,32 @@ struct AccountsView::Impl {
             }
             canvas.Text(words, text, column == kMessages && row->messages < 0 ? quiet : ink, fonts.text, format);
         }
+    }
+
+    // where a column's words lie, in the header and in the rows alike: 12 pixels in from its edges (the names from the
+    // left, the counts from the right)
+    RECT CellWords(const RECT& column, const RECT& row) const { return {column.left + Px(12), row.top, column.right - Px(12), row.bottom}; }
+
+    // a column's heading as the rows' cells: its words where theirs are, a tint under the mouse, a line between the
+    // headings, and the order's chevron above the words of the column the rows go by
+    void DrawHeading(const NMCUSTOMDRAW& draw) {
+        int column = static_cast<int>(draw.dwItemSpec);
+        RECT box = draw.rc;
+        look::Canvas canvas(draw.hdc, box, false, look::Color(look::Role::Card));
+        if (draw.uItemState & (CDIS_HOT | CDIS_SELECTED)) {
+            canvas.Fill({box.left + Px(2), box.top + Px(2), box.right - Px(2), box.bottom - Px(2)}, look::fill::Hot(look::Dark()), Px(4));
+        }
+        if (column < kColumns - 1) {
+            canvas.Fill({box.right - 1, box.top + Px(6), box.right, box.bottom - Px(6)}, look::Argb(255, look::Color(look::Role::Divider)));
+        }
+        if (column == sortColumn) {
+            const look::AlphaMask& chevron = CachedIcon(ascending ? "chevron_up" : "chevron_down", Px(10));
+            canvas.Mask(chevron, (box.left + box.right - chevron.size) / 2, box.top, look::Color(look::Role::GrayText));
+        }
+        const wchar_t* titles[] = {gen::words::ColumnUser, gen::words::ColumnPassword, gen::words::ColumnMessages, gen::words::ColumnSessions};
+        bool number = column == kMessages || column == kSessions;
+        canvas.Text(column < kColumns ? titles[column] : L"", CellWords(box, box), look::Color(look::Role::Text), fonts.text,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | (number ? DT_RIGHT : DT_LEFT));
     }
 
     // nothing matches the search: said in the middle of the empty list
@@ -625,7 +651,9 @@ struct AccountsView::Impl {
                 ReportError(error);
                 return;
             }
-            if (result.value("sessions", 0LL) > 0 && !Confirm(JsonText(result, "title"), JsonText(result, "text"), gen::words::RemoveAction)) {
+            // the app's own dialog, Cancel the default: removing is for good
+            if (result.value("sessions", 0LL) > 0 &&
+                !ConfirmDialog(MainWindow(), JsonText(result, "title"), JsonText(result, "text"), gen::words::RemoveAction)) {
                 return;
             }
             TheSidecar().Call("removeAccounts", {{"users", users}}, ShowResult);
@@ -690,7 +718,13 @@ struct AccountsView::Impl {
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
             }
             const gen::CommandInfo& info = CommandInfoOf(item.command);
-            std::wstring words = MenuItemWords(info.label, used, info.accessKey) + (item.command == gen::Command::RemoveAccounts ? L"\tDel" : L"");
+            // Copy credentials says whose: of the selected accounts, else of all (the command's label)
+            std::wstring label = info.label;
+            if (item.command == gen::Command::CopyCredentials && !users.empty()) {
+                label = users.size() == 1 ? gen::words::CopyCredentialsOne
+                                          : Words(gen::words::CopyCredentialsSome, {{L"{n}", CountText(static_cast<long long>(users.size()))}});
+            }
+            std::wstring words = MenuItemWords(label, used, info.accessKey) + (item.command == gen::Command::RemoveAccounts ? L"\tDel" : L"");
             AppendMenuW(menu, MF_STRING | (item.enabled ? 0 : MF_GRAYED), id(item.command), words.c_str());
         }
         // More's menu hangs from its right edge, inside the window
@@ -731,9 +765,16 @@ LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
             }
             break;
         case WM_NOTIFY: {
-            LRESULT result = 0;
-            if (look::HeaderInk(hwnd, lParam, result)) {
-                return result;
+            // the header's headings drawn here, lined up with the cells
+            auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+            if (g_view && draw->hdr.hwndFrom == ListView_GetHeader(hwnd) && draw->hdr.code == NM_CUSTOMDRAW) {
+                if (draw->dwDrawStage == CDDS_PREPAINT) {
+                    return CDRF_NOTIFYITEMDRAW;
+                }
+                if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
+                    g_view->impl().DrawHeading(*draw);
+                    return CDRF_SKIPDEFAULT;
+                }
             }
             break;
         }
@@ -791,7 +832,12 @@ void AddSeveral() {
                     show(L"", Widen(error));
                     return;
                 }
-                std::wstring text = Words(gen::words::AddSeveralPreview, {{L"{first}", JsonText(result, "first")}, {L"{last}", JsonText(result, "last")}});
+                long long count = result.value("count", 0LL);
+                std::wstring text = count == 1
+                                        ? Words(gen::words::AddSeveralPreviewOne, {{L"{first}", JsonText(result, "first")}})
+                                        : Words(
+                                              gen::words::AddSeveralPreview,
+                                              {{L"{count}", CountText(count)}, {L"{first}", JsonText(result, "first")}, {L"{last}", JsonText(result, "last")}});
                 std::wstring existing = JsonText(result, "text");
                 show(existing.empty() ? text : text + L"\n" + existing, L"");
             });
@@ -879,7 +925,7 @@ AccountsView::AccountsView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.fonts = fonts;
     HINSTANCE instance = GetModuleHandleW(nullptr);
     v.search = ui::Field(parent, IDC_ACC_SEARCH);
-    ui::Placeholder(v.search, gen::words::AccountsSearch);
+    ui::SearchField(v.search, gen::words::AccountsSearch);
     v.count = ui::Label(parent, L"", IDC_ACC_COUNT, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.add = ui::Button(parent, gen::words::Add, IDC_ACC_ADD);
     ui::SetLeadingIcon(v.add, "add");

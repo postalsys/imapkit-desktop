@@ -256,7 +256,7 @@ struct StructureEditor::Impl {
         collapse = Button(gen::words::CollapseAll, IDC_STRUCT_COLLAPSE);
         copy = ui::IconButton(host, "copy", gen::words::CopyBodystructure, IDC_STRUCT_COPY);
         filter = ui::Field(host, IDC_STRUCT_FILTER);
-        ui::Placeholder(filter, kFilterPlaceholder);
+        ui::SearchField(filter, kFilterPlaceholder);
         ui::Tip(filter, gen::words::StructureFilter);
         SetWindowTextW(filter, L"");
         problems = Button(gen::words::ProblemsNone, IDC_STRUCT_PROBLEMS, look::ButtonKind::Subtle);

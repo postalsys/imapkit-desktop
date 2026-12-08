@@ -299,10 +299,9 @@ void SectionView::Layout(const RECT& area) {
 struct SectionView::Placer {
     HDWP moves = nullptr;
     // content scrolled up under the restart bar goes out of sight (its controls would draw over the bar)
-    int clipTop = INT_MIN;
     void Place(HWND window, int x, int y, int w, int h) {
         if (window) {
-            moves = DeferWindowPos(moves, window, nullptr, x, y < clipTop ? -10000 : y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
+            moves = DeferWindowPos(moves, window, nullptr, x, y, std::max(0, w), std::max(0, h), SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
 };
@@ -316,8 +315,9 @@ int SectionView::TextHeightOf(HWND label, int width) {
     return known.second;
 }
 
-// the restart bar over the content while the settings differ from the running ones, as Windows 11's InfoBar
-int SectionView::LayoutRestartBar(Placer& placer, int left, int width) {
+// the restart bar while the settings differ from the running ones, as Windows 11's InfoBar: under the title at `top`,
+// the content after it; the bottom of what it took (`top` when it does not show)
+int SectionView::LayoutRestartBar(Placer& placer, int left, int width, int top) {
     bool changed = TheState().Changed();
     barShown_ = changed;
     for (HWND window : {barText_, discard_, restart_}) {
@@ -325,10 +325,10 @@ int SectionView::LayoutRestartBar(Placer& placer, int left, int width) {
     }
     if (!changed) {
         bar_ = {};
-        return 0;
+        return top;
     }
-    // as wide as the cards, on their edges
-    bar_ = {left - 1, Px(12), left + width + 1, Px(12) + Px(kBarHeight)};
+    // as wide as the cards (or a full view's content), on their edges
+    bar_ = {left - 1, top, left + width + 1, top + Px(kBarHeight)};
     int buttonHeight = ui::ButtonHeight(fonts_.dpi);
     int middle = (bar_.top + bar_.bottom) / 2;
     int right = bar_.right - Px(10);
@@ -484,25 +484,33 @@ void SectionView::LayoutChildren() {
     int room = client.right + (barShown ? scrollBar : 0) - scrollBar;
     int width = std::max(Px(240), std::min<int>(Px(kTextWidth), room - left - Px(kRight)));
     Placer placer = {BeginDeferWindowPos(64)};
-    // the restart bar takes its own room at the top and the content starts under it; over a full view (Messages,
-    // Connections, Client, Accounts) it is as wide as the view's content
+    // the restart bar takes its own room under the title (and the line under it) and the content starts 12 pixels
+    // under it; over a full view (Messages, Connections, Client, Accounts) it is as wide as the view's content
     int fullRight = client.right - Px(kFullMargin);
-    int top = LayoutRestartBar(placer, left, full_ ? fullRight - left : width);
 
     if (full_) {
         // Connections, Messages and Client fill the section: the title with the view's toolbar on its row, no line
         // under it. The title and the content start where the other sections' do, so the title stays still between
         // sections (as in File Explorer and Settings); 16 pixel margins at the right and the bottom
-        int y = top + Px(20);
+        int y = Px(20);
         int titleHeight = TextHeightOf(title_, client.right);
         HDC dc = GetDC(title_);
         int titleWidth = look::TextWidth(dc, fonts_.title, GetWindowString(title_)) + Px(4);
         ReleaseDC(title_, dc);
         placer.Place(title_, left, y, titleWidth, titleHeight);
-        ShowWindow(subtitle_, SW_HIDE);
-        EndDeferWindowPos(placer.moves);
-        full_->LayoutTitleRow({left + titleWidth + Px(24), y, fullRight, y + titleHeight});
+        int titleTop = y;
         y += titleHeight + Px(12);
+        // a view that keeps the line under its title (Accounts)
+        ShowWindow(subtitle_, full_->Subtitle() ? SW_SHOWNA : SW_HIDE);
+        if (full_->Subtitle()) {
+            int subtitleHeight = TextHeightOf(subtitle_, fullRight - left);
+            placer.Place(subtitle_, left, y - Px(8), fullRight - left, subtitleHeight);
+            y += subtitleHeight + Px(4);
+        }
+        int barBottom = LayoutRestartBar(placer, left, fullRight - left, y);
+        y = barBottom > y ? barBottom + Px(12) : y;
+        EndDeferWindowPos(placer.moves);
+        full_->LayoutTitleRow({left + titleWidth + Px(24), titleTop, fullRight, titleTop + titleHeight});
         full_->Layout({left, y, fullRight, client.bottom - Px(kFullMargin)});
         contentHeight_ = 0;
         SetScrollRange(hwnd_, SB_VERT, 0, 0, TRUE);
@@ -510,16 +518,15 @@ void SectionView::LayoutChildren() {
         return;
     }
     ShowWindow(subtitle_, SW_SHOWNA);
-    if (top > 0) {
-        placer.clipTop = top + Px(4);
-    }
-    int y = top + Px(20) - scroll_;
+    int y = Px(20) - scroll_;
     int titleHeight = TextHeightOf(title_, width);
     placer.Place(title_, left, y, width, titleHeight);
     y += titleHeight + Px(4);
     int subtitleHeight = TextHeightOf(subtitle_, width);
     placer.Place(subtitle_, left, y, width, subtitleHeight);
     y += subtitleHeight + Px(24);
+    int barBottom = LayoutRestartBar(placer, left, width, y - Px(8));
+    y = barBottom > y - Px(8) ? barBottom + Px(12) : y;
 
     for (auto& group : groups_) {
         y = LayoutGroupHeading(placer, *group, left, width, y);
@@ -568,10 +575,10 @@ void SectionView::LayoutChildren() {
     EndDeferWindowPos(placer.moves);
 
     // the scroll bar for what lies below the window
-    contentHeight_ = y + scroll_ + Px(12) - top;
+    contentHeight_ = y + scroll_ + Px(12);
     SCROLLINFO info = {sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
     info.nMax = contentHeight_;
-    info.nPage = static_cast<UINT>(std::max(0, static_cast<int>(client.bottom) - top));
+    info.nPage = static_cast<UINT>(std::max(0, static_cast<int>(client.bottom)));
     info.nPos = scroll_;
     SetScrollInfo(hwnd_, SB_VERT, &info, TRUE);
     int most = std::max(0, contentHeight_ - static_cast<int>(info.nPage));
@@ -585,7 +592,7 @@ void SectionView::LayoutChildren() {
 void SectionView::Scroll(int to) {
     RECT client;
     GetClientRect(hwnd_, &client);
-    int page = client.bottom - (bar_.bottom > 0 ? bar_.bottom : 0);
+    int page = client.bottom;
     to = std::clamp(to, 0, std::max(0, contentHeight_ - page));
     if (to != scroll_) {
         scroll_ = to;
@@ -599,7 +606,7 @@ void SectionView::EnsureVisible(HWND control) {
     GetWindowRect(control, &box);
     MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&box), 2);
     GetClientRect(hwnd_, &client);
-    int top = (bar_.bottom > 0 ? bar_.bottom : 0) + Px(12);
+    int top = Px(12);
     if (box.top < top) {
         Scroll(scroll_ - (top - box.top) - Px(12));
     } else if (box.bottom > client.bottom - Px(12)) {
@@ -652,11 +659,7 @@ void SectionView::Paint(HDC dc, const RECT& area) {
         }
     }
     if (bar_.bottom > bar_.top) {
-        // the InfoBar over what scrolled under it: the layer from the top to under the bar, then the bar (the
-        // accent's tint with an edge, the information mark, the words, Discard and Restart)
-        RECT client;
-        GetClientRect(hwnd_, &client);
-        canvas.Fill({0, 0, client.right, bar_.bottom + Px(4)}, look::Argb(255, look::Color(look::Role::Layer)));
+        // the InfoBar: the accent's tint with an edge, the information mark, the words, Discard and Restart
         canvas.Fill(bar_, look::Argb(255, look::Color(look::Role::Note)), radius);
         canvas.Stroke(bar_, look::Argb(255, look::Color(look::Role::CardStroke)), radius);
         int size = Px(16), middle = (bar_.top + bar_.bottom) / 2;

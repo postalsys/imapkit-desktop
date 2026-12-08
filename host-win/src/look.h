@@ -136,8 +136,7 @@ private:
 
 // a button as WinUI draws it: the standard one (a face over what it lies on), the accent one (the primary action) or
 // the subtle one of a toolbar (a tint only under the mouse)
-// Link: WinUI's HyperlinkButton, its words in the link color
-enum class ButtonKind { Standard, Accent, Subtle, Link };
+enum class ButtonKind { Standard, Accent, Subtle };
 struct ControlState {
     bool hot = false;
     bool pressed = false;

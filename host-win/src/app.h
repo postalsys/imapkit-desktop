@@ -148,6 +148,9 @@ using EditorPreview = std::function<void(const json& values, std::function<void(
 bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
                 const std::function<std::wstring(const json&)>& check, const wchar_t* accept = L"OK", int width = 420, const std::wstring& note = L"",
                 const EditorPreview& preview = {});
+// a question in the app's own dialog (as EditDialog's, following the look), for an action that is for good: the title
+// in its caption, the words, the action and Cancel, which is the default for Enter and Esc; true for the action
+bool ConfirmDialog(HWND owner, const std::wstring& title, const std::wstring& text, const wchar_t* action);
 // a question with the button of its action and Cancel, true for the action (main.cpp)
 bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t* action);
 
@@ -302,6 +305,9 @@ HWND Choice(HWND parent, int id);
 bool IsButton(HWND control);
 // a toolbar's button: its icon (of shell/icons) only, `name` is its tooltip and what screen readers read
 HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id);
+// a search field (made by Field): its placeholder, the search glyph at its right and a clear button while it has
+// words, as WinUI's AutoSuggestBox
+void SearchField(HWND field, const std::wstring& placeholder, const std::wstring& name = L"");
 // a 12 pixel glyph of shell/icons (or the app's) before a button's words
 void SetLeadingIcon(HWND button, const char* icon);
 // changes the icon and the name of an icon button (a toggle that says what a click does)
@@ -563,7 +569,7 @@ private:
     void LayoutChildren();
     // the parts of LayoutChildren: the restart bar, a group's heading line, a row; the bottom of what they placed
     struct Placer;
-    int LayoutRestartBar(Placer& placer, int left, int width);
+    int LayoutRestartBar(Placer& placer, int left, int width, int top);
     int LayoutGroupHeading(Placer& placer, Group& group, int left, int width, int y);
     int LayoutRow(Placer& placer, Row& row, int left, int width, int y);
     void PlaceControl(Placer& placer, HWND control, int x, int middle, int width);
@@ -643,6 +649,8 @@ public:
     virtual bool MeasureItem(MEASUREITEMSTRUCT& /*item*/) { return false; }
     // a key the section window gets (Esc, the arrows in focus mode): true when handled
     virtual bool Key(UINT /*key*/) { return false; }
+    // the section's line under its title shows (Accounts), else the view starts under the title
+    virtual bool Subtitle() const { return false; }
 };
 
 class ConnectionsView : public FullView {
@@ -769,6 +777,7 @@ public:
     std::vector<RECT> Cards() const override;
     std::vector<HWND> Fields() const override;
     bool Quiet(HWND label) const override;
+    bool Subtitle() const override { return true; }
 
     struct Impl;
     Impl& impl() { return *impl_; }

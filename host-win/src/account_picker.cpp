@@ -339,7 +339,7 @@ void OpenAccountPicker(HWND anchor, const std::string& current, std::function<vo
     DWORD round = 2;  // DWMWCP_ROUND: 8 pixel corners, as the system's flyouts
     DwmSetWindowAttribute(picker->window, 33, &round, sizeof(round));
     picker->field = ui::Field(picker->window, IDC_ACC_PICKER_SEARCH);
-    ui::Placeholder(picker->field, gen::words::AccountsSearch);
+    ui::SearchField(picker->field, gen::words::AccountsSearch);
     SetWindowSubclass(picker->field, FieldKeys, 0, 0);
     picker->list = CreateWindowExW(0, WC_LISTBOXW, L"Accounts",
                                    WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 0, 0,

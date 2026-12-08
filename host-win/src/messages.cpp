@@ -2484,7 +2484,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     SendMessageW(v.wrap, BM_SETCHECK, g_place.wrapSource ? BST_CHECKED : BST_UNCHECKED, 0);
     v.title = ui::Label(parent, L"", IDC_MSG_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.search = ui::Field(parent, IDC_MSG_SEARCH);
-    ui::Placeholder(v.search, gen::words::Search, L"Search messages");
+    ui::SearchField(v.search, gen::words::Search, L"Search messages");
     v.sort = ui::Button(parent, L"", IDC_MSG_SORT);
     v.list = CreateWindowExW(
         0, L"LISTBOX", L"Messages",

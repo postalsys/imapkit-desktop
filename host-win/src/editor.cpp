@@ -42,6 +42,8 @@ struct Editor {
     HFONT font = nullptr;
     UINT dpi = 96;
     bool done = false;
+    // a question whose action is for good (Remove): Cancel is the default for Enter, in the accent
+    bool cancelDefault = false;
     bool accepted = false;
     // the user changed a field: from then on what is wrong shows under the fields as it is typed
     bool touched = false;
@@ -273,10 +275,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 *editor->values = values;
                 editor->accepted = true;
                 editor->done = true;
-            } else if (LOWORD(wParam) == IDCANCEL) {
+            } else if (LOWORD(wParam) == IDCANCEL && HIWORD(wParam) == BN_CLICKED) {
                 editor->done = true;
             }
             return 0;
+        case DM_GETDEFID:
+            return MAKELRESULT(editor && editor->cancelDefault ? IDCANCEL : IDOK, DC_HASDEFID);
         case WM_CLOSE:
             if (editor) {
                 editor->done = true;
@@ -288,9 +292,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
 }  // namespace
 
-bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
-                const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note,
-                const EditorPreview& preview) {
+namespace {
+
+bool RunEditor(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
+               const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note, const EditorPreview& preview,
+               bool cancelDefault) {
     g_width = width;
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW wc = {};
@@ -307,6 +313,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     editor.values = &values;
     editor.check = &check;
     editor.preview = &preview;
+    editor.cancelDefault = cancelDefault;
     editor.dpi = look::WindowDpi(root);
     editor.font = look::MakeFont(10.5, FW_NORMAL, editor.dpi);
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
@@ -361,8 +368,9 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     if (preview) {
         editor.previewText = make(ui::Label(dialog, L"", kPreview, SS_LEFT), labelFont);
     }
-    make(ui::Button(dialog, accept, IDOK, look::ButtonKind::Accent), labelFont);
-    make(ui::Button(dialog, gen::words::Cancel, IDCANCEL), labelFont);
+    // the default button in the accent: the action, or Cancel for an action that is for good
+    make(ui::Button(dialog, accept, IDOK, cancelDefault ? look::ButtonKind::Standard : look::ButtonKind::Accent), labelFont);
+    make(ui::Button(dialog, gen::words::Cancel, IDCANCEL, cancelDefault ? look::ButtonKind::Accent : look::ButtonKind::Standard), labelFont);
     Resize(dialog, editor);
     editor.Check(dialog);
     editor.ready = true;
@@ -379,6 +387,8 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     if (!editor.controls.empty()) {
         SetFocus(editor.controls[0]);
         SendMessageW(editor.controls[0], EM_SETSEL, 0, -1);
+    } else {
+        SetFocus(GetDlgItem(dialog, cancelDefault ? IDCANCEL : IDOK));
     }
     MSG msg = {};
     while (!editor.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -399,4 +409,17 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         DeleteObject(font);
     }
     return editor.accepted;
+}
+
+}  // namespace
+
+bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
+                const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note,
+                const EditorPreview& preview) {
+    return RunEditor(owner, title, fields, values, check, accept, width, note, preview, false);
+}
+
+bool ConfirmDialog(HWND owner, const std::wstring& title, const std::wstring& text, const wchar_t* action) {
+    json values = json::object();
+    return RunEditor(owner, title, {}, values, [](const json&) { return std::wstring(); }, action, 420, text, {}, true);
 }
