@@ -442,6 +442,7 @@ function ItemSheetsSteps([string]$appearance = 'light') {
     $forms = @(@{ Section = 'SMTP'; Shot = 'smtp-reject-sheet'; Value = 'nobody@example.com' }, @{ Section = 'OAuth'; Shot = 'oauth-client-sheet'; Value = 'my-app' })
     foreach ($form in $forms) {
         if ($appearance -eq 'dark' -and $form.Section -ne 'OAuth') { continue }
+        # (no waiting for the section's data: the form is opened as soon as its button is there)
         GoToSection $form.Section
         $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
         if (-not $add) { Check $false "$($form.Section) has Add"; continue }
@@ -450,6 +451,11 @@ function ItemSheetsSteps([string]$appearance = 'light') {
         if (-not $editor) { Check $false "Add opens the $($form.Section) form"; continue }
         $ok = [Native.Win]::GetDlgItem($editor, 1)
         $first = @([Native.Win]::Children($editor, 'Edit'))[0]
+        if ($form.Section -eq 'OAuth') {
+            # opened right after the section showed, before the OAuth answer could be there: Sign-in has its value
+            $signIn = @([Native.Win]::Children($editor, 'ComboBox'))[0]
+            Check ($signIn -and (TextOf $signIn) -ne '' -and (ComboItems $signIn).Count -gt 1) "Add client's Sign-in has its choices at once ($(if ($signIn) { TextOf $signIn }))"
+        }
         # the required field empty (Reject a recipient's address starts empty, as the client ID)
         SetText $first ''
         Check ((TextOf $ok) -eq $uiWords.add_item) "the $($form.Section) form's default button says $($uiWords.add_item) ($(TextOf $ok))"

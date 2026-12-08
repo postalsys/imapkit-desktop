@@ -778,7 +778,15 @@ private:
             });
     }
 
-    void EditClient(int index) {
+    void EditClient(int index, bool asked = false) {
+        // the Sign-in choices come with the OAuth answer: opened right after the section showed, the form waits for it
+        if (OAuth().value("consents", json::array()).empty() && !asked) {
+            view_.Ask("oauthView", json::object(), [this, index](const json& result) {
+                view_.cache["oauth"] = result;
+                EditClient(index, true);
+            });
+            return;
+        }
         json clients = Items("oauth.clients");
         std::vector<std::pair<std::string, std::wstring>> consents;
         for (const json& consent : OAuth().value("consents", json::array())) {
