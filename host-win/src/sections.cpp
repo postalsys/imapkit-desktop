@@ -359,7 +359,7 @@ private:
     static int ButtonColumn() {
         static int width = 0;
         if (!width) {
-            HFONT font = look::MakeFont(9, FW_NORMAL, 96);
+            HFONT font = look::MakeFont(10.5, FW_NORMAL, 96);
             HDC dc = GetDC(nullptr);
             width = std::max(72, look::TextWidth(dc, font, gen::words::ShowAccounts) + 24) + 2 * 3;
             ReleaseDC(nullptr, dc);
