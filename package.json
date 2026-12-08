@@ -8,7 +8,11 @@
     "license": "MIT",
     "scripts": {
         "format": "prettier --write .",
-        "format:check": "prettier --check ."
+        "format:check": "prettier --check .",
+        "format:cpp": "git ls-files \"host-win/*.cpp\" \"host-win/*.h\" | xargs clang-format -i",
+        "format:cpp:check": "git ls-files \"host-win/*.cpp\" \"host-win/*.h\" | xargs clang-format --dry-run --Werror",
+        "format:swift": "git ls-files \"mac/*.swift\" | xargs swift format --in-place",
+        "format:swift:check": "git ls-files \"mac/*.swift\" | xargs swift format lint --strict"
     },
     "devDependencies": {
         "prettier": "3.10.2"

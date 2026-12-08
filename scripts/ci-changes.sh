@@ -4,9 +4,10 @@
 # $GITHUB_OUTPUT: windows, mac and linux, each true or false. The sidecar tests always run, they are quick.
 #
 # A file of one platform (host-win/, installer/ and the Windows scripts; mac/ and the Mac scripts; linux/ and the Linux
-# scripts) runs that platform; docs/, Markdown, Prettier's settings (the format check runs for every change) and the
-# scripts that gather screenshots (they run on a developer's machine, never in CI) run none; anything else (sidecar/,
-# shell/, the generated tables' source, scripts/node-version, the shared scripts, .github/) runs all three.
+# scripts) runs that platform; docs/, Markdown, Prettier's settings and the root lockfile (the format check runs for
+# every change) and the scripts that gather screenshots (they run on a developer's machine, never in CI) run none;
+# anything else (sidecar/, shell/, the generated tables' source, scripts/node-version, the shared scripts, .github/)
+# runs all three.
 # FULL_CI=true (the pull request's full-ci label) runs all three, as --all does.
 #
 #   git diff --name-only HEAD^1 HEAD | scripts/ci-changes.sh
@@ -18,7 +19,7 @@ if [ "${1:-}" = --all ] || [ "${FULL_CI:-}" = true ]; then
 else
     while IFS= read -r file; do
         case "$file" in
-        '' | docs/* | *.md | .prettierrc.json | .prettierignore | scripts/review-shots.sh | scripts/docs-screenshots.sh) ;;
+        '' | docs/* | *.md | .prettierrc.json | .prettierignore | package-lock.json | scripts/review-shots.sh | scripts/docs-screenshots.sh) ;;
         host-win/* | installer/* | scripts/win-* | scripts/ui-* | scripts/fetch-node.ps1 | scripts/build-installer.sh | \
             scripts/sign-win.sh)
             windows=true

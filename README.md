@@ -162,13 +162,15 @@ STRUCTURE_JSON=$PWD/build/structure-json swift test --package-path mac      # Ma
 scripts/linux-test.sh [arm64|amd64]                                         # Linux: rustfmt, clippy and the unit tests
 ```
 
-**Formatting**, checked by CI on every change: Prettier for JavaScript, Markdown, YAML and JSON (`.prettierrc.json`), clang-format for the Windows app's C++ (`host-win/.clang-format`, without the generated header and `host-win/src/v05`), swift-format for the Mac app (`mac/.swift-format`) and rustfmt and clippy for the Linux app (`scripts/linux-test.sh`). CI pins clang-format to 23.1.5, use the same version (`pip install clang-format==23.1.5`) so the result matches:
+**Formatting**, checked by CI on every change: Prettier for JavaScript, Markdown, YAML and JSON (`.prettierrc.json`), clang-format for the Windows app's C++ (`host-win/.clang-format`, without the generated header and `host-win/src/v05`), swift-format for the Mac app (`mac/.swift-format`, the generated tables carry `swift-format-ignore-file`) and rustfmt and clippy for the Linux app (`scripts/linux-test.sh`). CI pins clang-format to 23.1.5, use the same version (`pip install clang-format==23.1.5`) so the result matches:
 
 ```
-npm install && npm run format                                                       # Prettier, npm run format:check only checks
-git ls-files 'host-win/*.cpp' 'host-win/*.h' | xargs clang-format -i                # C++, --dry-run --Werror only checks
-git ls-files 'mac/*.swift' | grep -v /Generated/ | xargs swift format --in-place    # Swift, swift format lint --strict only checks
+npm install && npm run format    # Prettier
+npm run format:cpp               # clang-format
+npm run format:swift             # swift-format
 ```
+
+Each has a `:check` form (`npm run format:check` ...) that only checks, as CI does.
 
 **The UI tests** drive the built app with a throwaway data directory on free ports, through every section, once light and once dark, and save a picture of each step:
 

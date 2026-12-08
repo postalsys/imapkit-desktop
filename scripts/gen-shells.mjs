@@ -655,7 +655,8 @@ export function generateCpp(tables) {
 export function generateSwift(tables) {
     const m = model(tables, 'mac');
     const lang = LANGUAGES.swift;
-    const out = [`// ${HEADER}`, '', 'import CoreGraphics', ''];
+    // swift-format leaves the generated tables as they are
+    const out = [`// ${HEADER}`, '// swift-format-ignore-file', '', 'import CoreGraphics', ''];
     for (const [name, cases] of enums(m)) out.push(`public enum ${name}: CaseIterable, Sendable {`, `    case ${cases.map(camel).join(', ')}`, '}', '');
     for (const name of ORDER) out.push(...lang.declare(name), '');
     out.push(`public let groupTitles: [Group: String] = [${m.groups.map((g, i) => `.${camel(g)}: ${lang.value('text', m.groupTitles[i])}`).join(', ')}]`, '');

@@ -71,14 +71,15 @@ jobs:
               with:
                   node-version: 24
                   cache: npm
-                  cache-dependency-path: package-lock.json
             - run: npm ci
             - name: Prettier
               run: npm run format:check
             # pinned, another version formats some lines differently; host-win/.clang-format-ignore leaves out the
             # generated header and the 0.5 reference
             - name: clang-format
-              run: git ls-files 'host-win/*.cpp' 'host-win/*.h' | xargs pipx run --spec clang-format==23.1.5 clang-format --dry-run --Werror
+              run: |
+                  pipx install clang-format==23.1.5
+                  npm run format:cpp:check
 
     sidecar:
         name: Sidecar tests (Node ${{ matrix.node }}, ${{ matrix.os }})
@@ -171,11 +172,11 @@ jobs:
                       build/node
                   key: mac-${{ hashFiles('mac/Package.swift', 'mac/Sources/**', 'scripts/node-version') }}
                   restore-keys: mac-
-            # the toolchain's swift-format, the generated tables left out
+            # the toolchain's swift-format; the generated tables carry swift-format-ignore-file
             - name: swift-format
               run: |
                   swift format --version
-                  git ls-files 'mac/*.swift' | grep -v /Generated/ | xargs swift format lint --strict
+                  npm run format:swift:check
             - run: brew install librsvg
             # the Structure tests read the sidecar's structures of the fixtures, which the script writes
             - run: npm ci --prefix sidecar
