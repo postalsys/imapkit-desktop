@@ -1,0 +1,43 @@
+{
+    "$comment": "The features of ImapKit Desktop and the screenshots of the UI tests that show them, the same names on every platform: build/ui-e2e-<win|mac|linux>/<platform>-<shot>.png. scripts/feature-map.mjs fails a platform whose test did not take every one. A shot that only some platforms take is left out until all three take it: the wide Messages window (Windows takes it only on a screen larger than CI has), the Outbox (Windows and the Mac), the menus and the other platform-only views. docs/cross-platform-plan.md, decision 7.",
+    "features": [
+        { "id": "overview", "title": "Overview: the email client settings and where the server listens", "shots": ["light-overview", "dark-overview"] },
+        { "id": "overview-account", "title": "Overview: the settings of another account", "shots": ["light-overview-accounts"] },
+        { "id": "restart-bar", "title": "The restart bar after a changed setting", "shots": ["light-overview-changed"] },
+        { "id": "stopped", "title": "The sidebar with the server stopped", "shots": ["light-stopped"] },
+        { "id": "accounts", "title": "Accounts: the test accounts", "shots": ["light-accounts", "dark-accounts"] },
+        {
+            "id": "accounts-edit",
+            "title": "Accounts: the form that adds an account, and the list after it",
+            "shots": ["light-accounts-sheet", "light-accounts-changed"]
+        },
+        { "id": "extensions", "title": "Extensions: the capabilities to advertise", "shots": ["light-extensions", "dark-extensions"] },
+        { "id": "extensions-changed", "title": "Extensions: a changed extension", "shots": ["light-extensions-changed"] },
+        { "id": "limits", "title": "Limits & ID", "shots": ["light-limits", "dark-limits"] },
+        { "id": "faults", "title": "Faults: quirk presets and script rules", "shots": ["light-faults", "dark-faults"] },
+        { "id": "smtp", "title": "SMTP: login, size limit and rejected recipients", "shots": ["light-smtp", "dark-smtp"] },
+        { "id": "oauth", "title": "OAuth: the test provider", "shots": ["light-oauth", "dark-oauth"] },
+        { "id": "rest", "title": "REST API", "shots": ["light-rest", "dark-rest"] },
+        { "id": "connections", "title": "Connections: the sessions, the counters and the protocol log", "shots": ["light-connections", "dark-connections"] },
+        { "id": "connections-session", "title": "Connections: a selected session", "shots": ["light-connections-session"] },
+        { "id": "client", "title": "Client: the plaintext client", "shots": ["light-client", "dark-client"] },
+        { "id": "client-session", "title": "Client: a session", "shots": ["light-client-session"] },
+        { "id": "messages", "title": "Messages: the folders and the list", "shots": ["light-messages", "dark-messages"] },
+        { "id": "messages-reading", "title": "Messages: the reading pane", "shots": ["light-messages-reading", "dark-messages-reading"] },
+        { "id": "messages-remote", "title": "Messages: remote pictures allowed", "shots": ["light-messages-remote"] },
+        { "id": "messages-compose", "title": "Messages: New message", "shots": ["light-messages-compose"] },
+        { "id": "messages-focus", "title": "Messages: Focus on message", "shots": ["light-messages-focus"] },
+        { "id": "messages-bottom", "title": "Messages: the reading pane at the bottom", "shots": ["light-messages-bottom"] },
+        { "id": "messages-picker", "title": "Messages: the folder picker of the middle width", "shots": ["light-messages-picker"] },
+        { "id": "messages-narrow", "title": "Messages: one pane at a time in a narrow window", "shots": ["light-narrow-messages"] },
+        { "id": "messages-structure", "title": "Messages: the Structure switcher", "shots": ["light-messages-structure"] },
+        { "id": "messages-source", "title": "Messages: Source", "shots": ["light-messages-source"] },
+        { "id": "structure-outline", "title": "Structure: Outline", "shots": ["light-structure-outline", "dark-structure-outline"] },
+        { "id": "structure-wire", "title": "Structure: Wire", "shots": ["light-structure-wire", "dark-structure-wire"] },
+        { "id": "structure-folding", "title": "Structure: folded parts", "shots": ["light-structure-wire-folded"] },
+        { "id": "structure-inspector", "title": "Structure: the inspector", "shots": ["light-structure-inspector"] },
+        { "id": "structure-forward", "title": "Structure: a message with forwarded messages", "shots": ["light-structure-forward"] },
+        { "id": "structure-problems", "title": "Structure: the Problems lane", "shots": ["light-structure-problems"] },
+        { "id": "structure-narrow", "title": "Structure: a narrow window", "shots": ["light-narrow-structure"] }
+    ]
+}

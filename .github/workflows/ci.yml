@@ -41,6 +41,23 @@ jobs:
                   fi
                   cat "$GITHUB_OUTPUT"
 
+    # a pull request that changes the tables, the protocol or the feature list changes all three shells, unless it is
+    # labelled "shells: partial" (scripts/check-shells.sh); its own job, so the platform jobs run either way
+    shells:
+        name: The shells kept in step
+        if: github.event_name == 'pull_request'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 2
+                  persist-credentials: false
+            - name: Check the shells
+              env:
+                  SHELLS_PARTIAL: "${{ contains(github.event.pull_request.labels.*.name, 'shells: partial') }}"
+              run: git diff --name-only HEAD^1 HEAD | scripts/check-shells.sh
+
     sidecar:
         name: Sidecar tests (Node ${{ matrix.node }}, ${{ matrix.os }})
         strategy:
@@ -83,6 +100,8 @@ jobs:
             - name: UI end-to-end test
               shell: powershell
               run: powershell -ExecutionPolicy Bypass -File scripts\ui-e2e.ps1
+            - name: Feature map
+              run: node scripts/feature-map.mjs win build/ui-e2e-win
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               if: always()
               with:
@@ -139,6 +158,8 @@ jobs:
             # a debug build, which reuses what the unit tests built
             - name: UI end-to-end test
               run: CONFIG=debug scripts/mac-ui-e2e.sh
+            - name: Feature map
+              run: node scripts/feature-map.mjs mac build/ui-e2e-mac
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               if: always()
               with:
@@ -201,6 +222,8 @@ jobs:
               run: LINUX_NATIVE=1 TEST=1 scripts/linux-build.sh
             - name: UI end-to-end test
               run: LINUX_NATIVE=1 NO_BUILD=1 scripts/linux-ui-e2e.sh
+            - name: Feature map
+              run: node scripts/feature-map.mjs linux build/ui-e2e-linux
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               if: always()
               with:
@@ -252,7 +275,8 @@ jobs:
                   key: linux-package-${{ matrix.arch }}-${{ steps.node.outputs.version }}-${{ hashFiles('linux/Cargo.lock') }}
                   restore-keys: linux-package-${{ matrix.arch }}-${{ steps.node.outputs.version }}-
             # the .deb and the tarball built in the Debian 13 container of linux/Dockerfile, then each installed and
-            # started with --version in clean Debian and Ubuntu containers, as the release does
+            # started with --version in clean containers (the .deb on Debian and Ubuntu, the tarball on Debian, Fedora
+            # and, amd64 only, Arch), as the release does
             - name: Package
               run: LINUX_IMAGE_BUILT=1 scripts/linux-package.sh ${{ matrix.arch }}
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
