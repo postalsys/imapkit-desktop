@@ -66,9 +66,16 @@ final class UITest {
         }
         add.performClick(nil)
         await wait("\(title) opens a sheet") { window.attachedSheet.map { text(in: $0.contentView!).first == title } ?? false }
-        guard let sheet = window.attachedSheet else { return }
+        guard let sheet = window.attachedSheet, let content = sheet.contentView else { return }
+        // the default button names the action and waits for the required field (the first one)
+        let primary = views(NSButton.self, in: content).first { $0.title == Words.addItem }
+        check(primary?.isEnabled == false, "\(title): Add is disabled while the form is empty")
+        let field = views(NSTextField.self, in: content).first { $0.isEditable && $0.stringValue.isEmpty }
+        field?.stringValue = title == "Add client" ? "my-app" : "nobody@example.com"
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+        check(primary?.isEnabled == true, "\(title): filling it in enables Add")
         await shot(sheet, name)
-        dialogLayout(sheet, primary: "OK", title)
+        dialogLayout(sheet, primary: Words.addItem, title)
         views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.cancel }?.performClick(nil)
         await wait("Cancel closes \(title)") { window.attachedSheet == nil }
     }
@@ -376,7 +383,7 @@ final class UITest {
         await wait("Add opens a sheet") { window.attachedSheet != nil }
         guard let sheet = window.attachedSheet else { return }
         let fields = views(NSTextField.self, in: sheet.contentView!).filter(\.isEditable)
-        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.importUsersAdd }
+        let ok = views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.addItem }
         check(ok?.isEnabled == false, "Add is disabled until the name is valid")
         func typed(_ field: NSTextField?, _ text: String) {
             field?.stringValue = text
@@ -389,10 +396,18 @@ final class UITest {
         await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains { $0.contains("already exists") } }
         check(ok?.isEnabled == false, "Add stays disabled while the sheet shows why")
         await shot(sheet, "mac-light-accounts-sheet")
-        dialogLayout(sheet, primary: Words.importUsersAdd, "Add test account")
+        dialogLayout(sheet, primary: Words.addItem, "Add test account")
         typed(fields.first, "alice@example.com")
         ok?.performClick(nil)
         await wait("Add adds the account at once") { window.attachedSheet == nil && view.shown.contains { $0.user == "alice@example.com" } }
+        // Edit names its action Save
+        view.editAccount(app.accounts.rows.first { $0.user == "alice@example.com" })
+        await wait("Edit opens a sheet") { window.attachedSheet != nil }
+        if let edit = window.attachedSheet?.contentView {
+            check(views(NSButton.self, in: edit).contains { $0.title == Words.saveItem }, "Edit test account saves with Save")
+            views(NSButton.self, in: edit).first { $0.title == Words.cancel }?.performClick(nil)
+            await wait("Cancel closes Edit") { window.attachedSheet == nil }
+        }
         check(!app.state.changed, "an account needs no restart")
         check(view.selectedUsers == ["alice@example.com"], "the new account is selected")
     }

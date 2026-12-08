@@ -514,7 +514,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         }
         let values: [String: Any] = account.map { ["username": $0.user, "password": $0.password] } ?? [:]
         app.mainWindow.window?.editSheet(
-            title: account == nil ? "Add test account" : "Edit test account", primary: account == nil ? Words.importUsersAdd : "OK",
+            title: account == nil ? "Add test account" : "Edit test account", primary: account == nil ? Words.addItem : Words.saveItem,
             fields: [("User name", "username", nil, false), ("Password", "password", nil, false)], values: values, ready: validName,
             check: { values in
                 let name = values["username"] as? String ?? ""

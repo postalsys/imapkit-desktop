@@ -253,9 +253,11 @@ final class SectionContent: NSObject {
         var current = index.map { rows[$0] } ?? ["code": "550", "message": "No such user"]
         current["code"] = current["code"].map { "\($0)" } ?? "550"
         editSheet(
-            title: index == nil ? "Reject a recipient" : "Edit rejected recipient",
+            title: index == nil ? "Reject a recipient" : "Edit rejected recipient", primary: index == nil ? Words.addItem : Words.saveItem,
             fields: [("Address", "address", nil, false), ("Reply code", "code", nil, false), ("Reply text", "message", nil, false)],
             values: current,
+            // the address is required: the button waits for it
+            ready: { !($0["address"] as? String ?? "").isEmpty },
             check: { values in
                 if (values["address"] as? String ?? "").isEmpty { return Words.addressMissing }
                 guard let code = Int(values["code"] as? String ?? ""), (400...599).contains(code) else { return Words.replyCode }
@@ -358,12 +360,14 @@ final class SectionContent: NSObject {
         let clients = items("oauth.clients")
         let consents = (oauth?["consents"] as? [[String: String]] ?? []).map { Choice(value: $0["value"] ?? "", label: $0["label"] ?? "") }
         editSheet(
-            title: index == nil ? "Add client" : "Edit client",
+            title: index == nil ? "Add client" : "Edit client", primary: index == nil ? Words.addItem : Words.saveItem,
             fields: [
                 ("Client ID", "id", nil, false), ("Name", "name", nil, false), ("Redirect URIs", "redirectUris", nil, false),
                 ("Sign-in", "consent", consents, false),
             ],
             values: index.map { clients[$0] } ?? ["consent": "default"],
+            // the client ID is required: the button waits for it
+            ready: { !($0["id"] as? String ?? "").isEmpty },
             check: { values in
                 let id = values["id"] as? String ?? ""
                 if id.isEmpty { return Words.clientIdMissing }
