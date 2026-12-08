@@ -7,7 +7,7 @@ namespace gen {
 
 enum class Group { Server, Activity, Tools };
 enum class Section { Overview, Accounts, Extensions, Limits, Faults, Smtp, Oauth, Rest, Connections, Messages, Client };
-enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, ShowStructure, ShowSource, CheckUpdates, ThirdPartyNotices, About };
+enum class Command { StartServer, RestartServer, StopServer, ImportMailboxes, ExportMailboxes, ResetMailboxes, Quit, AppearanceSystem, AppearanceLight, AppearanceDark, MessagesAsSent, ReadingPaneRight, ReadingPaneBottom, ReadingPaneOff, ShowFolders, FocusMessage, ShowStructure, ShowSource, AddAccounts, ImportUsers, ExportUsers, CopyCredentials, MakeDefault, RemoveAccounts, CheckUpdates, ThirdPartyNotices, About };
 enum class Menu { None, File, View, Help, App };
 enum class RowKind { Toggle, Port, OptionalPort, Number, Text, Choice };
 enum class SortKey { Date, Sender, Subject, Size, Flagged, Unread };
@@ -139,6 +139,12 @@ inline constexpr CommandInfo kCommands[] = {
     {Command::FocusMessage, "focus_message", L"Focus on message", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "Enter"}},
     {Command::ShowStructure, "show_structure", L"Show structure", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "U"}},
     {Command::ShowSource, "show_source", L"Show source", nullptr, nullptr, Menu::View, nullptr, false, nullptr, nullptr, nullptr, {true, true, "S"}},
+    {Command::AddAccounts, "add_accounts", L"Add several\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::ImportUsers, "import_users", L"Import users file\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::ExportUsers, "export_users", L"Export users file\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::CopyCredentials, "copy_credentials", L"Copy credentials", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::MakeDefault, "make_default", L"Make default", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::RemoveAccounts, "remove_accounts", L"Remove", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, "Delete"}},
     {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ThirdPartyNotices, "third_party_notices", L"Third-party notices", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::About, "about", L"About ImapKit Desktop", nullptr, nullptr, Menu::Help, nullptr, true, nullptr, nullptr, nullptr, {false, false, nullptr}},
@@ -296,6 +302,39 @@ inline constexpr const wchar_t* UpdateLatest = L"ImapKit Desktop {current} is th
 inline constexpr const wchar_t* UpdateFailed = L"Could not check for updates: {error}";
 inline constexpr const wchar_t* Download = L"Download";
 inline constexpr const wchar_t* Later = L"Later";
+inline constexpr const wchar_t* ShowAccounts = L"Show accounts";
+inline constexpr const wchar_t* AccountsSearch = L"Search accounts";
+inline constexpr const wchar_t* AccountsCountOne = L"1 account";
+inline constexpr const wchar_t* AccountsCount = L"{n} accounts";
+inline constexpr const wchar_t* AccountsFiltered = L"{shown} of {n} accounts";
+inline constexpr const wchar_t* AccountsNoMatch = L"No accounts match the search.";
+inline constexpr const wchar_t* ColumnUser = L"User name";
+inline constexpr const wchar_t* ColumnPassword = L"Password";
+inline constexpr const wchar_t* ColumnMessages = L"Messages";
+inline constexpr const wchar_t* ColumnSessions = L"Sessions";
+inline constexpr const wchar_t* DefaultBadge = L"Default";
+inline constexpr const wchar_t* NotOpened = L"Not opened yet";
+inline constexpr const wchar_t* More = L"More";
+inline constexpr const wchar_t* AddSeveralTitle = L"Add several accounts";
+inline constexpr const wchar_t* AddSeveralPattern = L"User name pattern";
+inline constexpr const wchar_t* AddSeveralPatternNote = L"{n} is the number of the account.";
+inline constexpr const wchar_t* AddSeveralPatternDefault = L"user{n}@example.com";
+inline constexpr const wchar_t* AddSeveralCount = L"Number of accounts";
+inline constexpr const wchar_t* AddSeveralFirst = L"First number";
+inline constexpr const wchar_t* AddSeveralPad = L"Pad numbers";
+inline constexpr const wchar_t* AddSeveralPadNote = L"Zeros before the number, to the width of the last one.";
+inline constexpr const wchar_t* AddSeveralSamePassword = L"The same password for all";
+inline constexpr const wchar_t* AddSeveralGenerate = L"A generated password for each";
+inline constexpr const wchar_t* AddSeveralPreview = L"{first} to {last}";
+inline constexpr const wchar_t* AddSeveralAction = L"Add accounts";
+inline constexpr const wchar_t* ImportUsersTitle = L"Import users file";
+inline constexpr const wchar_t* ImportUsersText = L"Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file.";
+inline constexpr const wchar_t* ImportUsersAdd = L"Add";
+inline constexpr const wchar_t* ImportUsersReplace = L"Replace";
+inline constexpr const wchar_t* ImportUsersReplaceNote = L"Accounts that are not in the file are removed, their connected sessions are disconnected.";
+inline constexpr const wchar_t* UsersFileTypes = L"Users files (CSV, JSON)";
+inline constexpr const wchar_t* RemoveAction = L"Remove";
+inline constexpr const wchar_t* CredentialsCopied = L"Credentials copied";
 inline constexpr const wchar_t* UserNameSpaces = L"A user name has no spaces, like alice@example.com.";
 inline constexpr const wchar_t* UserNameMissing = L"Enter a user name, like alice@example.com.";
 inline constexpr const wchar_t* PasswordMissing = L"The account needs a password.";

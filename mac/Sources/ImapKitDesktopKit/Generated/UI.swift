@@ -12,7 +12,7 @@ public enum Section: CaseIterable, Sendable {
 }
 
 public enum Command: CaseIterable, Sendable {
-    case startServer, restartServer, stopServer, importMailboxes, exportMailboxes, resetMailboxes, settings, quit, messagesAsSent, readingPaneRight, readingPaneBottom, readingPaneOff, showFolders, focusMessage, showStructure, showSource, checkUpdates, thirdPartyNotices, about
+    case startServer, restartServer, stopServer, importMailboxes, exportMailboxes, resetMailboxes, settings, quit, messagesAsSent, readingPaneRight, readingPaneBottom, readingPaneOff, showFolders, focusMessage, showStructure, showSource, addAccounts, importUsers, exportUsers, copyCredentials, makeDefault, removeAccounts, checkUpdates, thirdPartyNotices, about
 }
 
 public enum Menu: CaseIterable, Sendable {
@@ -150,6 +150,12 @@ public let commands: [CommandInfo] = [
     CommandInfo(id: .focusMessage, name: "focus_message", label: "Focus on message", accessKey: nil, submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: true, name: "Enter")),
     CommandInfo(id: .showStructure, name: "show_structure", label: "Show structure", accessKey: nil, submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: true, name: "B")),
     CommandInfo(id: .showSource, name: "show_source", label: "Show source", accessKey: nil, submenuAccessKey: nil, menu: .view, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: true, shift: false, name: "U")),
+    CommandInfo(id: .addAccounts, name: "add_accounts", label: "Add several\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .importUsers, name: "import_users", label: "Import users file\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .exportUsers, name: "export_users", label: "Export users file\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .copyCredentials, name: "copy_credentials", label: "Copy credentials", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .makeDefault, name: "make_default", label: "Make default", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .removeAccounts, name: "remove_accounts", label: "Remove", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: false, shift: false, name: "Backspace")),
     CommandInfo(id: .checkUpdates, name: "check_updates", label: "Check for updates\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .thirdPartyNotices, name: "third_party_notices", label: "Third-party notices", accessKey: nil, submenuAccessKey: nil, menu: .help, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .about, name: "about", label: "About ImapKit Desktop", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: true, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
@@ -292,6 +298,39 @@ public enum Words {
     public static let updateFailed = "Could not check for updates: {error}"
     public static let download = "Download"
     public static let later = "Later"
+    public static let showAccounts = "Show accounts"
+    public static let accountsSearch = "Search accounts"
+    public static let accountsCountOne = "1 account"
+    public static let accountsCount = "{n} accounts"
+    public static let accountsFiltered = "{shown} of {n} accounts"
+    public static let accountsNoMatch = "No accounts match the search."
+    public static let columnUser = "User name"
+    public static let columnPassword = "Password"
+    public static let columnMessages = "Messages"
+    public static let columnSessions = "Sessions"
+    public static let defaultBadge = "Default"
+    public static let notOpened = "Not opened yet"
+    public static let more = "More"
+    public static let addSeveralTitle = "Add several accounts"
+    public static let addSeveralPattern = "User name pattern"
+    public static let addSeveralPatternNote = "{n} is the number of the account."
+    public static let addSeveralPatternDefault = "user{n}@example.com"
+    public static let addSeveralCount = "Number of accounts"
+    public static let addSeveralFirst = "First number"
+    public static let addSeveralPad = "Pad numbers"
+    public static let addSeveralPadNote = "Zeros before the number, to the width of the last one."
+    public static let addSeveralSamePassword = "The same password for all"
+    public static let addSeveralGenerate = "A generated password for each"
+    public static let addSeveralPreview = "{first} to {last}"
+    public static let addSeveralAction = "Add accounts"
+    public static let importUsersTitle = "Import users file"
+    public static let importUsersText = "Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file."
+    public static let importUsersAdd = "Add"
+    public static let importUsersReplace = "Replace"
+    public static let importUsersReplaceNote = "Accounts that are not in the file are removed, their connected sessions are disconnected."
+    public static let usersFileTypes = "Users files (CSV, JSON)"
+    public static let removeAction = "Remove"
+    public static let credentialsCopied = "Credentials copied"
     public static let userNameSpaces = "A user name has no spaces, like alice@example.com."
     public static let userNameMissing = "Enter a user name, like alice@example.com."
     public static let passwordMissing = "The account needs a password."

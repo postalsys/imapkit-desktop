@@ -120,6 +120,16 @@ test('Enter is a key', () => {
     assert.match(generateRust(t), /key: Some\(Key \{ primary: true, shift: true, name: "Enter" \}\)/);
 });
 
+test('Delete and Backspace are keys, Remove of Accounts takes Backspace on the Mac', () => {
+    const t = tables();
+    t.ui.commands[2].key = 'Delete';
+    validate(t.ui, t.settings);
+    assert.match(generateRust(t), /key: Some\(Key \{ primary: false, shift: false, name: "Delete" \}\)/);
+    const { ui } = load();
+    const remove = ui.commands.find(command => command.id === 'remove_accounts');
+    assert.deepEqual([remove.key, remove.mac.key], ['Delete', 'Backspace']);
+});
+
 test('the Messages layout and the sort keys reach every language', () => {
     const t = tables();
     assert.match(generateRust(t), /pub const FOLDERS_MIN: i32 = 160;/);

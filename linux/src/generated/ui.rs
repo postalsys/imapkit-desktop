@@ -43,6 +43,12 @@ pub enum Command {
     FocusMessage,
     ShowStructure,
     ShowSource,
+    AddAccounts,
+    ImportUsers,
+    ExportUsers,
+    CopyCredentials,
+    MakeDefault,
+    RemoveAccounts,
     CheckUpdates,
     ThirdPartyNotices,
     About,
@@ -219,6 +225,12 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { id: Command::FocusMessage, name: "focus_message", label: "Focus on message", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "Enter" }) },
     CommandInfo { id: Command::ShowStructure, name: "show_structure", label: "Show structure", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: true, name: "U" }) },
     CommandInfo { id: Command::ShowSource, name: "show_source", label: "Show source", access_key: None, submenu_access_key: None, menu: Menu::View, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: true, shift: false, name: "U" }) },
+    CommandInfo { id: Command::AddAccounts, name: "add_accounts", label: "Add several\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::ImportUsers, name: "import_users", label: "Import users file\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::ExportUsers, name: "export_users", label: "Export users file\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::CopyCredentials, name: "copy_credentials", label: "Copy credentials", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::MakeDefault, name: "make_default", label: "Make default", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::RemoveAccounts, name: "remove_accounts", label: "Remove", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: false, shift: false, name: "Delete" }) },
     CommandInfo { id: Command::CheckUpdates, name: "check_updates", label: "Check for updates\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::ThirdPartyNotices, name: "third_party_notices", label: "Third-party notices", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::About, name: "about", label: "About ImapKit Desktop", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: true, check_preference: None, check_value: None, needs: None, key: None },
@@ -359,6 +371,39 @@ pub mod words {
     pub const UPDATE_FAILED: &str = "Could not check for updates: {error}";
     pub const DOWNLOAD: &str = "Download";
     pub const LATER: &str = "Later";
+    pub const SHOW_ACCOUNTS: &str = "Show accounts";
+    pub const ACCOUNTS_SEARCH: &str = "Search accounts";
+    pub const ACCOUNTS_COUNT_ONE: &str = "1 account";
+    pub const ACCOUNTS_COUNT: &str = "{n} accounts";
+    pub const ACCOUNTS_FILTERED: &str = "{shown} of {n} accounts";
+    pub const ACCOUNTS_NO_MATCH: &str = "No accounts match the search.";
+    pub const COLUMN_USER: &str = "User name";
+    pub const COLUMN_PASSWORD: &str = "Password";
+    pub const COLUMN_MESSAGES: &str = "Messages";
+    pub const COLUMN_SESSIONS: &str = "Sessions";
+    pub const DEFAULT_BADGE: &str = "Default";
+    pub const NOT_OPENED: &str = "Not opened yet";
+    pub const MORE: &str = "More";
+    pub const ADD_SEVERAL_TITLE: &str = "Add several accounts";
+    pub const ADD_SEVERAL_PATTERN: &str = "User name pattern";
+    pub const ADD_SEVERAL_PATTERN_NOTE: &str = "{n} is the number of the account.";
+    pub const ADD_SEVERAL_PATTERN_DEFAULT: &str = "user{n}@example.com";
+    pub const ADD_SEVERAL_COUNT: &str = "Number of accounts";
+    pub const ADD_SEVERAL_FIRST: &str = "First number";
+    pub const ADD_SEVERAL_PAD: &str = "Pad numbers";
+    pub const ADD_SEVERAL_PAD_NOTE: &str = "Zeros before the number, to the width of the last one.";
+    pub const ADD_SEVERAL_SAME_PASSWORD: &str = "The same password for all";
+    pub const ADD_SEVERAL_GENERATE: &str = "A generated password for each";
+    pub const ADD_SEVERAL_PREVIEW: &str = "{first} to {last}";
+    pub const ADD_SEVERAL_ACTION: &str = "Add accounts";
+    pub const IMPORT_USERS_TITLE: &str = "Import users file";
+    pub const IMPORT_USERS_TEXT: &str = "Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file.";
+    pub const IMPORT_USERS_ADD: &str = "Add";
+    pub const IMPORT_USERS_REPLACE: &str = "Replace";
+    pub const IMPORT_USERS_REPLACE_NOTE: &str = "Accounts that are not in the file are removed, their connected sessions are disconnected.";
+    pub const USERS_FILE_TYPES: &str = "Users files (CSV, JSON)";
+    pub const REMOVE_ACTION: &str = "Remove";
+    pub const CREDENTIALS_COPIED: &str = "Credentials copied";
     pub const USER_NAME_SPACES: &str = "A user name has no spaces, like alice@example.com.";
     pub const USER_NAME_MISSING: &str = "Enter a user name, like alice@example.com.";
     pub const PASSWORD_MISSING: &str = "The account needs a password.";
