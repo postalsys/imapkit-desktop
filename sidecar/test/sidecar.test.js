@@ -135,6 +135,15 @@ describe('sidecar', () => {
         await sidecar.call('deleteMessages', { path: 'INBOX', uids: [moved.uids[0].targetUid] });
     });
 
+    it('keeps the mailboxes through a restart', async () => {
+        const before = (await sidecar.call('messages', { path: 'INBOX' })).length;
+        await sidecar.call('addMessage', { path: 'INBOX', raw: 'Subject: Kept\r\n\r\nAcross the restart' });
+        await sidecar.call('start', { config: Object.assign({ host: '127.0.0.1' }, ports) });
+        const after = await sidecar.call('messages', { path: 'INBOX' });
+        assert.strictEqual(after.length, before + 1);
+        await sidecar.call('deleteMessages', { path: 'INBOX', uids: [after.find(message => message.subject === 'Kept').uid] });
+    });
+
     it('keeps the mailboxes on disk after stop', async () => {
         await sidecar.call('stop');
         const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'storage.json'), 'utf8'));

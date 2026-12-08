@@ -205,6 +205,10 @@ export class MailServer extends EventEmitter {
             throw new Error('At least one test account is needed');
         }
         await this.stop();
+        // the new server starts from the mailboxes as they are now, not as they were loaded
+        if (this.imap) {
+            this.storage = this.snapshot();
+        }
         this.config = config;
         this.build();
         this.state = 'starting';
