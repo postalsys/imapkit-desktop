@@ -5,8 +5,7 @@ WIN_DIR=${WIN_DIR:-'C:\Users\andri\src\imapkit-desktop'}
 # the same with forward slashes, for scp and tar
 WIN_DIR_FWD=${WIN_DIR//\\//}
 
-# Helpers for the scripts that drive the app on the desktop of the logged in user (an SSH session has no desktop):
-# docs-screenshots.sh and win-ui-test.sh
+# Helpers for the scripts that drive the app on the desktop of the logged in user (an SSH session has no desktop)
 
 # a connection right after the previous one sometimes fails, so ssh tries again. No shared connection (ControlMaster):
 # a long lived one stopped answering scp

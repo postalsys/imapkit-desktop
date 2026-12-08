@@ -4,9 +4,10 @@
 # $GITHUB_OUTPUT: windows, mac and linux, each true or false. The sidecar tests always run, they are quick.
 #
 # A file of one platform (host-win/, installer/ and the Windows scripts; mac/ and the Mac scripts; linux/ and the Linux
-# scripts) runs that platform; docs/ and Markdown run none; anything else (sidecar/, shell/, the generated tables'
-# source, scripts/node-version, the shared scripts, .github/) runs all three. FULL_CI=true (the pull request's full-ci
-# label) runs all three, as --all does.
+# scripts) runs that platform; docs/, Markdown and the scripts that gather screenshots (they run on a developer's
+# machine, never in CI) run none; anything else (sidecar/, shell/, the generated tables' source, scripts/node-version,
+# the shared scripts, .github/) runs all three. FULL_CI=true (the pull request's full-ci label) runs all three, as
+# --all does.
 #
 #   git diff --name-only HEAD^1 HEAD | scripts/ci-changes.sh
 set -euo pipefail
@@ -17,9 +18,9 @@ if [ "${1:-}" = --all ] || [ "${FULL_CI:-}" = true ]; then
 else
     while IFS= read -r file; do
         case "$file" in
-        '' | docs/* | *.md) ;;
-        host-win/* | installer/* | scripts/win-* | scripts/ui-* | scripts/screenshot.ps1 | scripts/fetch-node.ps1 | \
-            scripts/build-installer.sh | scripts/sign-win.sh | scripts/docs-screenshots.sh | scripts/screenshots/*)
+        '' | docs/* | *.md | scripts/review-shots.sh | scripts/docs-screenshots.sh) ;;
+        host-win/* | installer/* | scripts/win-* | scripts/ui-* | scripts/fetch-node.ps1 | scripts/build-installer.sh | \
+            scripts/sign-win.sh)
             windows=true
             ;;
         mac/* | scripts/mac-*) mac=true ;;
