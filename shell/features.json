@@ -10,6 +10,18 @@
             "title": "Accounts: the form that adds an account",
             "shots": ["light-accounts-sheet"]
         },
+        { "id": "accounts-filtered", "title": "Accounts: searching a thousand accounts", "shots": ["light-accounts-filtered", "dark-accounts-filtered"] },
+        { "id": "accounts-sorted", "title": "Accounts: sorted by sessions", "shots": ["light-accounts-sorted", "dark-accounts-sorted"] },
+        { "id": "accounts-multi", "title": "Accounts: several accounts selected", "shots": ["light-accounts-multi", "dark-accounts-multi"] },
+        { "id": "accounts-menu", "title": "Accounts: the More menu", "shots": ["light-accounts-menu", "dark-accounts-menu"] },
+        { "id": "accounts-add-several", "title": "Accounts: Add several", "shots": ["light-accounts-add-several", "dark-accounts-add-several"] },
+        { "id": "accounts-remove", "title": "Accounts: removing accounts with connected sessions", "shots": ["light-accounts-remove", "dark-accounts-remove"] },
+        { "id": "messages-accounts", "title": "Messages: the searchable account picker", "shots": ["light-messages-accounts", "dark-messages-accounts"] },
+        {
+            "id": "messages-restart",
+            "title": "Messages under the restart bar, which takes its own room",
+            "shots": ["light-messages-restart", "dark-messages-restart"]
+        },
         { "id": "extensions", "title": "Extensions: the capabilities to advertise", "shots": ["light-extensions", "dark-extensions"] },
         { "id": "extensions-changed", "title": "Extensions: a changed extension", "shots": ["light-extensions-changed"] },
         { "id": "limits", "title": "Limits & ID", "shots": ["light-limits", "dark-limits"] },
