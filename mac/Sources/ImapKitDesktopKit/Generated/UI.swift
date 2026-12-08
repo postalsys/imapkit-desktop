@@ -153,7 +153,7 @@ public let commands: [CommandInfo] = [
     CommandInfo(id: .addAccounts, name: "add_accounts", label: "Add several\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .importUsers, name: "import_users", label: "Import users file\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .exportUsers, name: "export_users", label: "Export users file\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
-    CommandInfo(id: .copyCredentials, name: "copy_credentials", label: "Copy credentials", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
+    CommandInfo(id: .copyCredentials, name: "copy_credentials", label: "Copy all credentials", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .makeDefault, name: "make_default", label: "Make default", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
     CommandInfo(id: .removeAccounts, name: "remove_accounts", label: "Remove", accessKey: nil, submenuAccessKey: nil, menu: .none, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: Key(primary: false, shift: false, name: "Backspace")),
     CommandInfo(id: .checkUpdates, name: "check_updates", label: "Check for updates\u{2026}", accessKey: nil, submenuAccessKey: nil, menu: .app, submenu: nil, separatorBefore: false, checkPreference: nil, checkValue: nil, needs: nil, key: nil),
@@ -300,6 +300,8 @@ public enum Words {
     public static let later = "Later"
     public static let showAccounts = "Show accounts"
     public static let accountsSearch = "Search accounts"
+    public static let copyCredentialsOne = "Copy credentials of 1 account"
+    public static let copyCredentialsSome = "Copy credentials of {n} accounts"
     public static let accountsCountOne = "1 account"
     public static let accountsCount = "{n} accounts"
     public static let accountsFiltered = "{shown} of {n} accounts"
@@ -321,7 +323,8 @@ public enum Words {
     public static let addSeveralPadNote = "Zeros before the number, to the width of the last one."
     public static let addSeveralSamePassword = "The same password for all"
     public static let addSeveralGenerate = "A generated password for each"
-    public static let addSeveralPreview = "{first} to {last}"
+    public static let addSeveralPreview = "{count} accounts: {first} to {last}"
+    public static let addSeveralPreviewOne = "1 account: {first}"
     public static let addSeveralAction = "Add accounts"
     public static let importUsersTitle = "Import users file"
     public static let importUsersText = "Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file."

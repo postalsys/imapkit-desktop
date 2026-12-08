@@ -142,7 +142,7 @@ inline constexpr CommandInfo kCommands[] = {
     {Command::AddAccounts, "add_accounts", L"Add several\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ImportUsers, "import_users", L"Import users file\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::ExportUsers, "export_users", L"Export users file\u2026", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
-    {Command::CopyCredentials, "copy_credentials", L"Copy credentials", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
+    {Command::CopyCredentials, "copy_credentials", L"Copy all credentials", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::MakeDefault, "make_default", L"Make default", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
     {Command::RemoveAccounts, "remove_accounts", L"Remove", nullptr, nullptr, Menu::None, nullptr, false, nullptr, nullptr, nullptr, {false, false, "Delete"}},
     {Command::CheckUpdates, "check_updates", L"Check for updates\u2026", nullptr, nullptr, Menu::Help, nullptr, false, nullptr, nullptr, nullptr, {false, false, nullptr}},
@@ -304,6 +304,8 @@ inline constexpr const wchar_t* Download = L"Download";
 inline constexpr const wchar_t* Later = L"Later";
 inline constexpr const wchar_t* ShowAccounts = L"Show accounts";
 inline constexpr const wchar_t* AccountsSearch = L"Search accounts";
+inline constexpr const wchar_t* CopyCredentialsOne = L"Copy credentials of 1 account";
+inline constexpr const wchar_t* CopyCredentialsSome = L"Copy credentials of {n} accounts";
 inline constexpr const wchar_t* AccountsCountOne = L"1 account";
 inline constexpr const wchar_t* AccountsCount = L"{n} accounts";
 inline constexpr const wchar_t* AccountsFiltered = L"{shown} of {n} accounts";
@@ -325,7 +327,8 @@ inline constexpr const wchar_t* AddSeveralPad = L"Pad numbers";
 inline constexpr const wchar_t* AddSeveralPadNote = L"Zeros before the number, to the width of the last one.";
 inline constexpr const wchar_t* AddSeveralSamePassword = L"The same password for all";
 inline constexpr const wchar_t* AddSeveralGenerate = L"A generated password for each";
-inline constexpr const wchar_t* AddSeveralPreview = L"{first} to {last}";
+inline constexpr const wchar_t* AddSeveralPreview = L"{count} accounts: {first} to {last}";
+inline constexpr const wchar_t* AddSeveralPreviewOne = L"1 account: {first}";
 inline constexpr const wchar_t* AddSeveralAction = L"Add accounts";
 inline constexpr const wchar_t* ImportUsersTitle = L"Import users file";
 inline constexpr const wchar_t* ImportUsersText = L"Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file.";

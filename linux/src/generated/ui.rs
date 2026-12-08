@@ -228,7 +228,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     CommandInfo { id: Command::AddAccounts, name: "add_accounts", label: "Add several\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::ImportUsers, name: "import_users", label: "Import users file\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::ExportUsers, name: "export_users", label: "Export users file\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
-    CommandInfo { id: Command::CopyCredentials, name: "copy_credentials", label: "Copy credentials", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
+    CommandInfo { id: Command::CopyCredentials, name: "copy_credentials", label: "Copy all credentials", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::MakeDefault, name: "make_default", label: "Make default", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
     CommandInfo { id: Command::RemoveAccounts, name: "remove_accounts", label: "Remove", access_key: None, submenu_access_key: None, menu: Menu::None, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: Some(Key { primary: false, shift: false, name: "Delete" }) },
     CommandInfo { id: Command::CheckUpdates, name: "check_updates", label: "Check for updates\u{2026}", access_key: None, submenu_access_key: None, menu: Menu::Help, submenu: None, separator_before: false, check_preference: None, check_value: None, needs: None, key: None },
@@ -373,6 +373,8 @@ pub mod words {
     pub const LATER: &str = "Later";
     pub const SHOW_ACCOUNTS: &str = "Show accounts";
     pub const ACCOUNTS_SEARCH: &str = "Search accounts";
+    pub const COPY_CREDENTIALS_ONE: &str = "Copy credentials of 1 account";
+    pub const COPY_CREDENTIALS_SOME: &str = "Copy credentials of {n} accounts";
     pub const ACCOUNTS_COUNT_ONE: &str = "1 account";
     pub const ACCOUNTS_COUNT: &str = "{n} accounts";
     pub const ACCOUNTS_FILTERED: &str = "{shown} of {n} accounts";
@@ -394,7 +396,8 @@ pub mod words {
     pub const ADD_SEVERAL_PAD_NOTE: &str = "Zeros before the number, to the width of the last one.";
     pub const ADD_SEVERAL_SAME_PASSWORD: &str = "The same password for all";
     pub const ADD_SEVERAL_GENERATE: &str = "A generated password for each";
-    pub const ADD_SEVERAL_PREVIEW: &str = "{first} to {last}";
+    pub const ADD_SEVERAL_PREVIEW: &str = "{count} accounts: {first} to {last}";
+    pub const ADD_SEVERAL_PREVIEW_ONE: &str = "1 account: {first}";
     pub const ADD_SEVERAL_ACTION: &str = "Add accounts";
     pub const IMPORT_USERS_TITLE: &str = "Import users file";
     pub const IMPORT_USERS_TEXT: &str = "Add the accounts of the file to the current ones, or replace the current ones with them? Accounts in both get the password of the file.";
