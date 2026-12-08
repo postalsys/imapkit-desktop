@@ -858,17 +858,31 @@ impl AccountsView {
 
 /// Shows an account's messages: the count, or "-" with "Not opened yet" for one whose mailboxes are not open
 fn show_messages(label: &gtk::Label, account: &Account) {
+    let dash = label.next_sibling();
+    let cell = label.parent();
     match account.messages {
-        Some(count) => {
-            label.set_label(&thousands(count));
-            label.set_tooltip_text(None);
-            label.remove_css_class("dim-label");
-        }
-        None => {
-            label.set_label("-");
-            label.set_tooltip_text(Some(words::NOT_OPENED));
-            label.add_css_class("dim-label");
-        }
+        Some(count) => label.set_label(&thousands(count)),
+        // a drawn dash of 2 px on whole pixels: a "-" of the font is 1 px thin and draws faint between pixels
+        None => label.set_label(""),
+    }
+    if let Some(dash) = dash {
+        dash.set_visible(account.messages.is_none());
+    }
+    // a screen reader reads the cell: the count, or "Not opened yet" for the drawn dash (the tooltip says it too)
+    if let Some(cell) = cell {
+        cell.set_tooltip_text(account.messages.is_none().then_some(words::NOT_OPENED));
+        let spoken = account
+            .messages
+            .map_or_else(|| words::NOT_OPENED.to_string(), thousands);
+        crate::a11y::name(&cell, &spoken);
+    }
+}
+
+/// The label of a cell: the cell itself, or the first child of a cell with more in it (the Default badge, the dash)
+fn cell_label(child: &gtk::Widget) -> Option<gtk::Label> {
+    match child.downcast_ref::<gtk::Label>() {
+        Some(label) => Some(label.clone()),
+        None => child.first_child().and_downcast::<gtk::Label>(),
     }
 }
 
@@ -899,6 +913,21 @@ fn table_column(column: Column, bound: &Rc<RefCell<BoundCells>>, descending: &Rc
                 .build();
             cell.append(&badge);
             item.set_child(Some(&cell));
+        } else if column == Column::Messages {
+            // the count, or the dash of an account not opened yet (show_messages)
+            label.set_hexpand(true);
+            let cell = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            cell.append(&label);
+            cell.append(
+                &gtk::Box::builder()
+                    .css_classes(["accounts-not-opened"])
+                    .width_request(8)
+                    .height_request(2)
+                    .valign(gtk::Align::Center)
+                    .visible(false)
+                    .build(),
+            );
+            item.set_child(Some(&cell));
         } else {
             item.set_child(Some(&label));
         }
@@ -911,11 +940,7 @@ fn table_column(column: Column, bound: &Rc<RefCell<BoundCells>>, descending: &Rc
         let (Some(object), Some(child)) = (item.item(), item.child()) else {
             return;
         };
-        let label = match column {
-            Column::User => child.first_child().and_downcast::<gtk::Label>(),
-            _ => child.downcast::<gtk::Label>().ok(),
-        };
-        let Some(label) = label else { return };
+        let Some(label) = cell_label(&child) else { return };
         with_account(&object, |account| match column {
             Column::User => {
                 label.set_label(&account.user);
@@ -954,7 +979,7 @@ fn table_column(column: Column, bound: &Rc<RefCell<BoundCells>>, descending: &Rc
         // the label may serve another row by now
         if bound
             .get(&user)
-            .is_some_and(|label| Some(label.clone().upcast::<gtk::Widget>()) == item.child())
+            .is_some_and(|label| item.child().as_ref().and_then(cell_label).as_ref() == Some(label))
         {
             bound.remove(&user);
         }

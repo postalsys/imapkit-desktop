@@ -371,6 +371,15 @@ impl Test {
             rows < 300,
             &format!("the table makes only the rows near the view ({rows} rows for 1,001 accounts)"),
         );
+        // the drawn dash of an account not opened yet says so to a screen reader and in its tooltip
+        let named = crate::a11y::named();
+        let dash_cell = descendants::<gtk::Box>(accounts.table.upcast_ref())
+            .into_iter()
+            .find(|cell| cell.is_mapped() && cell.tooltip_text().as_deref() == Some(words::NOT_OPENED));
+        self.check(
+            dash_cell.is_some_and(|cell| named.contains(cell.upcast_ref::<gtk::Widget>())),
+            "a Messages cell not opened yet is named for screen readers",
+        );
         // a login and its session count
         let mut session = TcpStream::connect(("127.0.0.1", self.port())).ok();
         if let Some(session) = session.as_mut() {
