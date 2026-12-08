@@ -7,8 +7,8 @@
         { "id": "accounts", "title": "Accounts: the test accounts", "shots": ["light-accounts", "dark-accounts"] },
         {
             "id": "accounts-edit",
-            "title": "Accounts: the form that adds an account, and the list after it",
-            "shots": ["light-accounts-sheet", "light-accounts-changed"]
+            "title": "Accounts: the form that adds an account",
+            "shots": ["light-accounts-sheet"]
         },
         { "id": "extensions", "title": "Extensions: the capabilities to advertise", "shots": ["light-extensions", "dark-extensions"] },
         { "id": "extensions-changed", "title": "Extensions: a changed extension", "shots": ["light-extensions-changed"] },

@@ -1,6 +1,6 @@
 //! The names GTK knows the commands by: the actions of the commands and the accelerators of the table's keys.
 
-use crate::generated::{COMMANDS, Command, CommandInfo, Key};
+use crate::generated::{COMMANDS, Command, CommandInfo, Key, Menu};
 
 /// The accelerator of a key of the table: "mod" is Ctrl on Linux
 pub fn accel(key: &Key) -> String {
@@ -19,6 +19,12 @@ pub fn accel(key: &Key) -> String {
         name => accel.push_str(name),
     }
     accel
+}
+
+/// A command of the Accounts section (its toolbar, More menu and table), the commands without a menu: their keys
+/// belong to the table, not the window, so text fields keep them
+pub fn is_accounts_command(info: &CommandInfo) -> bool {
+    info.menu == Menu::None
 }
 
 /// How a command is an action of the app

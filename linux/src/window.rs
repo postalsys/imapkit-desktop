@@ -417,6 +417,8 @@ impl MainWindow {
     /// A short note at the bottom of the window (Copied)
     pub fn toast(&self, text: &str) {
         let toast = adw::Toast::new(text);
+        // the words as they are (a user name with & or < in a result)
+        toast.set_use_markup(false);
         toast.set_timeout(2);
         self.toasts.add_toast(toast);
     }

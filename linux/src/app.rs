@@ -11,14 +11,15 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{Value, json};
 
+use crate::accounts::AccountsView;
 use crate::client::{ClientStore, ClientView};
 use crate::connections::{ConnectionsStore, ConnectionsView};
 use crate::generated::{COMMANDS, Command, Menu, PAGES, SECTIONS, Section, words};
-use crate::keys::{ActionKind, accel, action_of, detailed_action, info};
+use crate::keys::{ActionKind, accel, action_of, detailed_action, info, is_accounts_command};
 use crate::messages::{MessagesState, MessagesView};
 use crate::sections::SectionContent;
 use crate::sidecar::Sidecar;
-use crate::state::{AppState, Appearance, Counts, Preferences, ServerState};
+use crate::state::{AppState, Appearance, Counts, Preferences, ServerState, restart_settings};
 use crate::window::{MainWindow, SectionView};
 
 /// Hears the sidecar's store events
@@ -58,6 +59,18 @@ pub const APP_ID: &str = "com.postalsys.ImapKitDesktop";
 /// How long the sidecar gets to stop the servers and save before it is killed
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The filter of a file dialog: its name and the suffixes it takes
+pub fn file_filters(name: &str, suffixes: &[&str]) -> gio::ListStore {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(name));
+    for suffix in suffixes {
+        filter.add_suffix(suffix);
+    }
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    filters
+}
+
 /// Where the bundled node and the sidecar are: $IMAPKIT_DESKTOP_RESOURCES (development and the tests), else
 /// lib/imapkit-desktop beside the bin folder of the app (the tarball in ~/.local), else /usr/lib/imapkit-desktop
 pub fn resources_dir() -> PathBuf {
@@ -91,8 +104,6 @@ pub struct App {
     shown_appearance: Cell<Option<Appearance>>,
     /// The overview of the server (the sidecar's overview method): services and email client settings
     pub overview: RefCell<Option<Value>>,
-    /// the test account whose user name and password the Overview shows, None for the first (while the app runs)
-    pub overview_account: RefCell<Option<String>>,
     overview_requests: OneAtATime,
     /// what the overview last asked for was of: the draft, the saved settings and the status
     overview_asked: RefCell<Option<Value>>,
@@ -106,6 +117,8 @@ pub struct App {
     pub messages_view: RefCell<std::rc::Weak<MessagesView>>,
     /// Hears the sidecar's store events while Messages shows
     pub on_store: RefCell<Option<StoreListener>>,
+    /// The Accounts view shown, for its commands and the UI test
+    pub accounts_view: RefCell<std::rc::Weak<AccountsView>>,
     quitting: Cell<bool>,
     /// Runs once the sidecar has answered hello and the window is open (the UI test starts there)
     on_ready: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -122,7 +135,6 @@ impl App {
             shown_server: Cell::new(None),
             shown_appearance: Cell::new(None),
             overview: RefCell::default(),
-            overview_account: RefCell::default(),
             overview_requests: OneAtATime::default(),
             overview_asked: RefCell::default(),
             connections: Rc::default(),
@@ -130,6 +142,7 @@ impl App {
             messages: RefCell::default(),
             messages_view: RefCell::default(),
             on_store: RefCell::default(),
+            accounts_view: RefCell::default(),
             quitting: Cell::new(false),
             on_ready: RefCell::default(),
         })
@@ -200,6 +213,11 @@ impl App {
             if info.id == Section::Client {
                 return Some(ClientView::new(&app) as Rc<dyn SectionView>);
             }
+            if info.id == Section::Accounts {
+                let view = AccountsView::new(&app);
+                app.accounts_view.replace(Rc::downgrade(&view));
+                return Some(view as Rc<dyn SectionView>);
+            }
             PAGES
                 .iter()
                 .any(|page| page.section == info.id)
@@ -250,14 +268,11 @@ impl App {
             if state.version.is_empty() {
                 return;
             }
-            let mut params = if state.changed() {
-                json!({ "config": state.draft })
+            let params = if state.changed() {
+                json!({ "config": restart_settings(&state.draft) })
             } else {
                 json!({})
             };
-            if let Some(account) = self.overview_account.borrow().as_ref() {
-                params["account"] = json!(account);
-            }
             (params.clone(), json!([params, state.config, state.status]))
         };
         if self.overview_asked.borrow().as_ref() == Some(&fingerprint) {
@@ -360,6 +375,16 @@ impl App {
             "counts" => {
                 self.state.borrow_mut().counts = Counts::from_value(data);
                 self.refresh_counts();
+            }
+            "accounts" | "accountCounters" => {
+                let accounts = self.accounts_view.borrow().upgrade();
+                if let Some(view) = accounts {
+                    view.event(name, data);
+                }
+                let messages = self.messages_view.borrow().upgrade();
+                if let (Some(view), "accounts") = (messages, name) {
+                    view.accounts_changed(data);
+                }
             }
             _ => {}
         }
@@ -482,6 +507,7 @@ impl App {
             };
             application.add_action(&action);
             if info.needs.is_none()
+                && !is_accounts_command(info)
                 && let Some(key) = &info.key
             {
                 application.set_accels_for_action(&detailed_action(info), &[&accel(key)]);
@@ -559,6 +585,15 @@ impl App {
             }),
             Command::ShowStructure => self.with_messages(|view| view.structure()),
             Command::ShowSource => self.with_messages(|view| view.source()),
+            // the Accounts section's toolbar and More menu
+            Command::AddAccounts => self.with_accounts(|view| {
+                view.add_several();
+            }),
+            Command::ImportUsers => self.with_accounts(|view| view.import_users()),
+            Command::ExportUsers => self.with_accounts(|view| view.export_users()),
+            Command::CopyCredentials => self.with_accounts(|view| view.copy_credentials()),
+            Command::MakeDefault => self.with_accounts(|view| view.make_default()),
+            Command::RemoveAccounts => self.with_accounts(|view| view.remove_selected()),
             Command::CheckUpdates => self.check_updates(),
             Command::ThirdPartyNotices => self.open_notices(),
             Command::About => self.about(),
@@ -569,6 +604,14 @@ impl App {
     fn with_messages(&self, act: impl FnOnce(&MessagesView)) {
         self.main().select(Section::Messages);
         if let Some(view) = self.messages_view.borrow().upgrade() {
+            act(&view);
+        }
+    }
+
+    /// Shows Accounts and does `act` to it
+    fn with_accounts(&self, act: impl FnOnce(&Rc<AccountsView>)) {
+        self.main().select(Section::Accounts);
+        if let Some(view) = self.accounts_view.borrow().upgrade() {
             act(&view);
         }
     }
@@ -594,10 +637,10 @@ impl App {
             self.state.borrow_mut().server = ServerState::Starting;
             self.refresh_status();
         }
-        // a start applies the draft, which becomes the saved settings
+        // a start applies the draft, which becomes the saved settings; without the accounts, which change at once
         let draft = self.state.borrow().draft.clone();
         let params = if method == "start" {
-            json!({ "config": draft })
+            json!({ "config": restart_settings(&draft) })
         } else {
             json!({})
         };
@@ -622,13 +665,18 @@ impl App {
     // File and Help
 
     fn json_filter() -> gio::ListStore {
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("JSON files"));
-        filter.add_mime_type("application/json");
-        filter.add_suffix("json");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
-        filters
+        file_filters("JSON files", &["json"])
+    }
+
+    /// Enables or disables a command's action (the menus and buttons that use it follow)
+    pub fn set_command_enabled(&self, command: Command, on: bool) {
+        if let Some(action) = self
+            .application
+            .lookup_action(&action_of(info(command)).0)
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(on);
+        }
     }
 
     /// Asks before a change that cannot be undone: `verb` does it (in red), Cancel does nothing
@@ -1056,6 +1104,19 @@ mod tests {
     #[test]
     fn every_section_and_command_is_reachable() {
         assert_eq!(SECTIONS.len(), 11);
-        assert!(COMMANDS.iter().all(|info| info.menu != Menu::None));
+        // every command is in the menu, but those of the Accounts section's toolbar and More menu
+        let accounts = [
+            Command::AddAccounts,
+            Command::ImportUsers,
+            Command::ExportUsers,
+            Command::CopyCredentials,
+            Command::MakeDefault,
+            Command::RemoveAccounts,
+        ];
+        assert!(
+            COMMANDS
+                .iter()
+                .all(|info| is_accounts_command(info) == accounts.contains(&info.id))
+        );
     }
 }

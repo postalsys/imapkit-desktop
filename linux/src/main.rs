@@ -3,6 +3,7 @@
 //! (docs/protocol.md); the window shows what it reports.
 
 mod a11y;
+mod accounts;
 mod app;
 mod client;
 mod connections;
