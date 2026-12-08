@@ -20,6 +20,7 @@ use webkit::prelude::*;
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
 use crate::state::{Appearance, ServerState};
+use crate::window::SectionView;
 
 thread_local! {
     static FAILURES: Cell<Option<usize>> = const { Cell::new(None) };
@@ -155,8 +156,22 @@ impl Test {
     async fn overview(&self) {
         let main = self.app.main().clone();
         main.select(Section::Overview);
-        self.wait("Overview lists the client settings", || self.shows("testuser"))
+        self.wait("Overview lists the client settings", || self.shows("A test account"))
             .await;
+        // no Account group: Login says a test account, with Show accounts
+        self.check(
+            !self.texts().iter().any(|text| text == "Account") && !self.shows("testpass"),
+            "Overview has no Account group and no credentials",
+        );
+        let show_accounts = descendants::<gtk::Button>(main.window.upcast_ref())
+            .into_iter()
+            .find(|button| button.widget_name() == "show-accounts" && button.is_mapped());
+        self.check(show_accounts.is_some(), "Login has Show accounts");
+        if let Some(button) = show_accounts {
+            button.emit_clicked();
+            self.check(main.selected() == Section::Accounts, "Show accounts opens Accounts");
+            main.select(Section::Overview);
+        }
         let port = self.port();
         self.wait("Overview shows where IMAP listens", || {
             self.shows(&format!("127.0.0.1:{port}"))
@@ -166,7 +181,11 @@ impl Test {
             .into_iter()
             .find(|row| row.title() == "Login");
         self.check(
-            login.is_some_and(|row| descendants::<gtk::Button>(row.upcast_ref()).is_empty()),
+            login.is_some_and(|row| {
+                descendants::<gtk::Button>(row.upcast_ref())
+                    .iter()
+                    .all(|button| button.tooltip_text().as_deref() != Some(words::COPY))
+            }),
             "the Login remark has no Copy",
         );
         let Some(imap) = descendants::<adw::ActionRow>(main.window.upcast_ref())
@@ -237,12 +256,21 @@ impl Test {
         .await;
     }
 
-    /// Accounts: the list, Add through its dialog with a refused name first, Discard
+    /// Accounts: the table, Add through its dialog with a refused name first, then 1,000 accounts from Add several
+    /// (through the sidecar), the search, the sort, the selection, the More menu, Add several, the confirmation of a
+    /// remove, the Messages account picker and a restart bar over Messages, light and dark
     async fn accounts(&self) {
         let main = self.app.main().clone();
         main.select(Section::Accounts);
-        self.wait("Accounts lists testuser with its messages", || self.shows("message"))
-            .await;
+        let view = || self.app.accounts_view.borrow().upgrade();
+        self.wait("Accounts lists testuser", || {
+            view().is_some_and(|view| view.count.label() == "1 account") && self.shows("testuser")
+        })
+        .await;
+        let Some(accounts) = view() else {
+            self.check(false, "Accounts shows its table");
+            return;
+        };
         let Some(add) = descendants::<gtk::Button>(main.window.upcast_ref())
             .into_iter()
             .find(|button| button.widget_name() == "add-account")
@@ -282,66 +310,274 @@ impl Test {
         user.set_text("alice@example.com");
         self.check(accept.is_sensitive() && !self.shows(&exists), "a free name lets Add go");
         accept.emit_clicked();
-        self.wait("Add puts the account in the draft", || {
-            self.app.state.borrow().items("users").len() == 2 && dialog().is_none()
+        self.wait("Add adds the account at once", || {
+            accounts.count.label() == "2 accounts" && dialog().is_none()
         })
         .await;
-        self.wait("the list shows it", || self.shows("alice@example.com")).await;
         self.check(
-            self.shows("Password secret  \u{b7}  after the restart"),
-            "an account the restart adds says so",
+            !self.app.state.borrow().changed() && !main.restart_bar.reveals_child(),
+            "an account needs no restart",
         );
-        self.shot("linux-light-accounts-changed").await;
+        // and it logs in at once
+        let login = imap_login(self.port(), "alice@example.com", "secret");
+        self.check(login, "the new account logs in without a restart");
+        let account = |user: &str| accounts.position_of(user).and_then(|at| accounts.account_at(at));
+        // its session logged out, so it goes without asking
+        self.wait("the login's session ends", || {
+            account("alice@example.com").is_some_and(|alice| alice.sessions == 0 && alice.messages.is_some())
+        })
+        .await;
+        accounts.selection.select_all();
+        accounts.remove_selected();
+        self.check(
+            accounts.selected().len() == 2,
+            "Remove does nothing when no account would be left",
+        );
+        accounts.selection.unselect_all();
+        if let Some(position) = accounts.position_of("alice@example.com") {
+            accounts.selection.select_item(position, true);
+        }
+        accounts.remove_selected();
+        self.wait("Remove takes the account away", || {
+            accounts.count.label() == "1 account"
+        })
+        .await;
+        // its toast gone before the pictures
+        pause(2500).await;
 
-        // two accounts: the Overview's Account group picks whose user name and password show
-        main.select(Section::Overview);
-        let picker = || {
+        // 1,000 accounts at once, then the table makes only the rows it shows
+        let seeded =
+            match self.app.sidecar() {
+                Some(sidecar) => sidecar
+                    .call(
+                        "addAccounts",
+                        json!({ "pattern": "user{n}@example.com", "count": 1000, "pad": true, "password": "testpass" }),
+                    )
+                    .await,
+                None => return,
+            };
+        self.check(seeded.is_ok(), "Add several adds 1,000 accounts");
+        self.wait("the table counts 1,001 accounts", || {
+            accounts.count.label() == "1,001 accounts"
+        })
+        .await;
+        pause(300).await;
+        // a row each has one Default badge (shown or not)
+        let rows = descendants::<gtk::Label>(accounts.table.upcast_ref())
+            .into_iter()
+            .filter(|label| label.label() == words::DEFAULT_BADGE)
+            .count();
+        self.check(
+            rows < 300,
+            &format!("the table makes only the rows near the view ({rows} rows for 1,001 accounts)"),
+        );
+        // a login and its session count
+        let mut session = TcpStream::connect(("127.0.0.1", self.port())).ok();
+        if let Some(session) = session.as_mut() {
+            let _ = session.write_all(b"a LOGIN user0002@example.com testpass\r\n");
+        }
+        self.wait("a login counts in the Sessions column", || {
+            accounts
+                .position_of("user0002@example.com")
+                .and_then(|at| accounts.account_at(at))
+                .is_some_and(|account| account.sessions == 1)
+        })
+        .await;
+
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let name = appearance.as_str();
+            self.app.set_preferences(json!({ "appearance": name }));
+            self.wait(&format!("the window is {name}"), || {
+                adw::StyleManager::default().is_dark() == (appearance == Appearance::Dark)
+            })
+            .await;
+            self.accounts_pictures(name).await;
+        }
+        self.app.set_preferences(json!({ "appearance": "light" }));
+        self.wait("the window is light", || !adw::StyleManager::default().is_dark())
+            .await;
+        drop(session);
+    }
+
+    /// The pictures of Accounts in one look: filtered, sorted by Sessions, several selected, the More menu, Add
+    /// several, the confirmation of a remove, the Messages account picker, a restart bar over Messages
+    async fn accounts_pictures(&self, look: &str) {
+        let main = self.app.main().clone();
+        // the section is made again when it shows: its view of now
+        main.select(Section::Accounts);
+        let Some(accounts) = self.app.accounts_view.borrow().upgrade() else {
+            self.check(false, "Accounts shows its table");
+            return;
+        };
+        self.wait("the table lists the accounts", || {
+            accounts.count.label() == "1,001 accounts"
+        })
+        .await;
+        // the search: one keystroke filters 1,001 accounts at once
+        accounts.search.set_text("user07");
+        let started = Instant::now();
+        accounts.search.emit_by_name::<()>("search-changed", &[]);
+        let took = started.elapsed();
+        self.check(
+            accounts.count.label() == "100 of 1,001 accounts" && took < Duration::from_millis(100),
+            &format!("the search filters in {} ms", took.as_millis()),
+        );
+        self.shot(&format!("linux-{look}-accounts-filtered")).await;
+        accounts.search.set_text("");
+        accounts.search.emit_by_name::<()>("search-changed", &[]);
+
+        // sorted by Sessions, the most first
+        let sessions = accounts.table.columns().item(3).and_downcast::<gtk::ColumnViewColumn>();
+        accounts
+            .table
+            .sort_by_column(sessions.as_ref(), gtk::SortType::Descending);
+        self.wait("sorted by Sessions, the account logged in comes first", || {
+            accounts
+                .account_at(0)
+                .is_some_and(|account| account.user == "user0002@example.com")
+        })
+        .await;
+        accounts.table.scroll_to(0, None, gtk::ListScrollFlags::NONE, None);
+        pause(200).await;
+        self.shot(&format!("linux-{look}-accounts-sorted")).await;
+        let user = accounts.table.columns().item(0).and_downcast::<gtk::ColumnViewColumn>();
+        accounts.table.sort_by_column(user.as_ref(), gtk::SortType::Ascending);
+
+        // several selected
+        accounts.selection.select_range(2, 4, true);
+        self.check(accounts.selected().len() == 4, "four accounts are selected");
+        self.shot(&format!("linux-{look}-accounts-multi")).await;
+
+        // the More menu
+        let more = descendants::<gtk::MenuButton>(main.window.upcast_ref())
+            .into_iter()
+            .find(|button| button.is_mapped() && button.tooltip_text().as_deref() == Some(words::MORE));
+        if let Some(more) = &more {
+            more.popup();
+            self.wait("the More menu opens", || {
+                more.popover().is_some_and(|popover| popover.is_visible())
+            })
+            .await;
+            self.shot(&format!("linux-{look}-accounts-menu")).await;
+            more.popdown();
+        } else {
+            self.check(false, "Accounts has its More menu");
+        }
+
+        // Add several, with its preview
+        let dialog = accounts.add_several();
+        self.wait("Add several previews the first and last user names", || {
+            dialog.as_ref().is_some_and(|dialog| {
+                descendants::<gtk::Label>(dialog.upcast_ref())
+                    .into_iter()
+                    .any(|label| label.widget_name() == "preview" && label.label().contains("user1@example.com"))
+            })
+        })
+        .await;
+        self.shot(&format!("linux-{look}-accounts-add-several")).await;
+        if let Some(dialog) = dialog {
+            dialog.close();
+        }
+        pause(300).await;
+
+        // the confirmation of removing an account with a session
+        accounts.selection.unselect_all();
+        accounts.search.set_text("user0002@");
+        accounts.search.emit_by_name::<()>("search-changed", &[]);
+        accounts.selection.select_item(0, true);
+        accounts.remove_selected();
+        let alert = || {
+            descendants::<adw::AlertDialog>(main.window.upcast_ref())
+                .into_iter()
+                .find(|dialog| dialog.is_mapped())
+        };
+        self.wait("removing an account with a session asks first", || {
+            alert().is_some_and(|alert| alert.body().contains("disconnected"))
+        })
+        .await;
+        self.shot(&format!("linux-{look}-accounts-remove")).await;
+        if let Some(alert) = alert() {
+            alert.close();
+        }
+        pause(300).await;
+        accounts.search.set_text("");
+        accounts.search.emit_by_name::<()>("search-changed", &[]);
+        accounts.selection.unselect_all();
+
+        // the Messages account picker: 1,001 accounts with a search
+        main.select(Section::Messages);
+        // the folders and the account picker: in the folder picker's flyout at this width
+        self.wait("Messages folds its folders into the picker", || {
+            self.messages_view().is_some_and(|view| view.picker.is_visible())
+        })
+        .await;
+        if let Some(view) = self.messages_view() {
+            view.picker.set_active(true);
+        }
+        pause(400).await;
+        let find = || {
             descendants::<gtk::DropDown>(main.window.upcast_ref())
                 .into_iter()
-                .find(|picker| picker.widget_name() == "overview-account")
+                .find(|picker| picker.is_mapped() && picker.enables_search())
         };
-        self.wait("two accounts give the Overview an account picker", || {
-            picker().is_some()
-        })
-        .await;
-        if let Some(picker) = picker() {
-            picker.set_selected(1);
-        }
-        self.wait("the picker shows the other account", || {
-            self.app
-                .overview
-                .borrow()
-                .as_ref()
-                .and_then(|o| o["account"].as_str().map(str::to_string))
-                == Some("alice@example.com".to_string())
-                && picker().is_some_and(|picker| picker.selected() == 1)
-        })
-        .await;
-        // the Account group is under the fold: the page goes to its end
-        if let Some(scroll) = picker()
-            .and_then(|picker| picker.ancestor(gtk::ScrolledWindow::static_type()))
-            .and_downcast::<gtk::ScrolledWindow>()
-        {
-            let adjustment = scroll.vadjustment();
-            adjustment.set_value(adjustment.upper() - adjustment.page_size());
-        }
-        self.shot("linux-light-overview-accounts").await;
-        main.select(Section::Accounts);
-        self.app.discard_changes();
-        self.wait("Discard drops the account", || !self.shows("alice@example.com"))
+        self.wait("Messages shows its account picker", || find().is_some())
             .await;
-        main.select(Section::Overview);
-        self.wait("one account again, no picker, the first account back", || {
-            picker().is_none()
-                && self
-                    .app
-                    .overview
-                    .borrow()
-                    .as_ref()
-                    .and_then(|o| o["account"].as_str().map(str::to_string))
-                    == Some("testuser".to_string())
+        let picker = find();
+        match picker {
+            Some(picker) => {
+                self.wait("the picker lists every account", || {
+                    picker.model().is_some_and(|model| model.n_items() >= 1001)
+                })
+                .await;
+                // as a click opens it: the picker's button
+                match descendants::<gtk::ToggleButton>(picker.upcast_ref()).into_iter().next() {
+                    Some(button) => button.set_active(true),
+                    None => {
+                        picker.activate();
+                    }
+                }
+                pause(500).await;
+                self.check(
+                    self.messages_view().is_some_and(|view| view.picker.is_active())
+                        && descendants::<gtk::Popover>(picker.upcast_ref())
+                            .iter()
+                            .any(|popover| popover.is_visible()),
+                    "the account picker opens over the folders' flyout",
+                );
+                self.shot(&format!("linux-{look}-messages-accounts")).await;
+                for popover in descendants::<gtk::Popover>(picker.upcast_ref()) {
+                    popover.popdown();
+                }
+                if let Some(view) = self.messages_view() {
+                    view.picker.set_active(false);
+                }
+            }
+            None => self.check(false, "Messages has a searchable account picker"),
+        }
+
+        // a restart bar takes its own room: Messages starts under it
+        self.app.edit("imapPort", json!(free_port()));
+        self.wait("a changed setting shows the restart bar", || {
+            main.restart_bar.reveals_child() && main.restart_bar.is_child_revealed()
         })
         .await;
+        pause(300).await;
+        let messages = self.messages_view().map(|view| view.widget());
+        let (bar, content) = (
+            main.restart_bar.compute_bounds(&main.window),
+            messages.and_then(|messages| messages.compute_bounds(&main.window)),
+        );
+        self.check(
+            match (bar, content) {
+                (Some(bar), Some(content)) => content.y() >= bar.y() + bar.height() - 0.5,
+                _ => false,
+            },
+            "the restart bar does not cover Messages",
+        );
+        self.shot(&format!("linux-{look}-messages-restart")).await;
+        self.app.discard_changes();
+        self.wait("the restart bar goes", || !main.restart_bar.reveals_child())
+            .await;
     }
 
     /// Connections: a real IMAP client logs in and out, its session and its lines show
@@ -1392,6 +1628,28 @@ impl Test {
         self.shot(name).await;
         button.popdown();
     }
+}
+
+/// Logs in over IMAP and says whether the server took the login
+fn imap_login(port: u16, user: &str, password: &str) -> bool {
+    use std::io::Read;
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.write_all(format!("a LOGIN {user} {password}\r\nb LOGOUT\r\n").as_bytes());
+    let mut answer = String::new();
+    let mut buffer = [0u8; 4096];
+    while let Ok(read) = stream.read(&mut buffer) {
+        if read == 0 {
+            break;
+        }
+        answer.push_str(&String::from_utf8_lossy(&buffer[..read]));
+        if answer.contains("b OK") || answer.contains("a NO") || answer.contains("a BAD") {
+            break;
+        }
+    }
+    answer.contains("a OK")
 }
 
 /// Every widget of type `T` in `root`, itself included

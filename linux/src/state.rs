@@ -224,9 +224,17 @@ impl AppState {
         self.status = status.clone();
     }
 
-    /// Whether the draft differs from the saved settings
+    /// Whether the draft differs from the saved settings, the accounts aside: they change at once, never with a
+    /// restart
     pub fn changed(&self) -> bool {
-        self.draft != self.config
+        let (Some(draft), Some(config)) = (self.draft.as_object(), self.config.as_object()) else {
+            return self.draft != self.config;
+        };
+        draft
+            .keys()
+            .chain(config.keys())
+            .filter(|key| !LIVE_SETTINGS.contains(&key.as_str()))
+            .any(|key| draft.get(key) != config.get(key))
     }
 
     /// A setting of the draft by its dotted key path, None when it is missing or null
@@ -243,6 +251,21 @@ impl AppState {
         set_at(&mut self.draft, key, value);
     }
 }
+
+/// The settings a restart applies: all of them but the accounts (`users`, `defaultAccount`), which the sidecar changes
+/// while the server runs; `start` without them keeps the current accounts
+pub fn restart_settings(settings: &Value) -> Value {
+    let mut settings = settings.clone();
+    if let Some(object) = settings.as_object_mut() {
+        for key in LIVE_SETTINGS {
+            object.remove(*key);
+        }
+    }
+    settings
+}
+
+/// The settings that change at once, never with a restart: the accounts
+const LIVE_SETTINGS: &[&str] = &["users", "defaultAccount"];
 
 /// The value at a dotted path, `limits.appendLimit`; None when it is missing or null
 pub fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
@@ -357,10 +380,18 @@ mod tests {
         assert_eq!(state.value("limits.appendLimit"), Some(&json!(1000)));
         assert_eq!(state.draft["smtp"], json!({ "maxSize": 5 }));
         assert!(state.items("users").is_empty());
-        state.set("users", json!([{ "username": "a" }]));
-        assert_eq!(state.items("users").len(), 1);
         state.draft = state.config.clone();
         assert!(!state.changed());
+        state.set("users", json!([{ "username": "a" }]));
+        assert_eq!(state.items("users").len(), 1);
+        // the accounts change at once, never with a restart
+        assert!(!state.changed());
+        state.set("defaultAccount", json!("a"));
+        assert!(!state.changed());
+        assert_eq!(
+            restart_settings(&json!({ "users": [], "imapPort": 1 })),
+            json!({ "imapPort": 1 })
+        );
         assert_eq!(parse_number(" 25 ", 1, 65535), Some(25));
         assert_eq!(parse_number("0", 1, 65535), None);
         assert_eq!(parse_number("x", 1, 65535), None);

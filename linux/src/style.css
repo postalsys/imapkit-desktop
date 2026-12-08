@@ -186,3 +186,12 @@ row.conflict .subtitle {
 .linked-part {
     box-shadow: inset 0 0 0 2px var(--accent-color);
 }
+
+/* The Default badge of the account that gets the mail naming no account, in the Accounts table */
+.accounts-badge {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background-color: alpha(var(--accent-bg-color), 0.15);
+    color: var(--accent-color);
+    font-weight: bold;
+}

@@ -5,7 +5,7 @@ use adw::prelude::*;
 
 use crate::app::{SHORTCUTS_ACCEL, SHORTCUTS_LABEL};
 use crate::generated::{COMMANDS, Menu, SECTIONS};
-use crate::keys::accel;
+use crate::keys::{accel, is_accounts_command};
 
 /// The groups of the window: their titles and their rows, each a title and its accelerator
 pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
@@ -21,10 +21,14 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
     ];
     // the View menu's commands with keys are those of Messages (Focus on message, Show structure, Show source)
     let mut messages: Vec<(String, String)> = Vec::new();
+    // the commands without a menu are those of the Accounts section (Remove, a key of its table)
+    let mut accounts: Vec<(String, String)> = Vec::new();
     for info in COMMANDS {
         let Some(key) = &info.key else { continue };
         let rows = if info.needs.is_some() {
             &mut server
+        } else if is_accounts_command(info) {
+            &mut accounts
         } else if info.menu == Menu::View {
             &mut messages
         } else {
@@ -43,6 +47,7 @@ pub fn groups() -> Vec<(&'static str, Vec<(String, String)>)> {
         ("Sections", sections),
         ("Server", server),
         ("Messages", messages),
+        ("Accounts", accounts),
         ("General", general),
     ]
 }
@@ -89,7 +94,7 @@ mod tests {
     fn every_key_is_listed() {
         let groups = groups();
         let titles: Vec<&str> = groups.iter().map(|(title, _)| *title).collect();
-        assert_eq!(titles, ["Sections", "Server", "Messages", "General"]);
+        assert_eq!(titles, ["Sections", "Server", "Messages", "Accounts", "General"]);
         let row = |group: usize, n: usize| (groups[group].1[n].0.as_str(), groups[group].1[n].1.as_str());
         assert_eq!(groups[0].1.len(), 4);
         assert_eq!(row(0, 0), ("Overview", "<Control>1"));
@@ -104,8 +109,9 @@ mod tests {
         assert_eq!(row(2, 0), ("Focus on message", "<Control><Shift>Return"));
         assert_eq!(row(2, 1), ("Back", "Escape <Control>bracketleft"));
         assert_eq!(groups[2].1.len(), 4);
-        assert_eq!(row(3, 0), ("Keyboard shortcuts", "<Control>question"));
-        assert_eq!(row(3, 2), ("Move between the sidebar and the section", "F6"));
-        assert_eq!(row(3, 3), ("Quit", "<Control>q"));
+        assert_eq!(row(3, 0), ("Remove", "Delete"));
+        assert_eq!(row(4, 0), ("Keyboard shortcuts", "<Control>question"));
+        assert_eq!(row(4, 2), ("Move between the sidebar and the section", "F6"));
+        assert_eq!(row(4, 3), ("Quit", "<Control>q"));
     }
 }

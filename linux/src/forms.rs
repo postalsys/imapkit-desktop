@@ -90,11 +90,6 @@ pub fn script_rule(rule: &Value) -> (String, String) {
     (format!("On {on} matching {matching}"), effects.join(", "))
 }
 
-/// "1 message", "2 messages"
-pub fn plural(count: u64, word: &str) -> String {
-    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,7 +157,5 @@ mod tests {
             script_rule(&json!({ "drop": true })),
             ("On command matching everything".to_string(), "drop true".to_string())
         );
-        assert_eq!(plural(1, "message"), "1 message");
-        assert_eq!(plural(0, "session"), "0 sessions");
     }
 }
