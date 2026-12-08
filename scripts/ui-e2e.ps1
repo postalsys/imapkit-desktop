@@ -25,6 +25,8 @@ param(
     # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
     # client or messages
     [string]$Only = '',
+    # with -Only: in the dark pass instead of the light one
+    [switch]$Dark,
     # a smaller screen than the machine's, as a CI runner's (width x height, 96 DPI pixels), to try the steps there
     [string]$Screen = ''
 )
@@ -222,7 +224,7 @@ function AccountsSteps([string]$appearance = 'light') {
         SetText $fields[0] 'testuser'
         SetText $fields[1] 'secret'
         $ok = [Native.Win]::GetDlgItem($editor, 1)
-        Check ((TextOf $ok) -eq 'Add') "the form's primary button says Add ($(TextOf $ok))"
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the form's primary button says Add ($(TextOf $ok))"
         $taken = $uiWords.account_exists.Replace('{name}', 'testuser')
         Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq $taken } 5)) 'a name that is taken shows why as it is typed'
         Check (-not [Native.Win]::IsWindowEnabled($ok)) 'Add stays off while the name is taken'
@@ -288,15 +290,17 @@ function AccountsSteps([string]$appearance = 'light') {
     # what the addition set off (the list asked again, the counters) done first: the keystrokes are timed alone
     Settle
     $slowest = 0
+    $times = @()
     foreach ($typed in 'u', 'us', 'use', 'user', 'user0', 'user07') {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
         SetText $search $typed
         $shown = TextOf $count
         $slowest = [Math]::Max($slowest, $watch.ElapsedMilliseconds)
+        $times += $watch.ElapsedMilliseconds
     }
     # user0700 to user0799
     Check ((@(CountsOf $shown) -join ',') -eq "100,$total") "user07 leaves 100 accounts ($shown)"
-    Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms)"
+    Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms of $($times -join ', '))"
     MouseAway
     [void](Shot "win-$appearance-accounts-filtered")
     # the search's clear button empties it
@@ -433,6 +437,43 @@ function AccountPickerSteps([string]$appearance = 'light') {
         [Native.Win]::Press(0x0D, 0)
     }
     Check ([bool](WaitFor { (TextOf $box) -eq 'testuser' } 5)) "the picker goes back to testuser ($(TextOf $box))"
+}
+
+# The item forms of SMTP (Reject a recipient) and OAuth (Add client): the default button says Add, is off while the
+# required field is empty and on once it is filled (the dark pass: OAuth only)
+function ItemSheetsSteps([string]$appearance = 'light') {
+    Say "-- the item forms ($appearance)"
+    $forms = @(@{ Section = 'SMTP'; Shot = 'smtp-reject-sheet'; Value = 'nobody@example.com' }, @{ Section = 'OAuth'; Shot = 'oauth-client-sheet'; Value = 'my-app' })
+    foreach ($form in $forms) {
+        if ($appearance -eq 'dark' -and $form.Section -ne 'OAuth') { continue }
+        # (no waiting for the section's data: the form is opened as soon as its button is there)
+        GoToSection $form.Section
+        $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
+        if (-not $add) { Check $false "$($form.Section) has Add"; continue }
+        # (the Clients group lies below the window at 150 percent: scrolled to, WM_VSCROLL SB_BOTTOM, as a user does)
+        [void][Native.Win]::SendMessage((Section), 0x0115, [IntPtr]7, [IntPtr]::Zero)
+        ClickWindow $add
+        $editor = EditorWindow
+        if (-not $editor) { Check $false "Add opens the $($form.Section) form"; continue }
+        $ok = [Native.Win]::GetDlgItem($editor, 1)
+        $first = @([Native.Win]::Children($editor, 'Edit'))[0]
+        if ($form.Section -eq 'OAuth') {
+            # opened right after the section showed, before the OAuth answer could be there: Sign-in has its value
+            $signIn = @([Native.Win]::Children($editor, 'ComboBox'))[0]
+            Check ($signIn -and (TextOf $signIn) -ne '' -and (ComboItems $signIn).Count -gt 1) "Add client's Sign-in has its choices at once ($(if ($signIn) { TextOf $signIn }))"
+        }
+        # the required field empty (Reject a recipient's address starts empty, as the client ID)
+        SetText $first ''
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the $($form.Section) form's default button says $($uiWords.add_item) ($(TextOf $ok))"
+        Check ([bool](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)) "it is off while the required field is empty"
+        SetText $first $form.Value
+        Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) "it turns on once the field is filled"
+        SetText $first ''
+        [void](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)
+        [void](Shot "win-$appearance-$($form.Shot)" -Keep)
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]2, [Native.Win]::GetDlgItem($editor, 2))
+        [void](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)
+    }
 }
 
 # the steps of the accounts at scale together (-Only accountsall), to work on them
@@ -1374,6 +1415,8 @@ if (Get-Process ImapKitDesktop -ErrorAction SilentlyContinue) {
 }
 
 foreach ($appearance in 'light', 'dark') {
+    # -Only with -Dark: the steps of one section in the dark pass
+    if ($Only -and $Dark -and $appearance -eq 'light') { continue }
     Say "-- the $appearance pass"
     $data = Join-Path $env:TEMP ("imapkit-desktop-ui-e2e-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -1404,7 +1447,7 @@ foreach ($appearance in 'light', 'dark') {
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
         if ($Only) {
-            & "$($Only)Steps"
+            & "$($Only)Steps" $appearance
             [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
             [void]$process.WaitForExit(15000)
             break
@@ -1413,6 +1456,7 @@ foreach ($appearance in 'light', 'dark') {
             OverviewSteps
             ExtensionsSteps
             AccountsSteps
+            ItemSheetsSteps
             ConnectionsSteps
             ClientSteps
             MessagesSteps
@@ -1422,6 +1466,7 @@ foreach ($appearance in 'light', 'dark') {
             AccessibilitySteps
         } else {
             AccountsSteps 'dark'
+            ItemSheetsSteps 'dark'
             AccountPickerSteps 'dark'
             RestartBarSteps 'dark'
         }

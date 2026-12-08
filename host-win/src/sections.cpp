@@ -662,18 +662,21 @@ private:
         json rows = Items("smtp.rejectRecipients");
         json values = index >= 0 ? rows[static_cast<size_t>(index)] : json{{"code", "550"}, {"message", "No such user"}};
         values["code"] = values.contains("code") && !values["code"].is_null() ? Narrow(JsonWords(values["code"])) : "550";
-        bool ok = EditDialog(MainWindow(), index < 0 ? L"Reject a recipient" : L"Edit rejected recipient",
-                             {{L"Address", "address", {}}, {L"Reply code", "code", {}}, {L"Reply text", "message", {}}}, values,
-                             [](const json& v) -> std::wstring {
-                                 if (JsonText(v, "address").empty()) {
-                                     return gen::words::AddressMissing;
-                                 }
-                                 long long code;
-                                 if (!ParseNumber(JsonText(v, "code"), 400, 599, code)) {
-                                     return gen::words::ReplyCode;
-                                 }
-                                 return L"";
-                             });
+        bool ok = EditDialog(
+            MainWindow(), index < 0 ? L"Reject a recipient" : L"Edit rejected recipient",
+            {{L"Address", "address", {}}, {L"Reply code", "code", {}}, {L"Reply text", "message", {}}}, values,
+            [](const json& v) -> std::wstring {
+                if (JsonText(v, "address").empty()) {
+                    return gen::words::AddressMissing;
+                }
+                long long code;
+                if (!ParseNumber(JsonText(v, "code"), 400, 599, code)) {
+                    return gen::words::ReplyCode;
+                }
+                return L"";
+            },
+            // the primary button says what it does
+            index < 0 ? gen::words::AddItem : gen::words::SaveItem);
         if (!ok) {
             return;
         }
@@ -775,27 +778,38 @@ private:
             });
     }
 
-    void EditClient(int index) {
+    void EditClient(int index, bool asked = false) {
+        // the Sign-in choices come with the OAuth answer: opened right after the section showed, the form waits for it
+        if (OAuth().value("consents", json::array()).empty() && !asked) {
+            view_.Ask("oauthView", json::object(), [this, index](const json& result) {
+                view_.cache["oauth"] = result;
+                EditClient(index, true);
+            });
+            return;
+        }
         json clients = Items("oauth.clients");
         std::vector<std::pair<std::string, std::wstring>> consents;
         for (const json& consent : OAuth().value("consents", json::array())) {
             consents.push_back({JsonString(consent, "value"), JsonText(consent, "label")});
         }
         json values = index >= 0 ? clients[static_cast<size_t>(index)] : json{{"consent", "default"}};
-        bool ok = EditDialog(MainWindow(), index < 0 ? L"Add client" : L"Edit client",
-                             {{L"Client ID", "id", {}}, {L"Name", "name", {}}, {L"Redirect URIs", "redirectUris", {}}, {L"Sign-in", "consent", consents}},
-                             values, [clients, index](const json& v) -> std::wstring {
-                                 std::wstring id = JsonText(v, "id");
-                                 if (id.empty()) {
-                                     return gen::words::ClientIdMissing;
-                                 }
-                                 for (size_t i = 0; i < clients.size(); i++) {
-                                     if (static_cast<int>(i) != index && JsonText(clients[i], "id") == id) {
-                                         return Words(gen::words::ClientExists, {{L"{id}", id}});
-                                     }
-                                 }
-                                 return L"";
-                             });
+        bool ok = EditDialog(
+            MainWindow(), index < 0 ? L"Add client" : L"Edit client",
+            {{L"Client ID", "id", {}}, {L"Name", "name", {}}, {L"Redirect URIs", "redirectUris", {}}, {L"Sign-in", "consent", consents}}, values,
+            [clients, index](const json& v) -> std::wstring {
+                std::wstring id = JsonText(v, "id");
+                if (id.empty()) {
+                    return gen::words::ClientIdMissing;
+                }
+                for (size_t i = 0; i < clients.size(); i++) {
+                    if (static_cast<int>(i) != index && JsonText(clients[i], "id") == id) {
+                        return Words(gen::words::ClientExists, {{L"{id}", id}});
+                    }
+                }
+                return L"";
+            },
+            // the primary button says what it does
+            index < 0 ? gen::words::AddItem : gen::words::SaveItem);
         if (!ok) {
             return;
         }
