@@ -59,6 +59,25 @@ final class UITest {
         check(FileManager.default.fileExists(atPath: file.path), "a picture of \(name)")
     }
 
+    /// A sheet in the Mac dialog layout: the title at the top left, Cancel and then the default button at the bottom right
+    func dialogLayout(_ sheet: NSWindow, primary: String, _ name: String) {
+        guard let content = sheet.contentView,
+            let button = views(NSButton.self, in: content).first(where: { $0.title == primary }),
+            let cancel = views(NSButton.self, in: content).first(where: { $0.title == Words.cancel })
+        else { return check(false, "\(name) has its buttons") }
+        let frame = button.convert(button.bounds, to: content)
+        let right = content.bounds.maxX - frame.maxX
+        let left = cancel.convert(cancel.bounds, to: content)
+        check(
+            right > 16 && right < 32 && left.maxX < frame.minX && abs(left.midY - frame.midY) < 1,
+            "\(name): Cancel, then \(primary) at the bottom right (\(Int(right)) points from the edge)")
+        let edge = views(NSTextField.self, in: content).filter(\.isEditable).map { $0.convert($0.bounds, to: content).maxX }.max() ?? 0
+        check(content.bounds.maxX - edge >= 16, "\(name): the fields keep the right margin (\(Int(content.bounds.maxX - edge)) points)")
+        let title = text(in: content).first
+        let heading = views(NSTextField.self, in: content).first { $0.stringValue == title }
+        check(heading.map { $0.convert($0.bounds, to: content).minX < 32 } ?? false, "\(name): the title at the top left")
+    }
+
     /// A picture of a window as it is drawn, into `<out>/<name>.png`: the window server's picture of the window
     /// (screencapture -l), since the sidebar's glass and the controls AppKit draws in layers are composed there and a
     /// cached drawing of the views leaves them out
@@ -356,6 +375,7 @@ final class UITest {
         await wait("a name that is taken is refused in the sheet") { text(in: sheet.contentView!).contains { $0.contains("already exists") } }
         check(ok?.isEnabled == false, "Add stays disabled while the sheet shows why")
         await shot(sheet, "mac-light-accounts-sheet")
+        dialogLayout(sheet, primary: Words.importUsersAdd, "Add test account")
         typed(fields.first, "alice@example.com")
         ok?.performClick(nil)
         await wait("Add adds the account at once") { window.attachedSheet == nil && view.shown.contains { $0.user == "alice@example.com" } }
@@ -382,10 +402,7 @@ final class UITest {
             text(in: sheet.contentView!).contains { $0.contains("user0001@example.com to user1000@example.com") }
         }
         await shot(sheet, "mac-light-accounts-add-several")
-        if let content = sheet.contentView, let add = views(NSButton.self, in: content).first(where: { $0.title == Words.addSeveralAction }) {
-            let right = content.bounds.maxX - add.convert(add.bounds, to: content).maxX
-            check(right > 16 && right < 32, "Add accounts sits at the bottom right (\(Int(right)) points from the edge)")
-        }
+        dialogLayout(sheet, primary: Words.addSeveralAction, "Add several")
         views(NSButton.self, in: sheet.contentView!).first { $0.title == Words.addSeveralAction }?.performClick(nil)
         await wait("Add several adds a thousand accounts", timeout: 60) { window.attachedSheet == nil && view.shown.count == 1002 }
         await wait("the count says so") {

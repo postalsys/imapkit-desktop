@@ -803,6 +803,7 @@ private final class SheetObserver {
 }
 
 private var sheetObserverKey: UInt8 = 0
+@MainActor private var keptSheets: Set<NSWindow> = []
 
 extension NSWindow {
     /// A sheet of fields over the window: `fields` are (label, key, choices or nil, secret); `primary` is its button,
@@ -815,10 +816,8 @@ extension NSWindow {
         submit: @escaping ([String: Any], @escaping (String?) -> Void) -> Void
     ) {
         let window = self
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: primary)
-        alert.addButton(withTitle: Words.cancel)
+        let button = NSButton(title: primary, target: nil, action: nil)
+        let cancel = NSButton(title: Words.cancel, target: nil, action: nil)
         var controls: [(String, NSControl, [Choice]?)] = []
         let grid = NSGridView(numberOfColumns: 2, rows: 0)
         grid.rowSpacing = 8
@@ -845,12 +844,10 @@ extension NSWindow {
         let error = NSTextField(wrappingLabelWithString: "")
         error.textColor = .systemRed
         error.isHidden = true
-        let stack = NSStackView(views: [grid, error])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
-        alert.accessoryView = stack
-        alert.window.initialFirstResponder = controls.first?.1
+        error.preferredMaxLayoutWidth = grid.fittingSize.width
+        // the width of the fields and the margins, so the fields keep the right margin
+        let sheet = dialogSheet(title: title, views: [grid, error], cancel: cancel, primary: button, width: max(360, grid.fittingSize.width + 48))
+        sheet.initialFirstResponder = controls.first?.1
         func read() -> [String: Any] {
             var result = values
             for (key, control, choices) in controls {
@@ -865,7 +862,7 @@ extension NSWindow {
         // the button follows the typing: off while `ready` says no, and off while the reason a click got shows, until
         // the values change; the observer goes with the sheet
         let update = {
-            alert.buttons[0].isEnabled = (ready?(read()) ?? true) && error.isHidden
+            button.isEnabled = (ready?(read()) ?? true) && error.isHidden
         }
         update()
         let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: nil, queue: .main) { note in
@@ -876,28 +873,72 @@ extension NSWindow {
                 update()
             }
         }
-        objc_setAssociatedObject(alert.window, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(sheet, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // the primary button checks the values first and keeps the sheet open with the reason when they do not do
         func show(_ problem: String) {
             error.stringValue = problem
             error.isHidden = false
             update()
-            stack.frame.size = stack.fittingSize
-            alert.layout()
+            sheet.setContentSize(sheet.contentView?.fittingSize ?? sheet.frame.size)
         }
-        alert.buttons[0].onClick {
+        cancel.onClick { window.endSheet(sheet) }
+        button.onClick {
             let result = read()
             if let problem = check(result) { return show(problem) }
-            alert.buttons[0].isEnabled = false
+            button.isEnabled = false
             submit(result) { problem in
                 if let problem {
                     show(problem)
                 } else {
-                    window.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+                    window.endSheet(sheet)
                 }
             }
         }
-        alert.beginSheetModal(for: window) { _ in }
+        beginKept(sheet)
+    }
+
+    /// A sheet in the layout of a Mac dialog: the title at the top left, the views under it, then Cancel and the
+    /// default button at the bottom right, Escape and Return their keys; `width` fixes the width, else it fits
+    func dialogSheet(title: String, views: [NSView], cancel: NSButton, primary: NSButton, width: CGFloat? = nil) -> NSWindow {
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width ?? 400, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 1)
+        for button in [cancel, primary] { button.bezelStyle = .push }
+        cancel.keyEquivalent = "\u{1b}"
+        primary.keyEquivalent = "\r"
+        // the space before the buttons takes the rest of the row
+        let buttons = NSStackView(views: [NSView(), cancel, primary])
+        buttons.spacing = 12
+        let stack = NSStackView(views: [heading] + views + [buttons])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 16
+        if let last = views.last { stack.setCustomSpacing(20, after: last) }
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48),
+        ])
+        if let width { stack.widthAnchor.constraint(equalToConstant: width).isActive = true }
+        sheet.contentView = content
+        sheet.setContentSize(content.fittingSize)
+        return sheet
+    }
+
+    /// Begins a sheet and holds it until it ends: AppKit does not hold a sheet that waits behind another one, and a
+    /// released one crashes the window when its turn comes
+    func beginKept(_ sheet: NSWindow, done: (() -> Void)? = nil) {
+        keptSheets.insert(sheet)
+        beginSheet(sheet) { _ in
+            keptSheets.remove(sheet)
+            done?()
+        }
     }
 
     /// Asks for one value in a sheet; `done` gets it trimmed, never empty

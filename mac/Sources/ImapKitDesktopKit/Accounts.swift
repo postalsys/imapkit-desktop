@@ -714,8 +714,8 @@ private var addSeveralOwnerKey: UInt8 = 0
 final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     private unowned let app: AppController
     private let done: (String) -> Void
-    /// a sheet of its own (not an alert), so its buttons sit side by side at the bottom right as in a Mac dialog
-    private let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+    /// a sheet in the Mac dialog layout (not an alert), its buttons side by side at the bottom right
+    private var sheet: NSWindow!
     let addButton = NSButton(title: Words.addSeveralAction, target: nil, action: nil)
     let cancelButton = NSButton(title: Words.cancel, target: nil, action: nil)
     let pattern = NSTextField(string: Words.addSeveralPatternDefault)
@@ -779,47 +779,19 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
         preview.textColor = .secondaryLabelColor
         preview.preferredMaxLayoutWidth = 400
         preview.setAccessibilityName("Preview")
-        let title = NSTextField(labelWithString: Words.addSeveralTitle)
-        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize + 1)
-        addButton.bezelStyle = .push
-        addButton.keyEquivalent = "\r"
         addButton.onClick { [weak self] in self?.submit(window) }
-        cancelButton.bezelStyle = .push
-        cancelButton.keyEquivalent = "\u{1b}"
         cancelButton.onClick { [weak self] in
             guard let self else { return }
             window.endSheet(self.sheet)
         }
-        // Cancel, then the default button at the trailing end
-        // the buttons at the bottom right, the space before them taking the rest of the row
-        let buttons = NSStackView(views: [NSView(), cancelButton, addButton])
-        buttons.spacing = 12
-        let stack = NSStackView(views: [title, grid, preview, buttons])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 16
-        stack.setCustomSpacing(20, after: preview)
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
-        content.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            stack.widthAnchor.constraint(equalToConstant: 480),
-            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48),
-        ])
-        sheet.contentView = content
+        let sheet = window.dialogSheet(title: Words.addSeveralTitle, views: [grid, preview], cancel: cancelButton, primary: addButton, width: 480)
+        self.sheet = sheet
         sheet.initialFirstResponder = pattern
-        sheet.setContentSize(content.fittingSize)
         choiceChanged()
         sheet.identifier = Self.identifier
-        // the sheet keeps this alive until it ends: AppKit does not hold a sheet that waits behind another one, and a
-        // released one crashes the window when its turn comes
+        // the sheet keeps this alive until it ends, as beginKept keeps the sheet
         objc_setAssociatedObject(sheet, &addSeveralOwnerKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        window.beginSheet(sheet) { [sheet] _ in objc_setAssociatedObject(sheet, &addSeveralOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        window.beginKept(sheet) { [sheet] in objc_setAssociatedObject(sheet, &addSeveralOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
     private func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text + ":") }
