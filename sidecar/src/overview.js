@@ -27,15 +27,13 @@ const withPort = (host, port) => (host.includes(':') ? `[${host}]:${port}` : `${
 /**
  * The overview: the email client settings in groups of label and value rows, and all of them as text. While the
  * server runs, the client settings are what it listens on now, and with `pending` the rows that the restart changes
- * carry their new value
+ * carry their new value. The accounts are not in it: the Login rows point to the Accounts section (`link`)
  *
  * @param {Object} config The settings (the saved ones, or the ones the shell is about to apply)
  * @param {Object} status The status of the server, `{ running, host, imapPort, ... }`
  * @param {Object} [options] `{ pending, applied, hostname }`: `config` waits for a restart, `applied` is the settings
  *   the server runs with, `hostname` for tests
- * @return {Object} `{ accounts, account, clientSettings: [{ id, title, pending?, rows: [{ id, label, value, pending?, note? }] }], text }`:
- *   `accounts` the user names of the test accounts, `account` the one whose user name and password the Account group
- *   shows (`options.account` when it is one of them, else the first)
+ * @return {Object} `{ clientSettings: [{ id, title, pending?, rows: [{ id, label, value, pending?, note?, link? }] }], text }`
  */
 export function overview(config, status, options = {}) {
     const running = !!status.running;
@@ -55,38 +53,27 @@ export function overview(config, status, options = {}) {
 
     // while the server runs, the client settings are what it listens on now; a setting that changes at the restart
     // shows as `pending` on its row (the value after the restart), a group that only comes with it as pending
-    const users = config.users || [];
-    // the user of that name in a list of users, the first one when it is not there
-    const pick = (list = [], name) => list.find(user => user.username === name) || list[0];
-    const chosen = pick(users, options.account);
-    const account = chosen ? chosen.username : null;
-    const configNow = running ? options.applied || config : config;
-    const settingsNow = groupsOf(configNow, ports(running), pick(configNow.users, account));
-    const afterRestart = running && options.pending ? groupsOf(config, ports(false), chosen) : null;
-    let clientSettings = afterRestart ? withPending(settingsNow, afterRestart) : settingsNow;
-    // an account picked that only the unsaved settings have: its group comes with the restart, it renames no other
-    const applied = (options.applied && options.applied.users) || users;
-    if (afterRestart && options.account === account && !applied.some(user => user.username === account)) {
-        const added = afterRestart.find(group => group.id === 'account');
-        clientSettings = clientSettings.map(group => (group.id === 'account' ? { ...added, pending: true } : group));
-    }
+    const settingsNow = groupsOf(running ? options.applied || config : config, ports(running));
+    const clientSettings = running && options.pending ? withPending(settingsNow, groupsOf(config, ports(false))) : settingsNow;
 
     const text = clientSettings
         .filter(group => !group.pending)
         .map(group => [group.title, ...group.rows.map(row => `  ${row.label}: ${row.value}`)].join('\n'))
         .join('\n\n');
-    return { accounts: users.map(user => user.username), account, clientSettings, text };
+    return { clientSettings, text };
 }
+
+// the Login row of a group: what to log in with, a remark that links to the Accounts section
+const loginRow = value => ({ id: 'login', label: 'Login', value, note: true, link: 'accounts' });
 
 /**
  * The email client settings of some settings at some ports
  *
  * @param {Object} config The settings (smtp.requireAuth)
  * @param {Object} p The client host, the ports and the OAuth issuer, `{ host, imap, imaps, smtp, issuer }`
- * @param {Object} [user] The account the Account group shows, `{ username, password }`, no group without one
  * @return {Array} `[{ id, title, rows: [{ id, label, value }] }]`
  */
-function groupsOf(config, p, user) {
+function groupsOf(config, p) {
     const { host, imap, imaps, smtp, issuer } = p;
     const requireAuth = !!(config.smtp && config.smtp.requireAuth);
     return [
@@ -97,7 +84,8 @@ function groupsOf(config, p, user) {
                 { id: 'server', label: 'Server', value: host },
                 { id: 'port', label: 'Port', value: String(imap) },
                 { id: 'security', label: 'Security', value: 'STARTTLS' },
-                imaps && { id: 'imapsPort', label: 'Or port', value: `${imaps} with SSL/TLS` }
+                imaps && { id: 'imapsPort', label: 'Or port', value: `${imaps} with SSL/TLS` },
+                loginRow('A test account')
             ].filter(Boolean)
         },
         smtp && {
@@ -107,15 +95,7 @@ function groupsOf(config, p, user) {
                 { id: 'server', label: 'Server', value: host },
                 { id: 'port', label: 'Port', value: String(smtp) },
                 { id: 'security', label: 'Security', value: 'STARTTLS' },
-                { id: 'login', label: 'Login', value: requireAuth ? 'A test account' : 'Any user name and password', note: true }
-            ]
-        },
-        user && {
-            id: 'account',
-            title: 'Account',
-            rows: [
-                { id: 'username', label: 'User name', value: user.username },
-                { id: 'password', label: 'Password', value: user.password }
+                loginRow(requireAuth ? 'A test account' : 'Any user name and password')
             ]
         },
         issuer && {
