@@ -634,11 +634,11 @@ void DrawButton(Canvas& canvas, RECT face, ButtonKind kind, const ControlState& 
     bool dark = Dark();
     int radius = Scale(4, dpi);
     COLORREF ink;
-    if (kind == ButtonKind::Subtle) {
+    if (kind == ButtonKind::Subtle || kind == ButtonKind::Link) {
         if (state.pressed || (state.hot && !state.disabled)) {
             canvas.Fill(face, state.pressed ? fill::Selected(dark) : fill::Hot(dark), radius);
         }
-        ink = Color(state.disabled ? Role::Disabled : Role::Text);
+        ink = Color(state.disabled ? Role::Disabled : kind == ButtonKind::Link ? Role::Accent : Role::Text);
     } else if (kind == ButtonKind::Accent) {
         if (state.disabled) {
             // WinUI's AccentFillColorDisabled (black at 22 percent, white at 16 in dark) with its pale words
@@ -946,6 +946,35 @@ void ThemeList(HWND list) {
     ListView_SetBkColor(list, back);
     ListView_SetTextBkColor(list, back);
     ListView_SetTextColor(list, Color(Role::Text));
+}
+
+bool HeaderInk(HWND list, LPARAM lParam, LRESULT& result) {
+    auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+    if (draw->hdr.hwndFrom != ListView_GetHeader(list) || draw->hdr.code != NM_CUSTOMDRAW) {
+        return false;
+    }
+    if (draw->dwDrawStage == CDDS_PREPAINT) {
+        result = CDRF_NOTIFYITEMDRAW;
+        return true;
+    }
+    if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
+        SetTextColor(draw->hdc, Color(Role::Text));
+        result = CDRF_DODEFAULT;
+        return true;
+    }
+    return false;
+}
+
+void ListRowBack(Canvas& canvas, const RECT& box, bool selected, bool hot, UINT dpi) {
+    bool dark = Dark();
+    RECT pill = {box.left + Scale(4, dpi), box.top + Scale(1, dpi), box.right - Scale(4, dpi), box.bottom - Scale(1, dpi)};
+    if (selected) {
+        canvas.Fill(pill, fill::Selected(dark), Scale(4, dpi));
+        RECT mark = {pill.left, pill.top + Scale(5, dpi), pill.left + Scale(3, dpi), pill.bottom - Scale(5, dpi)};
+        canvas.Fill(mark, Argb(255, Color(Role::Accent)), Scale(2, dpi));
+    } else if (hot) {
+        canvas.Fill(pill, fill::Hot(dark), Scale(4, dpi));
+    }
 }
 
 bool ListCustomDraw(HWND list, NMLVCUSTOMDRAW* draw, LRESULT& result) {

@@ -130,11 +130,24 @@ struct EditorField {
     std::vector<std::pair<std::string, std::wstring>> choices;
     // a text of several lines (the text of a new message)
     bool multiline = false;
+    // a check box with the label as its words (its value true or false), and a field of digits only
+    bool toggle = false;
+    bool number = false;
+    // a quiet line under the control that says what it does
+    std::wstring note;
+    // whether the control can be used with the other values (null: always)
+    std::function<bool(const json&)> enabled;
+    // what screen readers call a control without a label (else its label)
+    std::wstring accessibleName;
 };
+// what a form shows under its fields for its values, asked as they change (Add several's first and last name): `show`
+// takes the words and what is wrong (which keeps OK off), empty when all is well
+using EditorPreview = std::function<void(const json& values, std::function<void(const std::wstring& text, const std::wstring& problem)> show)>;
 // a modal form over `owner` with a field each: OK checks the values with `check`, which answers what is wrong (the
 // form stays open and says it) or nothing; true and the values when they were accepted (editor.cpp)
 bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
-                const std::function<std::wstring(const json&)>& check, const wchar_t* accept = L"OK", int width = 420, const std::wstring& note = L"");
+                const std::function<std::wstring(const json&)>& check, const wchar_t* accept = L"OK", int width = 420, const std::wstring& note = L"",
+                const EditorPreview& preview = {});
 // a question with the button of its action and Cancel, true for the action (main.cpp)
 bool Confirm(const std::wstring& title, const std::wstring& text, const wchar_t* action);
 
@@ -202,9 +215,6 @@ struct AppState {
     unsigned overviewVersion = 0;
     // where the REST API listens (status.restUrl), empty while it does not
     std::wstring restUrl;
-    // the account whose user name and password the Overview shows (its picker), empty for the first one; kept while
-    // the app runs
-    std::string overviewAccount;
     bool Changed() const { return draft != config; }
     // the counts after Connections (open sessions) and Messages (unread mail in the Outbox)
     int openSessions = 0;
@@ -221,8 +231,13 @@ const AppState& TheState();
 // a setting changed in a form: the draft keeps it until Restart
 void EditSetting(const std::string& key, const json& value);
 void DiscardChanges();
-// the Overview's account picker chose `user`
-void SetOverviewAccount(const std::string& user);
+// a command of the tables (gen::kCommands)
+const gen::CommandInfo& CommandInfoOf(gen::Command command);
+// a menu item's words with an access key: `key` when a word starts with it, else the first free letter of a word, else
+// any free one; `used` gathers the letters the menu took
+std::wstring MenuItemWords(const std::wstring& label, std::wstring& used, const char* key = nullptr);
+// shows a section (the Overview's Show accounts link)
+void OpenSection(gen::Section section);
 void RunCommand(gen::Command command);
 // a failed request in a message box
 void ReportError(const std::string& error);
@@ -384,6 +399,14 @@ enum ControlId {
     IDC_STRUCT_PROBLEM_LIST = 928,  // the part's problems
     IDC_STRUCT_NO_MATCH = 929,      // No parts match the filter.
     IDC_STRUCT_PROBLEM_ROWS = 930,  // the Problems list: a row per problem, a click selects its part
+    IDC_ACC_LIST = 600,     // Accounts: the table
+    IDC_ACC_SEARCH = 601,   // the search by user name
+    IDC_ACC_COUNT = 602,    // "1,000 accounts", "12 of 1,000 accounts"
+    IDC_ACC_ADD = 603,      // Add...
+    IDC_ACC_REMOVE = 604,   // Remove
+    IDC_ACC_MORE = 605,     // More: the menu of Add several, Import, Export, Copy credentials, Make default
+    IDC_ACC_PICKER_SEARCH = 610,  // Messages' account picker: its search
+    IDC_ACC_PICKER_LIST = 611,    // and the accounts
     IDC_FIRST_DYNAMIC = 1000,  // the controls of the forms, numbered as they are made
 };
 
@@ -695,6 +718,70 @@ private:
 
 // a key for the Structure editor that the main window's shortcuts would take (Ctrl+1, Ctrl+2); true when it took it
 bool MessagesTakeKey(const MSG& msg);
+
+// ---- Accounts (accounts.cpp) ----
+
+// an account of the sidecar's accountList: `messages` is -1 for one whose mailboxes are not opened yet
+struct AccountRow {
+    std::string user;
+    // the user name as words, and in lower case for the search
+    std::wstring name, lower, password;
+    long long messages = -1;
+    long long sessions = 0;
+    // its place in the natural order of the names (user2 before user10)
+    int rank = 0;
+};
+// the accounts whose user name holds `text` (case ignored), all of them for none: indexes into AccountList()
+std::vector<size_t> MatchingAccounts(const std::wstring& text);
+// the test accounts in the order of the settings, as the sidecar listed them last, and the default one; asked once
+// something wants them (LoadAccountList) and again when the sidecar says the list changed
+const std::vector<AccountRow>& AccountList();
+const std::string& DefaultAccount();
+bool AccountListLoaded();
+void LoadAccountList();
+// `changed` runs after the list (true) or only counters (false) changed, until the returned number is given to
+// StopListening
+int ListenToAccounts(std::function<void(bool list)> changed);
+void StopListening(int id);
+// the sidecar's accounts and accountCounters events
+void AccountsEvent(const std::string& name, const json& data);
+// the commands of the Accounts table (Add several, Import, Export, Copy credentials, Make default, Remove)
+void AccountsCommand(gen::Command command);
+// the Default tag after the default account's name (the table, the picker): its width, and drawn from `left`,
+// centered on `middle`
+int DefaultTagWidth(HDC dc, HFONT font, UINT dpi);
+void DrawDefaultTag(look::Canvas& canvas, int left, int middle, HFONT font, UINT dpi);
+// text in lower case, for searches that ignore case
+std::wstring LowerCase(std::wstring text);
+// 1,000 as the user's settings group digits
+std::wstring CountText(long long count);
+
+// the Accounts section: the table of the accounts with its search and toolbar
+class AccountsView : public FullView {
+public:
+    AccountsView(HWND parent, const Fonts& fonts);
+    ~AccountsView() override;
+    void Layout(const RECT& area) override;
+    void SetFonts(const Fonts& fonts) override;
+    void Refresh() override;
+    bool Command(int id, int code) override;
+    bool Notify(NMHDR* header, LRESULT& result) override;
+    std::vector<RECT> Cards() const override;
+    std::vector<HWND> Fields() const override;
+    bool Quiet(HWND label) const override;
+
+    struct Impl;
+    Impl& impl() { return *impl_; }
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+// the account picker of Messages (account_picker.cpp): a flyout under `anchor` with a search field over the accounts;
+// `chosen` gets the user name picked. Searchable, as there may be thousands
+// `typed`: the first letters of the search, typed on the account box
+void OpenAccountPicker(HWND anchor, const std::string& current, std::function<void(const std::string&)> chosen, const std::wstring& typed = L"");
+bool AccountPickerShown();
 
 // ---- Client (client.cpp) ----
 

@@ -288,8 +288,6 @@ public:
             ClientSettings(group);
         } else if (custom == "extensions") {
             Extensions(group);
-        } else if (custom == "accounts") {
-            Accounts(group);
         } else if (custom == "quirks") {
             Quirks(group);
         } else if (custom == "script") {
@@ -324,24 +322,21 @@ private:
         group.build = [this](Group& g) {
             const json& overview = TheState().overview;
             const json settings = overview.is_object() ? overview.value("clientSettings", json::array()) : json::array();
-            const json accounts = overview.is_object() ? overview.value("accounts", json::array()) : json::array();
             for (const json& part : settings) {
                 // a group that only comes with the restart says so, dimmed
                 bool comes = part.value("pending", json(false)) == json(true);
-                std::vector<HWND> pick;
-                if (JsonString(part, "id") == "account" && accounts.size() > 1) {
-                    pick.push_back(AccountPicker(accounts, JsonString(overview, "account")));
-                }
-                // each part on a card of its own under its heading; the Account heading has the picker
-                view_.AddRow(g, RowKind::Category, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", pick);
+                // each part on a card of its own under its heading
+                view_.AddRow(g, RowKind::Category, JsonText(part, "title"), comes ? gen::words::AfterRestartGroup : L"", {});
                 for (const json& row : part.value("rows", json::array())) {
                     std::wstring value = JsonText(row, "value");
                     HWND text = Value(value);
                     view_.SetWidth(text, 280);
-                    // a remark (the Login row) is no value to paste: no Copy
+                    // a remark (the Login row) is no value to paste: no Copy; it may link to the section it is about
                     bool note = row.value("note", false);
                     std::vector<HWND> controls = {text};
-                    if (!note) {
+                    if (JsonString(row, "link") == "accounts") {
+                        controls.push_back(Button(gen::words::ShowAccounts, [] { OpenSection(gen::Section::Accounts); }, look::ButtonKind::Link));
+                    } else if (!note) {
                         controls.push_back(Button(gen::words::Copy, [value] { CopyToClipboard(MainWindow(), value); }));
                     }
                     // what the server listens on now; the value after the restart as a dim second line
@@ -354,34 +349,6 @@ private:
                 }
             }
         };
-    }
-
-    // the Account group's picker: whose user name and password show, and go into Copy all
-    HWND AccountPicker(const json& accounts, const std::string& shown) {
-        std::vector<std::string> users;
-        for (const json& user : accounts) {
-            users.push_back(user.is_string() ? user.get<std::string>() : std::string());
-        }
-        auto picker = std::make_shared<HWND>(nullptr);
-        HWND choice = ui::Choice(view_.hwnd(), view_.Handle([users, picker](int code) {
-            if (code != CBN_SELCHANGE) {
-                return;
-            }
-            auto index = SendMessageW(*picker, CB_GETCURSEL, 0, 0);
-            if (index >= 0 && static_cast<size_t>(index) < users.size()) {
-                SetOverviewAccount(users[static_cast<size_t>(index)]);
-            }
-        }));
-        for (size_t i = 0; i < users.size(); i++) {
-            SendMessageW(choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Widen(users[i]).c_str()));
-            if (users[i] == shown) {
-                SendMessageW(choice, CB_SETCURSEL, i, 0);
-            }
-        }
-        *picker = choice;
-        SetWindowTextW(choice, L"Account");
-        view_.SetWidth(choice, kFieldWidth);
-        return choice;
     }
 
     // ---- Extensions ----
@@ -574,93 +541,12 @@ private:
     HWND presets_ = nullptr;
     HWND searchField_ = nullptr;
 
-    // ---- Accounts ----
-
-    void Accounts(Group& group) {
-        group.accessory.push_back(Button(gen::words::Add, [this] { EditAccount(-1); }));
-        view_.Ask("accounts", json::object(), [this](const json& result) { view_.cache["accounts"] = result; });
-        List(
-            group, [this] { return Items("users").dump() + view_.cache.value("accounts", json()).dump() + TheState().config.value("users", json()).dump(); },
-            L"No test accounts. Add one, clients need it to log in.",
-            [this](Group& g) {
-                json users = Items("users");
-                const json counts = view_.cache.value("accounts", json::array());
-                for (size_t i = 0; i < users.size(); i++) {
-                    std::wstring name = JsonText(users[i], "username");
-                    std::wstring detail = L"Password " + JsonText(users[i], "password");
-                    for (const json& account : counts) {
-                        if (JsonText(account, "user") == name) {
-                            detail += kDot + Plural(account.value("messages", 0LL), L"message") + kDot + Plural(account.value("sessions", 0LL), L"session");
-                        }
-                    }
-                    int index = static_cast<int>(i);
-                    HWND edit = Button(gen::words::Edit, [this, index] { EditAccount(index); });
-                    HWND remove = Button(gen::words::Remove, [this, index] { RemoveItem("users", index); });
-                    EnableWindow(remove, users.size() > 1);
-                    if (i == 0) {
-                        detail += kDot + std::wstring(gen::words::DefaultAccount);
-                    }
-                    // an account only the unsaved settings have comes with the restart
-                    if (!SavedAccount(name)) {
-                        detail += kDot + std::wstring(L"after the restart");
-                    }
-                    Item(g, name, detail, {edit, remove});
-                }
-            });
-    }
-
-    // whether an account is in the saved settings (the server has it), not only in the draft
-    static bool SavedAccount(const std::wstring& name) {
-        const json* saved = JsonAt(TheState().config, "users");
-        if (!saved || !saved->is_array()) {
-            return false;
-        }
-        return std::any_of(saved->begin(), saved->end(), [&](const json& user) { return JsonText(user, "username") == name; });
-    }
-
     void RemoveItem(const std::string& key, int index) {
         json items = Items(key);
         if (index >= 0 && static_cast<size_t>(index) < items.size()) {
             items.erase(items.begin() + index);
             EditSetting(key, items);
         }
-    }
-
-    void EditAccount(int index) {
-        json users = Items("users");
-        json values = index >= 0 ? users[static_cast<size_t>(index)] : json::object();
-        bool ok = EditDialog(
-            MainWindow(), index < 0 ? L"Add test account" : L"Edit test account", {{L"User name", "username", {}}, {L"Password", "password", {}}}, values,
-            [users, index](const json& v) -> std::wstring {
-                std::wstring name = JsonText(v, "username");
-                if (name.empty()) {
-                    return gen::words::UserNameMissing;
-                }
-                if (name.find_first_of(L" \t") != std::wstring::npos) {
-                    return gen::words::UserNameSpaces;
-                }
-                for (size_t i = 0; i < users.size(); i++) {
-                    if (static_cast<int>(i) != index && JsonText(users[i], "username") == name) {
-                        return Words(gen::words::AccountExists, {{L"{name}", name}});
-                    }
-                }
-                if (JsonText(v, "password").empty()) {
-                    return gen::words::PasswordMissing;
-                }
-                return L"";
-            },
-            // the primary button says what it does: Add a new account, OK for changes
-            index < 0 ? L"Add" : L"OK");
-        if (!ok) {
-            return;
-        }
-        json user = {{"username", values.value("username", "")}, {"password", values.value("password", "")}};
-        if (index >= 0) {
-            users[static_cast<size_t>(index)] = user;
-        } else {
-            users.push_back(user);
-        }
-        EditSetting("users", users);
     }
 
     // ---- Faults ----

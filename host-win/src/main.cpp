@@ -195,21 +195,14 @@ void RefreshOverview() {
         return;
     }
     std::string fingerprint = g_state.draft.dump() + g_state.config.dump() + std::to_string(static_cast<int>(g_state.server)) + Narrow(g_state.detail) +
-                              Narrow(g_state.restUrl) + "|" + g_state.overviewAccount;
+                              Narrow(g_state.restUrl);
     if (fingerprint == g_overviewFor) {
         return;
     }
     g_overviewFor = fingerprint;
     g_overviewRequests.Run([](std::function<void()> done) {
         json params = g_state.Changed() ? json{{"config", g_state.draft}} : json::object();
-        if (!g_state.overviewAccount.empty()) {
-            params["account"] = g_state.overviewAccount;
-        }
         TheSidecar().Call("overview", params, [done](const json& result, const std::string& error) {
-            // the account picked went away: the first one again
-            if (error.empty() && !g_state.overviewAccount.empty() && JsonString(result, "account") != g_state.overviewAccount) {
-                g_state.overviewAccount.clear();
-            }
             if (error.empty() && result != g_state.overview) {
                 g_state.overview = result;
                 g_state.overviewVersion++;
@@ -285,6 +278,8 @@ void OnSidecarEvent(const std::string& name, const json& data) {
         ClientEvent(data);
     } else if (name == "store") {
         MessagesStoreEvent(data);
+    } else if (name == "accounts" || name == "accountCounters") {
+        AccountsEvent(name, data);
     } else if (name == "log" && JsonString(data, "level") == "error") {
         OutputDebugStringW((L"sidecar: " + JsonText(data, "message") + L"\n").c_str());
     }
@@ -294,7 +289,13 @@ void Hello() {
     TheSidecar().Call("hello", json::object(), [](const json& result, const std::string& error) {
         if (error.empty() && result.is_object()) {
             g_state.version = JsonString(result, "version");
+            // the accounts are no setting of the restart: they change at once (the Accounts section), so they stay out of
+            // what the restart bar compares and what Start sends (the sidecar keeps them)
             g_state.config = result.value("config", json::object());
+            if (g_state.config.is_object()) {
+                g_state.config.erase("users");
+                g_state.config.erase("defaultAccount");
+            }
             g_state.draft = g_state.config;
             g_state.defaults = result.value("defaults", json::object());
             g_state.quirks = result.value("quirks", json::array());
@@ -497,6 +498,16 @@ void Run(gen::Command command) {
             ShowSectionOnce(gen::Section::Messages);
             MessagesShow(command == gen::Command::ShowSource);
             break;
+        case gen::Command::AddAccounts:
+        case gen::Command::ImportUsers:
+        case gen::Command::ExportUsers:
+        case gen::Command::CopyCredentials:
+        case gen::Command::MakeDefault:
+        case gen::Command::RemoveAccounts:
+            // the Accounts table's commands act on its selection
+            ShowSectionOnce(gen::Section::Accounts);
+            AccountsCommand(command);
+            break;
         case gen::Command::CheckUpdates:
             CheckForUpdates(g_main);
             break;
@@ -666,7 +677,10 @@ HACCEL BuildKeys() {
         add(gen::kSections[i].key, kSectionBase + static_cast<int>(i));
     }
     for (const gen::CommandInfo& info : gen::kCommands) {
-        add(info.key, CommandId(info.id));
+        // a command without a menu has its key in its view (Delete in the Accounts table), so text fields keep it
+        if (info.menu != gen::Menu::None) {
+            add(info.key, CommandId(info.id));
+        }
     }
     keys.push_back({FVIRTKEY, VK_F6, IDM_NEXT_PANE});
     keys.push_back({FVIRTKEY | FSHIFT, VK_F6, IDM_NEXT_PANE});
@@ -770,7 +784,7 @@ void OnDpiChanged(HWND hwnd, UINT dpi, const RECT& suggested) {
 
 LRESULT CALLBACK MainProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     // the folders' flyout has the keyboard: the window it belongs to still looks active
-    if (message == WM_NCACTIVATE && !wParam && MessagesFlyoutShown()) {
+    if (message == WM_NCACTIVATE && !wParam && (MessagesFlyoutShown() || AccountPickerShown())) {
         return DefWindowProcW(hwnd, message, TRUE, lParam);
     }
     if (message == g_taskbarCreated && g_taskbarCreated) {
@@ -959,9 +973,16 @@ void DiscardChanges() {
     StateChanged();
 }
 
-void SetOverviewAccount(const std::string& user) {
-    g_state.overviewAccount = user;
-    RefreshOverview();
+const gen::CommandInfo& CommandInfoOf(gen::Command command) {
+    return Info(command);
+}
+
+std::wstring MenuItemWords(const std::wstring& label, std::wstring& used, const char* key) {
+    return AccessKey(label, used, L"", key);
+}
+
+void OpenSection(gen::Section section) {
+    ShowSectionOnce(section);
 }
 
 void RunCommand(gen::Command command) {
