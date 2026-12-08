@@ -13,6 +13,7 @@ const wchar_t* kEditorClass = L"ImapKitDesktopEditor";
 constexpr int kFirstField = 100;
 constexpr int kError = 50;
 constexpr int kPreview = 51;
+constexpr int kHeading = 52;
 // sizes at 96 DPI
 // the width of the form at 96 DPI, given by EditDialog
 int g_width = 420;
@@ -30,6 +31,9 @@ struct Editor {
     std::vector<HWND> controls;
     HWND error = nullptr;
     HWND note = nullptr;
+    // a question's heading over its words (ConfirmDialog), in the heading font
+    HWND heading = nullptr;
+    HFONT headingFont = nullptr;
     // a label over each control (none for a check box or without words), a quiet line under it (or none)
     std::vector<HWND> labels;
     std::vector<HWND> notes;
@@ -74,8 +78,13 @@ struct Editor {
     // the window's height for its fields and, when there is one, the reason under them
     int Layout(HWND window) {
         int width = Px(g_width) - 2 * Px(kPadding);
-        // the caption names the form, no heading repeats it
+        // the caption names the form; a question repeats itself as the heading of its words, as ContentDialog's title
         int y = Px(kPadding);
+        if (heading) {
+            int headingHeight = look::TextHeight(heading, headingFont, GetWindowString(heading), width);
+            MoveWindow(heading, Px(kPadding), y, width, headingHeight, FALSE);
+            y += headingHeight + Px(12);
+        }
         if (note) {
             int noteHeight = look::TextHeight(note, font, GetWindowString(note), width);
             MoveWindow(note, Px(kPadding), y, width, noteHeight, FALSE);
@@ -319,13 +328,18 @@ bool RunEditor(HWND owner, const std::wstring& title, const std::vector<EditorFi
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, title.c_str(), style, 0, 0, editor.Px(g_width), editor.Px(200), root,
-                                  nullptr, instance, nullptr);
+    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, cancelDefault ? gen::words::AppName : title.c_str(), style, 0, 0,
+                                  editor.Px(g_width), editor.Px(200), root, nullptr, instance, nullptr);
     SetWindowLongPtrW(dialog, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&editor));
     auto make = [&](HWND control, HFONT font) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         return control;
     };
+    if (cancelDefault) {
+        // 20 pixels semibold (15 points)
+        editor.headingFont = look::MakeFont(15, FW_SEMIBOLD, editor.dpi);
+        editor.heading = make(ui::Label(dialog, title, kHeading, SS_LEFT), editor.headingFont);
+    }
     if (!note.empty()) {
         editor.note = make(ui::Label(dialog, note, 0, SS_LEFT), labelFont);
     }
@@ -405,7 +419,7 @@ bool RunEditor(HWND owner, const std::wstring& title, const std::vector<EditorFi
     SetWindowLongPtrW(dialog, GWLP_USERDATA, 0);
     DestroyWindow(dialog);
     SetActiveWindow(root);
-    for (HFONT font : {editor.font, labelFont}) {
+    for (HFONT font : {editor.font, labelFont, editor.headingFont}) {
         DeleteObject(font);
     }
     return editor.accepted;

@@ -345,6 +345,8 @@ void OpenAccountPicker(HWND anchor, const std::string& current, std::function<vo
                                    WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 0, 0,
                                    picker->window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_ACC_PICKER_LIST)), instance, nullptr);
     AccessibleName(picker->list, L"Accounts");
+    // its scroll bar in the look (dark in dark)
+    look::ThemeScrollHost(picker->list);
     SetWindowSubclass(picker->list, ListMouse, 0, 0);
     for (HWND control : {picker->field, picker->list}) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(picker->font), FALSE);

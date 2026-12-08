@@ -937,9 +937,11 @@ bool ShowsFocus(HWND window) {
 }
 
 void ThemeList(HWND list) {
-    // the items view's dark theme (and its header's) in dark, Explorer's in light; the rows on the card
-    SetWindowTheme(list, g_dark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
+    // Explorer's theme, dark in dark: its scroll bars too (the items view's dark theme leaves them light); the header
+    // in the items view's dark theme; the rows on the card
+    ThemeScrollHost(list);
     if (HWND header = ListView_GetHeader(list)) {
+        AllowDark(header);
         SetWindowTheme(header, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
     }
     COLORREF back = Color(Role::Card);
