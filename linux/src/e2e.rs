@@ -20,6 +20,7 @@ use webkit::prelude::*;
 use crate::app::App;
 use crate::generated::{Command, SECTIONS, Section, words};
 use crate::state::{Appearance, ServerState};
+use crate::widgets::descendants;
 use crate::window::SectionView;
 
 thread_local! {
@@ -1764,20 +1765,6 @@ fn imap_login(port: u16, user: &str, password: &str) -> bool {
         }
     }
     answer.contains("a OK")
-}
-
-/// Every widget of type `T` in `root`, itself included
-fn descendants<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
-    let mut found = Vec::new();
-    if let Some(widget) = root.downcast_ref::<T>() {
-        found.push(widget.clone());
-    }
-    let mut child = root.first_child();
-    while let Some(widget) = child {
-        found.extend(descendants::<T>(&widget));
-        child = widget.next_sibling();
-    }
-    found
 }
 
 /// The window drawn into a texture: GTK's drawing of it in its next paint, then the popovers open on it (they are

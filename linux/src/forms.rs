@@ -8,8 +8,26 @@ use crate::generated::words;
 /// The values of an editor dialog by their keys
 pub type Values = Map<String, Value>;
 
-fn text<'a>(values: &'a Values, key: &str) -> &'a str {
-    values.get(key).and_then(Value::as_str).unwrap_or("")
+/// Values by their keys: an editor dialog's, or an object the sidecar answered with
+pub trait Fields {
+    fn field(&self, key: &str) -> Option<&Value>;
+}
+
+impl Fields for Values {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+impl Fields for Value {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+/// The string at `key`, empty when there is none
+pub fn text<'a>(values: &'a impl Fields, key: &str) -> &'a str {
+    values.field(key).and_then(Value::as_str).unwrap_or("")
 }
 
 /// What is wrong with an account's name while it is typed: None when it will do, Some(None) for an empty name (the

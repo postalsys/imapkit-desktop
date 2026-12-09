@@ -21,6 +21,7 @@ mod state;
 mod structure;
 mod structure_view;
 mod web;
+mod widgets;
 mod window;
 
 // the sections, commands and words of shell/ui.toml (scripts/gen-shells.mjs)
