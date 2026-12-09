@@ -89,7 +89,7 @@ public final class AppState {
     /// The answer of `hello`
     func hello(_ hello: [String: Any]) {
         version = hello["version"] as? String ?? ""
-        config = hello["config"] as? [String: Any] ?? [:]
+        config = (hello["config"] as? [String: Any] ?? [:]).filter { !Self.liveKeys.contains($0.key) }
         draft = config
         defaults = hello["defaults"] as? [String: Any] ?? [:]
         quirks = hello["quirks"] as? [[String: Any]] ?? []
@@ -104,6 +104,11 @@ public final class AppState {
         server = ServerState(status["state"] as? String)
         notify()
     }
+
+    /// The settings that apply at once and never wait for a restart: the accounts (the Accounts section changes them
+    /// through the sidecar, which saves them), left out of the settings here so the restart bar never compares them
+    /// and `start` never gets a copy that went stale
+    static let liveKeys: Set<String> = ["users", "defaultAccount"]
 
     /// Whether the draft differs from the saved settings
     public var changed: Bool { !NSDictionary(dictionary: draft).isEqual(to: config) }

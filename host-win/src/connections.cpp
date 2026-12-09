@@ -124,18 +124,11 @@ constexpr int kStatsEvery = 2000;
 
 // the list's header draws its words in the text's color: its dark theme draws them black
 LRESULT CALLBACK ListProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
-    if (message == WM_NOTIFY) {
-        auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
-        if (draw->hdr.hwndFrom == ListView_GetHeader(hwnd) && draw->hdr.code == NM_CUSTOMDRAW) {
-            if (draw->dwDrawStage == CDDS_PREPAINT) {
-                return CDRF_NOTIFYITEMDRAW;
-            }
-            if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
-                SetTextColor(draw->hdc, look::Color(look::Role::Text));
-                return CDRF_DODEFAULT;
-            }
-        }
-    } else if (message == WM_NCDESTROY) {
+    LRESULT result = 0;
+    if (message == WM_NOTIFY && look::HeaderInk(hwnd, lParam, result)) {
+        return result;
+    }
+    if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(hwnd, ListProc, 0);
     }
     return DefSubclassProc(hwnd, message, wParam, lParam);
@@ -357,16 +350,8 @@ struct ConnectionsView::Impl {
         box.right = client.right;
         bool selected = ListView_GetItemState(list, index, LVIS_SELECTED) != 0;
         bool hot = (draw->nmcd.uItemState & CDIS_HOT) != 0;
-        bool dark = look::Dark();
         look::Canvas canvas(draw->nmcd.hdc, box, false, look::Color(look::Role::Card));
-        RECT pill = {box.left + Px(4), box.top + Px(1), box.right - Px(4), box.bottom - Px(1)};
-        if (selected) {
-            canvas.Fill(pill, look::fill::Selected(dark), Px(4));
-            RECT mark = {pill.left, pill.top + Px(5), pill.left + Px(3), pill.bottom - Px(5)};
-            canvas.Fill(mark, look::Argb(255, look::Color(look::Role::Accent)), Px(2));
-        } else if (hot) {
-            canvas.Fill(pill, look::fill::Hot(dark), Px(4));
-        }
+        look::ListRowBack(canvas, box, selected, hot, fonts.dpi);
         COLORREF ink = look::Color(closed ? look::Role::GrayText : look::Role::Text);
         int columns = Header_GetItemCount(ListView_GetHeader(list));
         for (int column = 0; column < columns; column++) {
@@ -509,7 +494,7 @@ ConnectionsView::ConnectionsView(HWND parent, const Fonts& fonts) : impl_(std::m
     SendMessageW(v.scope, CB_SETCURSEL, 1, 0);
     AccessibleName(v.scope, L"Sessions to show in the log");
     v.filter = ui::Field(parent, kFilter);
-    ui::Placeholder(v.filter, L"Filter the log");
+    ui::SearchField(v.filter, L"Filter the log");
     v.logButtons = {ui::Button(parent, gen::words::Copy, kCopy), ui::Button(parent, L"Copy data only", kCopyData), ui::Button(parent, L"Save\u2026", kSave),
                     ui::Button(parent, L"Clear", kClear)};
     v.log = CreateWindowExW(0, MSFTEDIT_CLASS, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_NOHIDESEL, 0, 0, 0, 0,

@@ -30,6 +30,7 @@ import { mailboxStructure, sourceStructure } from './structure.js';
 import { messagePart } from './part-content.js';
 import { sampleMessages } from './samples.js';
 import { APPEARANCES, READING_PANES, DEFAULT_CONFIG, DEFAULT_PREFERENCES, defaultStorage } from './defaults.js';
+import { accountsSection, ACCOUNT_ACTIONS } from './account-methods.js';
 
 const require = createRequire(import.meta.url);
 // kept in step with the version of the app (package.json at the root of the repository)
@@ -87,6 +88,12 @@ function writeJson(file, value) {
 
 const outbox = new Outbox(readJson(outboxFile, []));
 const server = new MailServer(Object.assign({}, DEFAULT_CONFIG, readJson(configFile, {})), readJson(storageFile, null) || defaultStorage(), outbox);
+// the Accounts section; an account change saves the settings, and the mailboxes when it renamed or removed some
+const accounts = accountsSection(server, {
+    saveConfig: () => writeJson(configFile, server.config),
+    saveStorage: () => saveSoon(),
+    send: message => send(message)
+});
 // the connection of the Client page
 const rawClient = new RawClient(
     data => send({ event: 'client', data }),
@@ -189,6 +196,7 @@ async function replaceStorage(storage, account) {
         await server.start(server.config);
     }
     send({ event: 'store', data: { type: 'reset', path: null } });
+    accounts.changed();
     return server.status();
 }
 
@@ -293,6 +301,17 @@ const PREFERENCE_CHECKS = {
 
 let preferences = Object.assign({}, DEFAULT_PREFERENCES, readJson(preferencesFile, {}));
 
+/**
+ * Settings the shell sends with the defaults under them. Account changes apply at once (see account-methods.js), so
+ * settings without `users` keep the current accounts and the default account
+ *
+ * @param {Object} config Settings from a shell
+ * @return {Object} settings
+ */
+function fullConfig(config) {
+    return Object.assign({}, DEFAULT_CONFIG, { users: server.config.users, defaultAccount: server.config.defaultAccount }, config);
+}
+
 const methods = {
     hello: () => ({
         version: VERSION,
@@ -314,14 +333,13 @@ const methods = {
 
     // with `config`, the overview of settings the shell has not applied yet
     overview: params =>
-        overview(params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config, server.status(), {
+        overview(params.config ? fullConfig(params.config) : server.config, server.status(), {
             pending: !!params.config,
-            applied: server.config,
-            account: params.account
+            applied: server.config
         }),
 
     start: async params => {
-        const config = params.config ? Object.assign({}, DEFAULT_CONFIG, params.config) : server.config;
+        const config = params.config ? fullConfig(params.config) : server.config;
         // saved also when the start fails (a port in use), the settings are what the user entered
         writeJson(configFile, config);
         return server.start(config);
@@ -578,7 +596,10 @@ const methods = {
 
     clientSend: params => rawClient.send(params),
 
-    clientDisconnect: () => rawClient.disconnect()
+    clientDisconnect: () => rawClient.disconnect(),
+
+    // the Accounts section: changes apply to the running server at once and are saved, see account-methods.js
+    ...accounts.methods
 };
 
 /**
@@ -638,7 +659,8 @@ const ACTIONS = {
         'Queued the outcome of the next OAuth sign-in: ' + (typeof params.decision === 'string' ? params.decision : 'error ' + params.decision.error),
     oauthClearQueue: () => 'Cleared the queued OAuth sign-in outcomes',
     oauthExpire: (params, result) => 'Let ' + result.expired + ' OAuth access token' + (result.expired === 1 ? '' : 's') + ' expire',
-    oauthRevoke: (params, result) => 'Revoked ' + result.revoked + ' OAuth token' + (result.revoked === 1 ? '' : 's')
+    oauthRevoke: (params, result) => 'Revoked ' + result.revoked + ' OAuth token' + (result.revoked === 1 ? '' : 's'),
+    ...ACCOUNT_ACTIONS
 };
 
 async function handle(line) {

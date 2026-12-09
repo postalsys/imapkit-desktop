@@ -4,7 +4,6 @@
 //! tokens, and the REST API's address and reference.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -13,13 +12,13 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::forms::{self, Values};
-use crate::generated::{PAGES, SectionInfo, words};
+use crate::generated::{PAGES, Section, SectionInfo, words};
 use crate::rows::SettingRow;
-use crate::state::{ServerState, value_at};
+use crate::state::ServerState;
 use crate::window::SectionView;
 
 /// A button in a group's heading or a row
-fn button(label: &str) -> gtk::Button {
+pub(crate) fn button(label: &str) -> gtk::Button {
     gtk::Button::builder().label(label).valign(gtk::Align::Center).build()
 }
 
@@ -46,15 +45,6 @@ fn item_row(title: &str, subtitle: &str, suffixes: &[gtk::Widget]) -> adw::Actio
         row.add_suffix(suffix);
     }
     row
-}
-
-/// Items joined with dots, a line breaking only between them, so no item leaves a word alone on a line
-fn whole_items(items: &[String]) -> String {
-    items
-        .iter()
-        .map(|item| item.replace(' ', "\u{a0}"))
-        .collect::<Vec<_>>()
-        .join("  \u{b7}  ")
 }
 
 /// The row of an empty list, saying what the list is for
@@ -108,15 +98,6 @@ fn own_heading(form: &adw::PreferencesGroup, buttons: &[&gtk::Widget], rows: &gt
     crate::a11y::name(rows, title.as_str());
     column.append(rows);
     column
-}
-
-/// "after the restart", the words of a pending group in the middle of a line
-fn after_the_restart() -> String {
-    let mut words = words::AFTER_RESTART_GROUP.chars();
-    words
-        .next()
-        .map(|first| first.to_lowercase().chain(words).collect())
-        .unwrap_or_default()
 }
 
 /// Opens a link in the browser
@@ -202,6 +183,42 @@ pub enum Field {
     Choice(&'static str, &'static str, Vec<(String, String)>),
 }
 
+/// The frame of a dialog: Cancel (which closes it) and the accept button over the content; the accept button is the
+/// default one, named "accept" (the UI test finds it)
+pub fn dialog_frame(
+    title: &str,
+    accept: &str,
+    content: &impl IsA<gtk::Widget>,
+    width: i32,
+) -> (adw::Dialog, gtk::Button) {
+    let cancel = gtk::Button::with_label(words::CANCEL);
+    let accept_button = gtk::Button::builder()
+        .label(accept)
+        .css_classes(["suggested-action"])
+        .build();
+    accept_button.set_widget_name("accept");
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    header.pack_start(&cancel);
+    header.pack_end(&accept_button);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(content));
+    let dialog = adw::Dialog::builder()
+        .title(title)
+        .content_width(width)
+        .child(&view)
+        .default_widget(&accept_button)
+        .build();
+    let closing = dialog.clone();
+    cancel.connect_clicked(move |_| {
+        closing.close();
+    });
+    (dialog, accept_button)
+}
+
 /// An editor dialog of a list's item: its fields over the item's values, Cancel and the accept button. `ready` keeps
 /// the accept button disabled while the values can not do yet; accepting checks them and keeps the dialog open with
 /// the reason when they do not do
@@ -271,34 +288,10 @@ pub fn edit_dialog(
     content.append(&group);
     content.append(&error);
 
-    let cancel = gtk::Button::with_label(words::CANCEL);
-    let accept_button = gtk::Button::builder()
-        .label(accept)
-        .css_classes(["suggested-action"])
-        .build();
-    accept_button.set_widget_name("accept");
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .show_end_title_buttons(false)
-        .build();
-    header.pack_start(&cancel);
-    header.pack_end(&accept_button);
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&header);
-    view.set_content(Some(&content));
-    let dialog = adw::Dialog::builder()
-        .title(title)
-        .content_width(440)
-        .child(&view)
-        .default_widget(&accept_button)
-        .build();
+    let (dialog, accept_button) = dialog_frame(title, accept, &content, 440);
     if let Some(first) = first {
         dialog.set_focus(Some(&first));
     }
-    let closing = dialog.clone();
-    cancel.connect_clicked(move |_| {
-        closing.close();
-    });
     let readers = Rc::new(readers);
     let read_all = {
         let readers = readers.clone();
@@ -362,7 +355,6 @@ pub struct SectionContent {
     /// the catalog of the extensions, with the selection it describes
     extensions: RefCell<Option<(Value, Value)>>,
     extensions_asked: RefCell<Option<Value>>,
-    accounts: RefCell<HashMap<String, Value>>,
     oauth: RefCell<Option<Value>>,
     /// set while a refresh runs, so the switches it sets do not write back
     updating: Cell<bool>,
@@ -389,7 +381,6 @@ impl SectionContent {
             refreshers: RefCell::default(),
             extensions: RefCell::default(),
             extensions_asked: RefCell::default(),
-            accounts: RefCell::default(),
             oauth: RefCell::default(),
             updating: Cell::new(false),
         });
@@ -449,7 +440,8 @@ impl SectionContent {
         match custom {
             "client_settings" => self.client_settings_group(form),
             "extensions" => self.extensions_group(form),
-            "accounts" => self.accounts_group(form),
+            // the Accounts section is a view of its own (accounts.rs)
+            "accounts" => {}
             "quirks" => self.quirks_group(form),
             "script" => self.script_group(form),
             "rejected_recipients" => self.rejected_group(form),
@@ -506,16 +498,8 @@ impl SectionContent {
             let Some(app) = content.app() else { return };
             let overview = app.overview.borrow().clone().unwrap_or(Value::Null);
             let groups = overview.get("clientSettings").cloned().unwrap_or(Value::Null);
-            let accounts: Vec<String> = overview
-                .get("accounts")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|name| name.as_str().map(str::to_string))
-                .collect();
-            let account = overview.get("account").and_then(Value::as_str).map(str::to_string);
             let weak = content.app.clone();
-            parts.show(json!([groups.clone(), accounts.clone(), account.clone()]), "", || {
+            parts.show(groups.clone(), "", || {
                 // a group of rows for each part, under the section's group with its Copy all
                 let column = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
@@ -523,12 +507,7 @@ impl SectionContent {
                     .margin_top(6)
                     .build();
                 for group in groups.as_array().into_iter().flatten() {
-                    let part = client_settings_part(group, &weak);
-                    // with several test accounts, whose user name and password show
-                    if group.get("id").and_then(Value::as_str) == Some("account") && accounts.len() > 1 {
-                        part.set_header_suffix(Some(&account_picker(&accounts, account.as_deref(), &weak)));
-                    }
-                    column.append(&part);
+                    column.append(&client_settings_part(group, &weak));
                 }
                 vec![column.upcast()]
             });
@@ -628,129 +607,6 @@ impl SectionContent {
             }
             content.updating.set(false);
         });
-    }
-
-    // Accounts
-
-    fn accounts_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
-        let add = button(words::ADD);
-        add.set_widget_name("add-account");
-        Self::header(form, &[add.upcast_ref()]);
-        self.connect(&add, |content, app| content.edit_account(app, None));
-        if let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) {
-            let weak = Rc::downgrade(self);
-            sidecar.send("accounts", json!({}), move |reply| {
-                let (Some(content), Ok(Value::Array(list))) = (weak.upgrade(), reply) else {
-                    return;
-                };
-                content.accounts.replace(
-                    list.into_iter()
-                        .filter_map(|account| Some((account.get("user")?.as_str()?.to_string(), account)))
-                        .collect(),
-                );
-                content.refresh();
-            });
-        }
-        let list = ListGroup::new(form);
-        let weak = Rc::downgrade(self);
-        self.on_refresh(move |content| {
-            let Some(app) = content.app() else { return };
-            let users = app.state.borrow().items("users");
-            // the accounts the server runs with; one only the unsaved settings have comes with the restart
-            let saved: Vec<String> = value_at(&app.state.borrow().config, "users")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|user| user.get("username").and_then(Value::as_str).map(str::to_string))
-                .collect();
-            let counts = json!(content.accounts.borrow().clone());
-            list.show(
-                json!([users.clone(), counts, saved.clone()]),
-                "No test accounts. Add one, clients need it to log in.",
-                || {
-                    users
-                        .iter()
-                        .enumerate()
-                        .map(|(index, user)| {
-                            let name = user.get("username").and_then(Value::as_str).unwrap_or("").to_string();
-                            let mut items = vec![format!(
-                                "Password {}",
-                                user.get("password").and_then(Value::as_str).unwrap_or("")
-                            )];
-                            if let Some(account) = content.accounts.borrow().get(&name) {
-                                let count = |key: &str| account.get(key).and_then(Value::as_u64).unwrap_or(0);
-                                items.push(forms::plural(count("messages"), "message"));
-                                items.push(forms::plural(count("sessions"), "session"));
-                            }
-                            if index == 0 {
-                                items.push(words::DEFAULT_ACCOUNT.to_string());
-                            }
-                            if !saved.contains(&name) {
-                                items.push(after_the_restart());
-                            }
-                            let detail = whole_items(&items);
-                            let edit = icon_button("document-edit-symbolic", words::EDIT, &name);
-                            let remove = icon_button("user-trash-symbolic", words::REMOVE, &name);
-                            if users.len() < 2 {
-                                // why the last account can not go
-                                remove.set_sensitive(false);
-                                remove.set_tooltip_text(Some(words::LAST_ACCOUNT));
-                            }
-                            let weak_edit = weak.clone();
-                            edit.connect_clicked(move |_| {
-                                if let Some(content) = weak_edit.upgrade()
-                                    && let Some(app) = content.app()
-                                {
-                                    content.edit_account(&app, Some(index));
-                                }
-                            });
-                            let target = content.app.clone();
-                            remove.connect_clicked(move |_| {
-                                if let Some(app) = target.upgrade() {
-                                    remove_item(&app, "users", index);
-                                }
-                            });
-                            item_row(&name, &detail, &[edit.upcast(), remove.upcast()]).upcast()
-                        })
-                        .collect()
-                },
-            );
-        });
-    }
-
-    fn edit_account(&self, app: &Rc<App>, index: Option<usize>) {
-        let users = app.state.borrow().items("users");
-        let values = index
-            .and_then(|index| users.get(index))
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let weak = Rc::downgrade(app);
-        edit_dialog(
-            app,
-            if index.is_none() {
-                "Add test account"
-            } else {
-                "Edit test account"
-            },
-            if index.is_none() { "Add" } else { "Save" },
-            vec![
-                Field::Text("User name", "username"),
-                Field::Text("Password", "password"),
-            ],
-            values,
-            Some({
-                let users = users.clone();
-                Box::new(move |values: &Values| forms::check_account_name(&users, index, values))
-            }),
-            move |values| forms::check_account(&users, index, values),
-            move |values| {
-                if let Some(app) = weak.upgrade() {
-                    let user = json!({ "username": values["username"], "password": values["password"] });
-                    put_item(&app, "users", index, user);
-                }
-            },
-        );
     }
 
     // Faults
@@ -862,6 +718,7 @@ impl SectionContent {
 
     fn rejected_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let add = button(words::ADD);
+        add.set_widget_name("add-rejected");
         Self::header(form, &[add.upcast_ref()]);
         self.connect(&add, |_, app| edit_rejected(app, None));
         let list = ListGroup::new(form);
@@ -1012,6 +869,7 @@ impl SectionContent {
 
     fn oauth_clients_group(self: &Rc<Self>, form: &adw::PreferencesGroup) {
         let add = button(words::ADD);
+        add.set_widget_name("add-client");
         Self::header(form, &[add.upcast_ref()]);
         self.connect(&add, |content, app| content.edit_client(app, None));
         let list = ListGroup::new(form);
@@ -1072,7 +930,28 @@ impl SectionContent {
         });
     }
 
-    fn edit_client(&self, app: &Rc<App>, index: Option<usize>) {
+    /// The client form; its Sign-in choices come from the sidecar (oauthView), asked for first when the section
+    /// has not had them yet, so the row is never empty
+    fn edit_client(self: &Rc<Self>, app: &Rc<App>, index: Option<usize>) {
+        if self.oauth_value("consents").as_array().is_none_or(Vec::is_empty) {
+            let Some(sidecar) = app.sidecar().cloned() else { return };
+            let (weak, app) = (Rc::downgrade(self), Rc::downgrade(app));
+            sidecar.send("oauthView", json!({}), move |reply| {
+                let (Some(content), Some(app), Ok(view)) = (weak.upgrade(), app.upgrade(), reply) else {
+                    return;
+                };
+                let has_choices = view
+                    .get("consents")
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| !list.is_empty());
+                content.oauth.replace(Some(view));
+                content.refresh();
+                if has_choices {
+                    content.edit_client(&app, index);
+                }
+            });
+            return;
+        }
         let clients = app.state.borrow().items("oauth.clients");
         let consents: Vec<(String, String)> = self
             .oauth_value("consents")
@@ -1093,7 +972,11 @@ impl SectionContent {
         edit_dialog(
             app,
             if index.is_none() { "Add client" } else { "Edit client" },
-            if index.is_none() { "Add" } else { "Save" },
+            if index.is_none() {
+                words::ADD_ITEM
+            } else {
+                words::SAVE_ITEM
+            },
             vec![
                 Field::Text("Client ID", "id"),
                 Field::Text("Name", "name"),
@@ -1101,7 +984,10 @@ impl SectionContent {
                 Field::Choice("Sign-in", "consent", consents),
             ],
             values,
-            None,
+            Some({
+                let clients = clients.clone();
+                Box::new(move |values: &Values| forms::client_ready(&clients, index, values))
+            }),
             move |values| forms::check_client(&clients, index, values),
             move |values| {
                 if let Some(app) = weak.upgrade() {
@@ -1255,34 +1141,9 @@ impl SectionView for SectionContent {
     }
 }
 
-/// The Overview's account picker: choosing one asks for the overview of that account; the app keeps the choice
-/// while it runs, and the sidecar falls back to the first account when it is gone
-fn account_picker(accounts: &[String], shown: Option<&str>, app: &Weak<App>) -> gtk::DropDown {
-    let names: Vec<&str> = accounts.iter().map(String::as_str).collect();
-    let picker = gtk::DropDown::builder()
-        .model(&gtk::StringList::new(&names))
-        .selected(
-            shown
-                .and_then(|name| names.iter().position(|other| *other == name))
-                .unwrap_or(0) as u32,
-        )
-        .valign(gtk::Align::Center)
-        .build();
-    picker.set_widget_name("overview-account");
-    crate::a11y::name(&picker, "Account");
-    let (app, accounts) = (app.clone(), accounts.to_vec());
-    picker.connect_selected_notify(move |picker| {
-        let (Some(app), Some(name)) = (app.upgrade(), accounts.get(picker.selected() as usize)) else {
-            return;
-        };
-        app.overview_account.replace(Some(name.clone()));
-        app.refresh_overview();
-    });
-    picker
-}
-
-/// A part of the email client settings (incoming, outgoing, account, OAuth): a row a value with Copy, the value after
-/// the restart under one that the restart changes, and a part that only comes with the restart said so
+/// A part of the email client settings (incoming, outgoing, OAuth): a row a value with Copy, the value after the
+/// restart under one that the restart changes, and a part that only comes with the restart said so. Login is a remark
+/// with Show accounts, which opens the Accounts section
 fn client_settings_part(group: &Value, app: &Weak<App>) -> adw::PreferencesGroup {
     let part = adw::PreferencesGroup::builder()
         .title(group.get("title").and_then(Value::as_str).unwrap_or(""))
@@ -1308,6 +1169,18 @@ fn client_settings_part(group: &Value, app: &Weak<App>) -> adw::PreferencesGroup
             .css_classes(["property"])
             .build();
         part.add(&line);
+        if row.get("link").and_then(Value::as_str) == Some("accounts") {
+            let show = button(words::SHOW_ACCOUNTS);
+            show.add_css_class("flat");
+            show.set_widget_name("show-accounts");
+            line.add_suffix(&show);
+            let app = app.clone();
+            show.connect_clicked(move |_| {
+                if let Some(app) = app.upgrade() {
+                    app.main().select(Section::Accounts);
+                }
+            });
+        }
         // a remark (Login) is no value to paste
         if row.get("note").and_then(Value::as_bool) == Some(true) {
             continue;
@@ -1368,14 +1241,18 @@ fn edit_rejected(app: &Rc<App>, index: Option<usize>) {
         } else {
             "Edit rejected recipient"
         },
-        if index.is_none() { "Add" } else { "Save" },
+        if index.is_none() {
+            words::ADD_ITEM
+        } else {
+            words::SAVE_ITEM
+        },
         vec![
             Field::Text("Address", "address"),
             Field::Text("Reply code", "code"),
             Field::Text("Reply text", "message"),
         ],
         values,
-        None,
+        Some(Box::new(forms::rejected_ready)),
         forms::check_rejected,
         move |values| {
             if let Some(app) = weak.upgrade() {

@@ -155,6 +155,12 @@ int TextWidth(HDC dc, HFONT font, const std::wstring& text);
 // when the look changes)
 void ThemeList(HWND list);
 // a list view's custom draw before and after its rows: no column lines down the card; true when handled
+// a list view's header draws its words in the text's color (its dark theme draws them black): the list's WM_NOTIFY
+// from its header, true when handled
+bool HeaderInk(HWND list, LPARAM lParam, LRESULT& result);
+// the back of a list view row as WinUI's lists: a tint under the mouse, the selection a subtle fill with 4 pixel
+// corners and an accent mark at its left (the Sessions and the Accounts tables)
+void ListRowBack(Canvas& canvas, const RECT& box, bool selected, bool hot, UINT dpi);
 bool ListCustomDraw(HWND list, NMLVCUSTOMDRAW* draw, LRESULT& result);
 // the height `text` takes in `font` in `window` when it wraps at `width`
 int TextHeight(HWND window, HFONT font, const std::wstring& text, int width);

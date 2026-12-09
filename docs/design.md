@@ -11,7 +11,7 @@ One main window: a sidebar on the left, the selected section on the right.
     - **Activity:** Connections (with the number of open sessions), Messages (with the number of unread messages in the Outbox)
     - **Tools:** Client
 - **A section** has its title at the top, a line under it that says what it is for, and its content. Settings sections are a column of groups, each a heading over rows; Connections, Messages and Client fill the whole area.
-- **Changed settings** that need a restart show a bar at the top of every section: "Restart the server to apply the changes. Connected clients are disconnected." with **Restart** and **Discard**. Settings that take effect right away (the OAuth outcome of the next sign-in, expiring tokens) say nothing.
+- **Changed settings** that need a restart show a bar at the top of every section: "Restart the server to apply the changes. Connected clients are disconnected." with **Restart** and **Discard**. Settings that take effect right away (accounts, the OAuth outcome of the next sign-in, expiring tokens) say nothing.
 - **Errors** of the server (a port in use) show as an error bar under the title of Overview and as the sidebar's state ("Could not start").
 - Keyboard: Ctrl (the Mac: Command) with 1, 2, 3 and 4 selects Overview, Connections, Messages and Client (as the four tabs of 0.5 did), Ctrl+R starts or restarts the server, Ctrl+. stops it, F6 moves between the sidebar and the section.
 
@@ -25,14 +25,18 @@ Lists (accounts, rejected recipients, OAuth clients, tokens, script rules) are a
 
 ### Overview
 
-- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; user name; password; the OAuth issuer and client ID when OAuth is on), and Copy All. Under it: "The certificate is self-signed for localhost, the email client has to accept it." This comes first: it is what people open the app for.
+- **Email client settings:** the values a client needs, each with its Copy button (incoming server, port and security; outgoing server, port and security; the OAuth issuer and client ID when OAuth is on), and Copy All, which leaves credentials out. The Login rows of IMAP and SMTP say "A test account" ("Any user name and password" when SMTP needs no login) with a **Show accounts** link to Accounts. Under it: "The certificate is self-signed for localhost, the email client has to accept it." This comes first: it is what people open the app for.
 - **Listening:** Listen on (This computer only, 127.0.0.1; All network interfaces, 0.0.0.0), IMAP port (STARTTLS), IMAPS port (SSL/TLS) with its switch, SMTP port with its switch.
 
 The state, where IMAP listens, and Start and Stop are in the sidebar, so Overview does not repeat them.
 
 ### Accounts
 
-The test accounts: one row each with the user name, the password (shown, these are test accounts), the number of messages and of logged in sessions. Add, Edit and Remove; at least one account is required. The first account receives incoming mail that names no account.
+The test accounts, from one to many thousands, in a table that creates only the visible rows (NSTableView on the Mac, GtkColumnView on Linux, an owner-data ListView on Windows). Columns: User name (the default account carries a Default badge), Password (shown, these are test accounts), Messages ("-" with the tooltip "Not opened yet" for an account whose mailboxes were not opened), Sessions. Every column sorts by its header, by user name at first, in natural order (user2 before user10).
+
+Above the table: a search field (filters by user name as you type), the count ("1,000 accounts", "12 of 1,000 accounts"), Add..., Remove (for the selected rows, disabled when it would remove the last account) and a More menu: Add several..., Import users file..., Export users file..., Copy credentials (of the selection, or of all), Make default (one row selected). A double click or Enter edits a row, Delete (the Mac: the delete key) removes the selection. Removing accounts with connected sessions asks first ("Remove 3 accounts? 2 connected sessions are disconnected."), without sessions it does not ask.
+
+Account changes apply at once, without the restart bar. The default account receives incoming mail that names no account; removing it makes the next one the default. The sidecar's `accountList`, the `accounts` and `accountCounters` events and the change methods are in docs/protocol.md, Accounts.
 
 ### Extensions
 

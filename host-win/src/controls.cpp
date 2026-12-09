@@ -21,7 +21,39 @@ const wchar_t* const kLead = L"ImapKitDesktopLead";
 // a field's placeholder, drawn by the field in the quiet text color (Windows' own cue is too faint in dark)
 struct Cue {
     std::wstring text;
+    // a search field (ui::SearchField): its clear button, its glyph drawn at the right
+    HWND clear = nullptr;
 };
+
+constexpr int kClearId = 1;
+
+look::ControlState StateOf(HWND control, bool pressed, bool focused);
+
+// a search field's clear button as WinUI's: a small x in the quiet color, a tint under the mouse
+void DrawClear(const DRAWITEMSTRUCT& item) {
+    UINT dpi = look::WindowDpi(item.hwndItem);
+    look::Canvas canvas(item.hDC, item.rcItem, false, look::Color(look::Role::Field));
+    look::ControlState state = StateOf(item.hwndItem, (item.itemState & ODS_SELECTED) != 0, false);
+    if (state.hot || state.pressed) {
+        canvas.Fill(item.rcItem, state.pressed ? look::fill::Selected(look::Dark()) : look::fill::Hot(look::Dark()), look::Scale(4, dpi));
+    }
+    const look::AlphaMask& mark = CachedIcon("dismiss", look::Scale(14, dpi));
+    canvas.Mask(mark, (item.rcItem.left + item.rcItem.right - mark.size) / 2, (item.rcItem.top + item.rcItem.bottom - mark.size) / 2,
+                look::Color(look::Role::GrayText));
+}
+// the room at a search field's right: the clear button (20) and the glyph (14) with their gaps
+constexpr int kSearchRoom = 42;
+
+// a search field's room for its clear button and glyph, the clear button there while it has words
+void PlaceSearchParts(HWND field, const Cue& cue) {
+    UINT dpi = look::WindowDpi(field);
+    SendMessageW(field, EM_SETMARGINS, EC_RIGHTMARGIN, MAKELPARAM(0, look::Scale(kSearchRoom, dpi)));
+    RECT client;
+    GetClientRect(field, &client);
+    int size = look::Scale(20, dpi);
+    MoveWindow(cue.clear, client.right - look::Scale(18, dpi) - size, (client.bottom - size) / 2, size, size, TRUE);
+    ShowWindow(cue.clear, GetWindowTextLengthW(field) > 0 ? SW_SHOWNA : SW_HIDE);
+}
 
 LRESULT CALLBACK FieldProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR data) {
     auto* cue = reinterpret_cast<Cue*>(data);
@@ -37,6 +69,20 @@ LRESULT CALLBACK FieldProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             return TRUE;
         case WM_PAINT: {
             LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+            if (cue->clear) {
+                // the search glyph at the right, in the quiet color
+                UINT dpi = look::WindowDpi(hwnd);
+                RECT client;
+                GetClientRect(hwnd, &client);
+                const look::AlphaMask& glyph = CachedIcon("search", look::Scale(16, dpi));
+                RECT spot = {client.right - glyph.size, (client.bottom - glyph.size) / 2, client.right, (client.bottom - glyph.size) / 2 + glyph.size};
+                HDC dc = GetDC(hwnd);
+                {
+                    look::Canvas canvas(dc, spot, false, look::Color(IsWindowEnabled(hwnd) ? look::Role::Field : look::Role::Layer));
+                    canvas.Mask(glyph, spot.left, spot.top, look::Color(look::Role::GrayText));
+                }
+                ReleaseDC(hwnd, dc);
+            }
             if (!cue->text.empty() && GetWindowTextLengthW(hwnd) == 0) {
                 HDC dc = GetDC(hwnd);
                 RECT box;
@@ -54,6 +100,50 @@ LRESULT CALLBACK FieldProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
         case WM_SETFOCUS:
         case WM_KILLFOCUS:
             InvalidateRect(hwnd, nullptr, TRUE);
+            break;
+        // a search field: its clear button's place and drawing, and what it does
+        case WM_SIZE:
+        case WM_SETFONT:
+            if (cue->clear) {
+                LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+                PlaceSearchParts(hwnd, *cue);
+                return result;
+            }
+            break;
+        case WM_SETTEXT:
+        case WM_CHAR:
+        case WM_KEYDOWN:
+        case WM_PASTE:
+        case WM_CUT:
+        case WM_CLEAR:
+        case WM_UNDO:
+        case EM_REPLACESEL:
+            if (cue->clear) {
+                LRESULT result = DefSubclassProc(hwnd, message, wParam, lParam);
+                ShowWindow(cue->clear, GetWindowTextLengthW(hwnd) > 0 ? SW_SHOWNA : SW_HIDE);
+                return result;
+            }
+            break;
+        case WM_DRAWITEM:
+            if (cue->clear && reinterpret_cast<DRAWITEMSTRUCT*>(lParam)->hwndItem == cue->clear) {
+                DrawClear(*reinterpret_cast<DRAWITEMSTRUCT*>(lParam));
+                return TRUE;
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (cue->clear && reinterpret_cast<HWND>(lParam) == cue->clear) {
+                SetBkColor(reinterpret_cast<HDC>(wParam), look::Color(look::Role::Field));
+                return reinterpret_cast<LRESULT>(look::Brush(look::Role::Field));
+            }
+            break;
+        case WM_COMMAND:
+            if (cue->clear && LOWORD(wParam) == kClearId && HIWORD(wParam) == BN_CLICKED) {
+                // the words go (the field tells its window, as for typing) and the keyboard stays in the field
+                SetWindowTextW(hwnd, L"");
+                SetFocus(hwnd);
+                return 0;
+            }
             break;
         case WM_NCDESTROY:
             RemoveWindowSubclass(hwnd, FieldProc, 0);
@@ -447,6 +537,19 @@ HWND IconButton(HWND parent, const char* icon, const std::wstring& name, int id)
     SetPropW(button, kIcon, const_cast<char*>(icon));
     SetTip(button, name);
     return button;
+}
+
+void SearchField(HWND field, const std::wstring& placeholder, const std::wstring& name) {
+    Placeholder(field, placeholder, name);
+    DWORD_PTR data = 0;
+    if (!GetWindowSubclass(field, FieldProc, 0, &data) || !data) {
+        return;
+    }
+    auto* cue = reinterpret_cast<Cue*>(data);
+    // WinUI's AutoSuggestBox: a clear button while there are words (no tab stop, as WinUI's), the search glyph
+    cue->clear = IconButton(field, "dismiss", L"Clear the search", kClearId);
+    SetWindowLongPtrW(cue->clear, GWL_STYLE, GetWindowLongPtrW(cue->clear, GWL_STYLE) & ~WS_TABSTOP);
+    PlaceSearchParts(field, *cue);
 }
 
 void SetLeadingIcon(HWND button, const char* icon) {

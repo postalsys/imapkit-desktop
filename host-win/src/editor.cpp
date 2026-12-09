@@ -12,6 +12,8 @@ namespace {
 const wchar_t* kEditorClass = L"ImapKitDesktopEditor";
 constexpr int kFirstField = 100;
 constexpr int kError = 50;
+constexpr int kPreview = 51;
+constexpr int kHeading = 52;
 // sizes at 96 DPI
 // the width of the form at 96 DPI, given by EditDialog
 int g_width = 420;
@@ -25,13 +27,27 @@ struct Editor {
     const std::vector<EditorField>* fields = nullptr;
     json* values = nullptr;
     const std::function<std::wstring(const json&)>* check = nullptr;
+    const EditorPreview* preview = nullptr;
     std::vector<HWND> controls;
     HWND error = nullptr;
     HWND note = nullptr;
+    // a question's heading over its words (ConfirmDialog), in the heading font
+    HWND heading = nullptr;
+    HFONT headingFont = nullptr;
+    // a label over each control (none for a check box or without words), a quiet line under it (or none)
     std::vector<HWND> labels;
+    std::vector<HWND> notes;
+    // what the preview says of the values, and what is wrong with them by it (OK stays off then)
+    HWND previewText = nullptr;
+    std::wstring previewProblem;
+    // the values the preview was asked for last, and a token its answers check (the form may be gone by then)
+    json previewed;
+    std::shared_ptr<int> previewSeq = std::make_shared<int>(0);
     HFONT font = nullptr;
     UINT dpi = 96;
     bool done = false;
+    // a question whose action is for good (Remove): Cancel is the default for Enter, in the accent
+    bool cancelDefault = false;
     bool accepted = false;
     // the user changed a field: from then on what is wrong shows under the fields as it is typed
     bool touched = false;
@@ -44,7 +60,9 @@ struct Editor {
         json result = *values;
         for (size_t i = 0; i < fields->size(); i++) {
             const EditorField& field = (*fields)[i];
-            if (!field.choices.empty()) {
+            if (field.toggle) {
+                result[field.key] = SendMessageW(controls[i], BM_GETCHECK, 0, 0) == BST_CHECKED;
+            } else if (!field.choices.empty()) {
                 auto index = SendMessageW(controls[i], CB_GETCURSEL, 0, 0);
                 result[field.key] = index >= 0 ? field.choices[static_cast<size_t>(index)].first : field.choices[0].first;
             } else {
@@ -60,17 +78,27 @@ struct Editor {
     // the window's height for its fields and, when there is one, the reason under them
     int Layout(HWND window) {
         int width = Px(g_width) - 2 * Px(kPadding);
-        // the caption names the form, no heading repeats it
+        // the caption names the form; a question repeats itself as the heading of its words, as ContentDialog's title
         int y = Px(kPadding);
+        if (heading) {
+            int headingHeight = look::TextHeight(heading, headingFont, GetWindowString(heading), width);
+            MoveWindow(heading, Px(kPadding), y, width, headingHeight, FALSE);
+            y += headingHeight + Px(12);
+        }
         if (note) {
             int noteHeight = look::TextHeight(note, font, GetWindowString(note), width);
             MoveWindow(note, Px(kPadding), y, width, noteHeight, FALSE);
             y += noteHeight + Px(14);
         }
         for (size_t i = 0; i < controls.size(); i++) {
-            MoveWindow(labels[i], Px(kPadding), y, width, Px(18), FALSE);
-            y += Px(22);
-            if ((*fields)[i].multiline) {
+            if (labels[i]) {
+                MoveWindow(labels[i], Px(kPadding), y, width, Px(18), FALSE);
+                y += Px(22);
+            }
+            if ((*fields)[i].toggle) {
+                MoveWindow(controls[i], Px(kPadding), y, width, Px(24), FALSE);
+                y += Px(24) + Px(14);
+            } else if ((*fields)[i].multiline) {
                 MoveWindow(controls[i], Px(kPadding) + Px(8), y + Px(6), width - Px(16), Px(160), FALSE);
                 y += Px(172) + Px(14);
             } else if ((*fields)[i].choices.empty()) {
@@ -80,6 +108,21 @@ struct Editor {
             } else {
                 MoveWindow(controls[i], Px(kPadding), y, width, Px(300), FALSE);
                 y += Px(32) + Px(14);
+            }
+            if (notes[i]) {
+                // the note right under its control, in the room before the next label
+                int noteHeight = look::TextHeight(notes[i], font, GetWindowString(notes[i]), width);
+                MoveWindow(notes[i], Px(kPadding), y - Px(8), width, noteHeight, FALSE);
+                y += noteHeight + Px(6);
+            }
+        }
+        if (previewText) {
+            std::wstring words = GetWindowString(previewText);
+            ShowWindow(previewText, words.empty() ? SW_HIDE : SW_SHOWNA);
+            if (!words.empty()) {
+                int height = look::TextHeight(previewText, font, words, width);
+                MoveWindow(previewText, Px(kPadding), y, width, height, FALSE);
+                y += height + Px(12);
             }
         }
         std::wstring problem = GetWindowString(error);
@@ -102,15 +145,53 @@ struct Editor {
 
     int footer_ = 0;
 
-    // the primary button only while the values are good; what is wrong shows once the user typed
+    // the primary button only while the values are good; what is wrong shows once the user typed (what the preview
+    // found at once); the controls that do not apply to the values are off
     void Check(HWND window) {
-        std::wstring problem = (*check)(Read());
+        json current = Read();
+        for (size_t i = 0; i < controls.size(); i++) {
+            if ((*fields)[i].enabled) {
+                bool on = (*fields)[i].enabled(current);
+                if ((IsWindowEnabled(controls[i]) != FALSE) != on) {
+                    EnableWindow(controls[i], on);
+                    InvalidateRect(window, nullptr, FALSE);
+                }
+            }
+        }
+        std::wstring problem = (*check)(current);
+        if (problem.empty() && *preview && current != previewed) {
+            AskPreview(window, current);
+        }
+        bool fromPreview = problem.empty() && !previewProblem.empty();
+        if (fromPreview) {
+            problem = previewProblem;
+        }
         EnableWindow(GetDlgItem(window, IDOK), problem.empty());
-        std::wstring shown = touched ? problem : L"";
+        std::wstring shown = touched || fromPreview ? problem : L"";
         if (GetWindowString(error) != shown) {
             SetWindowTextW(error, shown.c_str());
             Resize(window, *this);
         }
+    }
+
+    // the preview of the values: its words under the fields, what it finds wrong keeps OK off. Only the answer to the
+    // latest values counts
+    void AskPreview(HWND window, const json& asked) {
+        previewed = asked;
+        int seq = ++*previewSeq;
+        std::weak_ptr<int> alive = previewSeq;
+        (*preview)(asked, [this, window, seq, alive](const std::wstring& text, const std::wstring& problem) {
+            auto current = alive.lock();
+            if (!current || *current != seq) {
+                return;
+            }
+            previewProblem = problem;
+            if (GetWindowString(previewText) != text) {
+                SetWindowTextW(previewText, text.c_str());
+                Resize(window, *this);
+            }
+            Check(window);
+        });
     }
 };
 
@@ -141,7 +222,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 RECT line = {client.left, editor->footer_, client.right, editor->footer_ + 1};
                 canvas.Fill(line, look::Argb(255, look::Color(look::Role::CardStroke)));
                 for (size_t i = 0; i < editor->controls.size(); i++) {
-                    if ((*editor->fields)[i].choices.empty()) {
+                    if ((*editor->fields)[i].choices.empty() && !(*editor->fields)[i].toggle) {
                         ui::FieldFrame(canvas, editor->controls[i], hwnd);
                     }
                 }
@@ -160,7 +241,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             look::Role back = field                                                                                                ? look::Role::Field
                               : (editor && control == GetDlgItem(hwnd, IDOK)) || (editor && control == GetDlgItem(hwnd, IDCANCEL)) ? look::Role::Mica
                                                                                                                                    : look::Role::Layer;
-            SetTextColor(dc, look::Color(editor && control == editor->error ? look::Role::ErrorText : look::Role::Text));
+            bool quiet = editor && (control == editor->previewText || std::find(editor->notes.begin(), editor->notes.end(), control) != editor->notes.end());
+            SetTextColor(dc, look::Color(editor && control == editor->error ? look::Role::ErrorText : quiet ? look::Role::GrayText : look::Role::Text));
             SetBkColor(dc, look::Color(back));
             return reinterpret_cast<LRESULT>(look::Brush(back));
         }
@@ -185,7 +267,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             if (HIWORD(wParam) == EN_SETFOCUS || HIWORD(wParam) == EN_KILLFOCUS) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            if ((HIWORD(wParam) == EN_CHANGE || HIWORD(wParam) == CBN_SELCHANGE) && editor->ready) {
+            if ((HIWORD(wParam) == EN_CHANGE || HIWORD(wParam) == CBN_SELCHANGE || (HIWORD(wParam) == BN_CLICKED && LOWORD(wParam) >= kFirstField)) &&
+                editor->ready) {
                 editor->touched = true;
                 editor->Check(hwnd);
                 return 0;
@@ -201,10 +284,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 *editor->values = values;
                 editor->accepted = true;
                 editor->done = true;
-            } else if (LOWORD(wParam) == IDCANCEL) {
+            } else if (LOWORD(wParam) == IDCANCEL && HIWORD(wParam) == BN_CLICKED) {
                 editor->done = true;
             }
             return 0;
+        case DM_GETDEFID:
+            return MAKELRESULT(editor && editor->cancelDefault ? IDCANCEL : IDOK, DC_HASDEFID);
         case WM_CLOSE:
             if (editor) {
                 editor->done = true;
@@ -216,8 +301,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
 }  // namespace
 
-bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
-                const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note) {
+namespace {
+
+bool RunEditor(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
+               const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note, const EditorPreview& preview,
+               bool cancelDefault) {
     g_width = width;
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSW wc = {};
@@ -233,28 +321,44 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     editor.fields = &fields;
     editor.values = &values;
     editor.check = &check;
+    editor.preview = &preview;
+    editor.cancelDefault = cancelDefault;
     editor.dpi = look::WindowDpi(root);
     editor.font = look::MakeFont(10.5, FW_NORMAL, editor.dpi);
     HFONT labelFont = look::MakeFont(9, FW_NORMAL, editor.dpi);
 
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, title.c_str(), style, 0, 0, editor.Px(g_width), editor.Px(200), root,
-                                  nullptr, instance, nullptr);
+    HWND dialog = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kEditorClass, cancelDefault ? gen::words::AppName : title.c_str(), style, 0, 0,
+                                  editor.Px(g_width), editor.Px(200), root, nullptr, instance, nullptr);
     SetWindowLongPtrW(dialog, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&editor));
     auto make = [&](HWND control, HFONT font) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
         return control;
     };
+    if (cancelDefault) {
+        // 20 pixels semibold (15 points)
+        editor.headingFont = look::MakeFont(15, FW_SEMIBOLD, editor.dpi);
+        editor.heading = make(ui::Label(dialog, title, kHeading, SS_LEFT), editor.headingFont);
+    }
     if (!note.empty()) {
         editor.note = make(ui::Label(dialog, note, 0, SS_LEFT), labelFont);
     }
     for (size_t i = 0; i < fields.size(); i++) {
         const EditorField& field = fields[i];
-        editor.labels.push_back(make(ui::Label(dialog, field.label, 0, SS_LEFTNOWORDWRAP), labelFont));
+        bool labelled = !field.toggle && !field.label.empty();
+        editor.labels.push_back(labelled ? make(ui::Label(dialog, field.label, 0, SS_LEFTNOWORDWRAP), labelFont) : nullptr);
+        editor.notes.push_back(field.note.empty() ? nullptr : make(ui::Label(dialog, field.note, 0, SS_LEFT), labelFont));
         HWND control;
         int id = kFirstField + static_cast<int>(i);
-        if (field.choices.empty()) {
-            control = make(ui::Field(dialog, id, field.multiline ? ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL : 0), editor.font);
+        if (field.toggle) {
+            control = make(ui::CheckBox(dialog, field.label, id), editor.font);
+            SendMessageW(control, BM_SETCHECK, values.value(field.key, false) ? BST_CHECKED : BST_UNCHECKED, 0);
+        } else if (field.choices.empty()) {
+            DWORD fieldStyle = field.multiline ? ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL : field.number ? ES_NUMBER : 0;
+            control = make(ui::Field(dialog, id, fieldStyle), editor.font);
+            if (labelled || !field.accessibleName.empty()) {
+                AccessibleName(control, labelled ? field.label : field.accessibleName);
+            }
             if (field.multiline) {
                 // Windows 11's thin scroll bar that widens under the mouse, as WinUI's overlay scroll bar
                 SetWindowTheme(control, look::Dark() ? L"DarkMode_Explorer" : L"Explorer", nullptr);
@@ -262,6 +366,7 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
             SetWindowTextW(control, JsonWords(values.value(field.key, json(""))).c_str());
         } else {
             control = make(ui::Choice(dialog, id), editor.font);
+            AccessibleName(control, field.label);
             int selected = 0;
             for (size_t c = 0; c < field.choices.size(); c++) {
                 SendMessageW(control, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(field.choices[c].second.c_str()));
@@ -274,8 +379,12 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
         editor.controls.push_back(control);
     }
     editor.error = make(ui::Label(dialog, L"", kError, SS_LEFT), labelFont);
-    make(ui::Button(dialog, accept, IDOK, look::ButtonKind::Accent), labelFont);
-    make(ui::Button(dialog, gen::words::Cancel, IDCANCEL), labelFont);
+    if (preview) {
+        editor.previewText = make(ui::Label(dialog, L"", kPreview, SS_LEFT), labelFont);
+    }
+    // the default button in the accent: the action, or Cancel for an action that is for good
+    make(ui::Button(dialog, accept, IDOK, cancelDefault ? look::ButtonKind::Standard : look::ButtonKind::Accent), labelFont);
+    make(ui::Button(dialog, gen::words::Cancel, IDCANCEL, cancelDefault ? look::ButtonKind::Accent : look::ButtonKind::Standard), labelFont);
     Resize(dialog, editor);
     editor.Check(dialog);
     editor.ready = true;
@@ -292,6 +401,8 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     if (!editor.controls.empty()) {
         SetFocus(editor.controls[0]);
         SendMessageW(editor.controls[0], EM_SETSEL, 0, -1);
+    } else {
+        SetFocus(GetDlgItem(dialog, cancelDefault ? IDCANCEL : IDOK));
     }
     MSG msg = {};
     while (!editor.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -308,8 +419,21 @@ bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorF
     SetWindowLongPtrW(dialog, GWLP_USERDATA, 0);
     DestroyWindow(dialog);
     SetActiveWindow(root);
-    for (HFONT font : {editor.font, labelFont}) {
+    for (HFONT font : {editor.font, labelFont, editor.headingFont}) {
         DeleteObject(font);
     }
     return editor.accepted;
+}
+
+}  // namespace
+
+bool EditDialog(HWND owner, const std::wstring& title, const std::vector<EditorField>& fields, json& values,
+                const std::function<std::wstring(const json&)>& check, const wchar_t* accept, int width, const std::wstring& note,
+                const EditorPreview& preview) {
+    return RunEditor(owner, title, fields, values, check, accept, width, note, preview, false);
+}
+
+bool ConfirmDialog(HWND owner, const std::wstring& title, const std::wstring& text, const wchar_t* action) {
+    json values = json::object();
+    return RunEditor(owner, title, {}, values, [](const json&) { return std::wstring(); }, action, 420, text, {}, true);
 }

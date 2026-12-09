@@ -85,3 +85,8 @@ BEGIN
         VALUE "Translation", 0x409, 1200
     END
 END
+// Windows only: the Accounts toolbar's Add and More
+add RCDATA "add.svg"
+more_horizontal RCDATA "more_horizontal.svg"
+// Windows only: the search fields' glyph
+search RCDATA "search.svg"

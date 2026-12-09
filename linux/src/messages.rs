@@ -227,8 +227,8 @@ pub struct MessagesView {
     /// what an empty folder or Outbox says
     empty: adw::StatusPage,
     empty_outbox: gtk::Button,
-    /// the test accounts as the sidecar describes them (`accounts`)
-    account_info: RefCell<Vec<Value>>,
+    /// the version of the account list the picker shows (the sidecar's `accounts` event)
+    accounts_version: Cell<Option<u64>>,
     /// store events of the last moments, taken together
     store_events: RefCell<Vec<Value>>,
     /// the folder's messages as the sidecar sent them
@@ -275,13 +275,25 @@ pub struct MessagesView {
 impl MessagesView {
     pub fn new(app: &Rc<App>) -> Rc<MessagesView> {
         // the folders: the account picker over the folder list
+        // a picker of every account, with a search (type to find one of 1,000)
         let accounts = gtk::DropDown::builder()
+            .enable_search(true)
+            .search_match_mode(gtk::StringFilterMatchMode::Substring)
+            .expression(gtk::PropertyExpression::new(
+                gtk::StringObject::static_type(),
+                gtk::Expression::NONE,
+                "string",
+            ))
             .margin_top(6)
             .margin_bottom(6)
             .margin_start(6)
             .margin_end(6)
             .build();
         crate::a11y::name(&accounts, "Account");
+        // its search says what it looks for, as every account search does
+        for search in descendants::<gtk::SearchEntry>(accounts.upcast_ref()) {
+            search.set_placeholder_text(Some(words::ACCOUNTS_SEARCH));
+        }
         let folder_list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .selection_mode(gtk::SelectionMode::Single)
@@ -752,7 +764,7 @@ impl MessagesView {
             list_stack,
             empty,
             empty_outbox,
-            account_info: RefCell::default(),
+            accounts_version: Cell::new(None),
             store_events: RefCell::default(),
             messages: RefCell::default(),
             reading,
@@ -860,6 +872,19 @@ impl MessagesView {
         on(&self.read_button, |view| view.toggle_read());
         on(&self.empty_outbox, |view| view.empty_outbox());
 
+        // the account picker's list is a popover of its own: the folders' flyout loses the focus to it and would
+        // close under it, so it stays while the list shows
+        let popup_open = Rc::new(Cell::new(false));
+        for popover in descendants::<gtk::Popover>(self.accounts.upcast_ref()) {
+            let open = popup_open.clone();
+            popover.connect_visible_notify(move |popover| open.set(popover.is_visible()));
+        }
+        let open = popup_open.clone();
+        self.split.connect_show_sidebar_notify(move |split| {
+            if open.get() && split.is_collapsed() && !split.shows_sidebar() {
+                split.set_show_sidebar(true);
+            }
+        });
         let weak = Rc::downgrade(self);
         self.accounts.connect_selected_notify(move |dropdown| {
             let Some(view) = weak.upgrade() else { return };
@@ -1698,19 +1723,33 @@ impl MessagesView {
 
     // Accounts and folders
 
+    /// The sidecar's `accounts` event: a new list (an account added, renamed or removed), which the picker follows
+    pub fn accounts_changed(self: &Rc<Self>, data: &Value) {
+        if data.get("version").and_then(Value::as_u64) != self.accounts_version.get() {
+            self.load_accounts();
+        }
+    }
+
     fn load_accounts(self: &Rc<Self>) {
         let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
             return;
         };
+        // the rows of the Accounts table, which open no mailboxes (the picker of 1,000 accounts opens none)
         let weak = Rc::downgrade(self);
-        sidecar.send("accounts", json!({}), move |reply| {
-            let (Some(view), Ok(Value::Array(list))) = (weak.upgrade(), reply) else {
+        sidecar.send("accountList", json!({}), move |reply| {
+            let (Some(view), Ok(answer)) = (weak.upgrade(), reply) else {
                 return;
             };
-            let names: Vec<String> = list
-                .iter()
-                .filter_map(|account| account.get("user").and_then(Value::as_str).map(str::to_string))
+            let names: Vec<String> = crate::accounts::accounts_of(&answer)
+                .into_iter()
+                .map(|account| account.user)
                 .collect();
+            view.accounts_version.set(answer.get("version").and_then(Value::as_u64));
+            if *view.account_names.borrow() == names
+                && view.app().is_some_and(|app| app.messages.borrow().account.is_some())
+            {
+                return;
+            }
             let Some(app) = view.app() else { return };
             let chosen = app.messages.borrow().account.clone();
             let index = chosen
@@ -1718,7 +1757,6 @@ impl MessagesView {
                 .unwrap_or(0);
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
             view.account_names.replace(names.clone());
-            view.account_info.replace(list.clone());
             view.accounts.set_model(Some(&gtk::StringList::new(&labels)));
             {
                 let mut state = app.messages.borrow_mut();
@@ -2516,14 +2554,13 @@ impl MessagesView {
         let path = self.path()?;
         // the account's address, as the sidecar gives it
         let account = self.account().unwrap_or_default();
-        let from = self
-            .account_info
-            .borrow()
-            .iter()
-            .find(|info| info.get("user").and_then(Value::as_str) == Some(account.as_str()))
-            .and_then(|info| info.get("address").and_then(Value::as_str))
-            .unwrap_or("testuser@imapkit.local")
-            .to_string();
+        let from = if account.is_empty() {
+            "testuser@imapkit.local".to_string()
+        } else if account.contains('@') {
+            account.clone()
+        } else {
+            format!("{account}@imapkit.local")
+        };
         let values = json!({ "from": from, "to": from, "subject": "", "cc": "" })
             .as_object()
             .cloned()
@@ -2855,6 +2892,20 @@ fn descendant<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Option<T> {
         child = at.next_sibling();
     }
     None
+}
+
+/// Every widget of type `T` inside `root`
+fn descendants<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
+    let mut found = Vec::new();
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(widget) = widget.downcast_ref::<T>() {
+            found.push(widget.clone());
+        }
+        found.extend(descendants::<T>(&widget));
+        child = widget.next_sibling();
+    }
+    found
 }
 
 impl SectionView for MessagesView {

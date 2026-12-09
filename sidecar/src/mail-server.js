@@ -6,6 +6,7 @@ import imapkit from 'imapkit';
 import { SMTPServer } from 'smtp-server';
 import { serverId, limitOptions, recipientRules, oauthOptions, pluginList, oauthLogText } from './options.js';
 import { defaultStorage } from './defaults.js';
+import { withDefaultAccount, nextDefault } from './accounts.js';
 
 /**
  * Turns the saved mailboxes into `{ accounts: { user: storage } }`. Before ImapKit 6 every test account shared one
@@ -57,7 +58,7 @@ export function specialPath(mailboxes, use) {
 }
 
 /**
- * The first test account of the settings, the one that incoming mail and requests without an account go to
+ * The first test account of the settings, the one that the plain storage of ImapKit Desktop 0.4 becomes
  *
  * @param {Array} users The test accounts of the settings
  * @return {String} user name
@@ -65,6 +66,46 @@ export function specialPath(mailboxes, use) {
 export function firstAccount(users) {
     return users && users[0] ? users[0].username : 'testuser';
 }
+
+/**
+ * The messages and the Drafts and Trash paths of mailboxes in the shape of the imapkit storage option, as ImapKit
+ * will index them (the paths the way IMAPServer#indexFolders() builds them), without building a store
+ *
+ * @param {Object} storage Storage of an account
+ * @return {Object} `{ messages, draftsPath, trashPath }`
+ */
+export function storageSummary(storage) {
+    const summary = { messages: 0, draftsPath: null, trashPath: null };
+    const visit = (path, mailbox) => {
+        summary.messages += Array.isArray(mailbox.messages) ? mailbox.messages.length : 0;
+        const uses = [].concat(mailbox['special-use'] || []);
+        if (uses.includes('\\Drafts') && !summary.draftsPath) {
+            summary.draftsPath = path;
+        }
+        if (uses.includes('\\Trash') && !summary.trashPath) {
+            summary.trashPath = path;
+        }
+    };
+    const walk = (path, separator, folders) => {
+        for (const [name, mailbox] of Object.entries(folders || {})) {
+            const current = (path ? path + (path.slice(-1) !== separator ? separator : '') : '') + name;
+            visit(current, mailbox);
+            walk(current, separator, mailbox.folders);
+        }
+    };
+    for (const [key, namespace] of Object.entries(storage || {})) {
+        if (key === 'INBOX') {
+            visit('INBOX', namespace || {});
+        } else if (namespace) {
+            // "INBOX." uses "." as the separator, an empty prefix "/"
+            walk(key, namespace.separator || (/[^a-z0-9]$/i.test(key) ? key.slice(-1) : '/'), namespace.folders);
+        }
+    }
+    return summary;
+}
+
+// the counters of an account whose mailboxes were not opened
+const NOT_BUILT = Object.freeze({ messages: null, sessions: 0 });
 
 // longer chunks of protocol traffic are cut in the log, a FETCH of a large message would flood it
 const TRACE_LIMIT = 8 * 1024;
@@ -113,7 +154,7 @@ export class MailServer extends EventEmitter {
      */
     constructor(config, storage, outbox) {
         super();
-        this.config = config;
+        this.config = withDefaultAccount(config);
         this.storage = accountStorage(storage, config.users);
         // the account that the mailbox methods work on, set for every request, see index.js
         this.account = null;
@@ -205,7 +246,11 @@ export class MailServer extends EventEmitter {
             throw new Error('At least one test account is needed');
         }
         await this.stop();
-        this.config = config;
+        // the new server starts from the mailboxes as they are now, not as they were loaded
+        if (this.imap) {
+            this.storage = this.snapshot();
+        }
+        this.config = withDefaultAccount(config);
         this.build();
         this.state = 'starting';
         this.error = null;
@@ -330,38 +375,177 @@ export class MailServer extends EventEmitter {
     }
 
     /**
-     * The account the mailbox methods work on: the one of the request, or the first test account
+     * The account the mailbox methods work on: the one of the request, or the default account
      *
      * @return {String} user name
      */
     currentAccount() {
         const users = this.config.users || [];
-        return users.some(user => user.username === this.account) ? this.account : firstAccount(users);
+        return users.some(user => user.username === this.account) ? this.account : this.config.defaultAccount;
     }
 
     /**
-     * The test accounts with their sessions and counters
+     * The test accounts with their sessions and counters, kept for compatibility (the shells use accountRows()). It
+     * opens no mailboxes: an account not opened yet is described from the mailboxes it will start with
      *
      * @return {Array} `[{ user, address, sessions, messages, draftsPath, trashPath }]` in the order of the settings
      */
     accounts() {
-        if (!this.imap) {
-            this.build();
-        }
-        return (this.config.users || []).map(user => {
-            // listing builds the account's store, a store is cheap and snapshot() builds them all anyway
-            const mailboxes = this.imap.control.account(user.username).listMailboxes();
-            const store = this.imap.stores.get(user.username);
-            return {
-                user: user.username,
-                address: accountAddress(user.username),
-                sessions: store ? store.sessions.size : 0,
-                messages: mailboxes.reduce((sum, mailbox) => sum + (mailbox.messages || 0), 0),
+        const counts = this.accountCounts();
+        let defaults = null;
+        return (this.config.users || []).map(({ username }) => {
+            const { messages, sessions } = counts.get(username) || NOT_BUILT;
+            const summary = { user: username, address: accountAddress(username), sessions };
+            if (messages !== null) {
+                // an opened account: its mailboxes as they are now, listing them opens nothing
+                const mailboxes = this.imap.control.account(username).listMailboxes();
                 // the folders New Message and Delete use, so the shells do not look for them
-                draftsPath: specialPath(mailboxes, '\\Drafts'),
-                trashPath: specialPath(mailboxes, '\\Trash')
-            };
+                return Object.assign(summary, { messages, draftsPath: specialPath(mailboxes, '\\Drafts'), trashPath: specialPath(mailboxes, '\\Trash') });
+            }
+            // not opened yet: the mailboxes it will start with, read from the saved or the default storage
+            return Object.assign(summary, storageSummary(this.storage.accounts[username] || (defaults = defaults || defaultStorage())));
         });
+    }
+
+    /**
+     * The rows of the Accounts table, without building a store: `messages` is null for an account whose mailboxes
+     * were not opened yet
+     *
+     * @return {Array} `[{ user, password, messages, sessions, default }]` in the order of the settings
+     */
+    accountRows() {
+        const defaultAccount = this.config.defaultAccount;
+        const counts = this.accountCounts();
+        return (this.config.users || []).map(user => {
+            const { messages, sessions } = counts.get(user.username) || NOT_BUILT;
+            return { user: user.username, password: user.password, messages, sessions, default: user.username === defaultAccount };
+        });
+    }
+
+    /**
+     * The counters of accounts that change while the server runs, from ImapKit's listAccounts(), which builds no store
+     *
+     * @return {Map} user name to `{ messages, sessions }`, `messages` null when the store is not built; accounts of a
+     *   server not built yet are not in it
+     */
+    accountCounts() {
+        const counts = new Map();
+        for (const account of this.imap ? this.imap.control.listAccounts() : []) {
+            const value = { messages: account.messages, sessions: account.sessions };
+            for (const name of [account.user, ...account.members]) {
+                counts.set(name, value);
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * The counters of some accounts
+     *
+     * @param {Iterable} names User names
+     * @return {Array} `[{ user, messages, sessions }]`
+     */
+    accountCounters(names) {
+        const counts = this.accountCounts();
+        return [...names].map(user => Object.assign({ user }, counts.get(user) || NOT_BUILT));
+    }
+
+    /**
+     * Adds accounts, to the running server too
+     *
+     * @param {Array} users `[{ username, password }]`, checked, none of them an account already
+     */
+    addAccounts(users) {
+        if (this.imap) {
+            for (const user of users) {
+                this.imap.control.addUser(user.username, { password: user.password });
+            }
+        }
+        this.setUsers(this.config.users.concat(users));
+    }
+
+    /**
+     * Changes the passwords of accounts, the running server takes them for the next login
+     *
+     * @param {Map} passwords User name to checked password
+     */
+    setPasswords(passwords) {
+        if (!passwords.size) {
+            return;
+        }
+        if (this.imap) {
+            for (const [name, password] of passwords) {
+                this.imap.control.updateUser(name, { password });
+            }
+        }
+        this.setUsers(
+            this.config.users.map(user => (passwords.has(user.username) ? Object.assign({}, user, { password: passwords.get(user.username) }) : user))
+        );
+    }
+
+    /**
+     * Renames an account with its mailboxes, its sessions get BYE (they logged in with the old name)
+     *
+     * @param {String} name User name
+     * @param {String} newName Checked new user name, no account yet
+     * @return {Number} the sessions disconnected
+     */
+    renameAccount(name, newName) {
+        const disconnected = this.imap ? this.imap.control.renameUser(name, newName).sessions : 0;
+        // the saved mailboxes of an account that was not opened go with it
+        this.storage.accounts = Object.assign({}, this.storage.accounts);
+        if (Object.hasOwn(this.storage.accounts, name)) {
+            this.storage.accounts[newName] = this.storage.accounts[name];
+            delete this.storage.accounts[name];
+        }
+        const defaultAccount = this.config.defaultAccount === name ? newName : this.config.defaultAccount;
+        this.setUsers(
+            this.config.users.map(user => (user.username === name ? Object.assign({}, user, { username: newName }) : user)),
+            defaultAccount
+        );
+        return disconnected;
+    }
+
+    /**
+     * Removes accounts with their mailboxes, their IMAP sessions get BYE. The default account moves to the next one
+     * that stays
+     *
+     * @param {Array} names User names of accounts, at least one account stays
+     * @return {Number} the sessions disconnected
+     */
+    removeAccounts(names) {
+        const removed = new Set(names);
+        const disconnected = this.imap ? this.imap.control.deleteUsers([...removed]).sessions : 0;
+        this.storage.accounts = Object.assign({}, this.storage.accounts);
+        for (const name of removed) {
+            delete this.storage.accounts[name];
+        }
+        const defaultAccount = nextDefault(this.config.users, this.config.defaultAccount, removed);
+        this.setUsers(
+            this.config.users.filter(user => !removed.has(user.username)),
+            defaultAccount
+        );
+        return disconnected;
+    }
+
+    /**
+     * The IMAP sessions logged in to some accounts
+     *
+     * @param {Array} names User names
+     * @return {Number}
+     */
+    sessionsOf(names) {
+        return this.accountCounters(new Set(names)).reduce((sum, account) => sum + account.sessions, 0);
+    }
+
+    /**
+     * Sets the accounts of the settings, and the default account
+     *
+     * @param {Array} users `[{ username, password }]`
+     * @param {String} [defaultAccount] The default account, the current one when not given
+     */
+    setUsers(users, defaultAccount = this.config.defaultAccount) {
+        this.config = withDefaultAccount(Object.assign({}, this.config, { users, defaultAccount }));
     }
 
     /**
@@ -371,9 +555,15 @@ export class MailServer extends EventEmitter {
         if (!this.imap) {
             return this.storage;
         }
+        // a store that was never used still has the saved mailboxes (or none, the defaults), so saving builds no store
+        const counts = this.accountCounts();
         const accounts = {};
-        for (const user of this.config.users || []) {
-            accounts[user.username] = this.imap.control.account(user.username).snapshot();
+        for (const { username } of this.config.users || []) {
+            const built = (counts.get(username) || NOT_BUILT).messages !== null;
+            const storage = built ? this.imap.control.account(username).snapshot() : this.storage.accounts[username];
+            if (storage) {
+                accounts[username] = storage;
+            }
         }
         return { accounts };
     }
@@ -392,7 +582,7 @@ export class MailServer extends EventEmitter {
 
     /**
      * The test account incoming mail goes to: the first one a recipient names, by its user name or the part of the
-     * address before @, else the first account
+     * address before @, else the default account
      *
      * @param {Array} recipients Recipient addresses
      * @return {String} user name
@@ -406,7 +596,7 @@ export class MailServer extends EventEmitter {
                 return found;
             }
         }
-        return firstAccount(this.config.users);
+        return this.config.defaultAccount;
     }
 
     /**

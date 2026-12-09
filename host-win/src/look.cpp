@@ -937,15 +937,46 @@ bool ShowsFocus(HWND window) {
 }
 
 void ThemeList(HWND list) {
-    // the items view's dark theme (and its header's) in dark, Explorer's in light; the rows on the card
-    SetWindowTheme(list, g_dark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
+    // Explorer's theme, dark in dark: its scroll bars too (the items view's dark theme leaves them light); the header
+    // in the items view's dark theme; the rows on the card
+    ThemeScrollHost(list);
     if (HWND header = ListView_GetHeader(list)) {
+        AllowDark(header);
         SetWindowTheme(header, g_dark ? L"DarkMode_ItemsView" : nullptr, nullptr);
     }
     COLORREF back = Color(Role::Card);
     ListView_SetBkColor(list, back);
     ListView_SetTextBkColor(list, back);
     ListView_SetTextColor(list, Color(Role::Text));
+}
+
+bool HeaderInk(HWND list, LPARAM lParam, LRESULT& result) {
+    auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+    if (draw->hdr.hwndFrom != ListView_GetHeader(list) || draw->hdr.code != NM_CUSTOMDRAW) {
+        return false;
+    }
+    if (draw->dwDrawStage == CDDS_PREPAINT) {
+        result = CDRF_NOTIFYITEMDRAW;
+        return true;
+    }
+    if (draw->dwDrawStage == CDDS_ITEMPREPAINT) {
+        SetTextColor(draw->hdc, Color(Role::Text));
+        result = CDRF_DODEFAULT;
+        return true;
+    }
+    return false;
+}
+
+void ListRowBack(Canvas& canvas, const RECT& box, bool selected, bool hot, UINT dpi) {
+    bool dark = Dark();
+    RECT pill = {box.left + Scale(4, dpi), box.top + Scale(1, dpi), box.right - Scale(4, dpi), box.bottom - Scale(1, dpi)};
+    if (selected) {
+        canvas.Fill(pill, fill::Selected(dark), Scale(4, dpi));
+        RECT mark = {pill.left, pill.top + Scale(5, dpi), pill.left + Scale(3, dpi), pill.bottom - Scale(5, dpi)};
+        canvas.Fill(mark, Argb(255, Color(Role::Accent)), Scale(2, dpi));
+    } else if (hot) {
+        canvas.Fill(pill, fill::Hot(dark), Scale(4, dpi));
+    }
 }
 
 bool ListCustomDraw(HWND list, NMLVCUSTOMDRAW* draw, LRESULT& result) {

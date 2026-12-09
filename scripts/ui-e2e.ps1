@@ -25,6 +25,8 @@ param(
     # only the steps of one section, in the light pass, to work on it: overview, extensions, accounts, connections,
     # client or messages
     [string]$Only = '',
+    # with -Only: in the dark pass instead of the light one
+    [switch]$Dark,
     # a smaller screen than the machine's, as a CI runner's (width x height, 96 DPI pixels), to try the steps there
     [string]$Screen = ''
 )
@@ -102,6 +104,12 @@ function ClickRow([string]$title) {
     [Native.Win]::Click($point.X, $point.Y)
     return $true
 }
+# a section shown through its sidebar row, clicked once more when the remote desktop dropped the click
+function GoToSection([string]$title) {
+    [void](ClickRow $title)
+    if (-not (WaitFor { (SectionTitle) -eq $title } 2)) { [void](ClickRow $title) }
+    [void](WaitFor { (SectionTitle) -eq $title } 5)
+}
 # a click in the middle of a window (a button)
 function ClickWindow([IntPtr]$window) {
     $rect = New-Object Native.Win+RECT
@@ -133,8 +141,8 @@ function BarShown { [Native.Win]::IsWindowVisible([Native.Win]::GetDlgItem((Sect
 # Overview: where it listens, the client settings, a changed port with the restart bar, Restart
 function OverviewSteps {
     Say '-- Overview'
-    [void](ClickRow 'Overview')
-    Check ([bool](WaitFor { HasText 'testuser' } 10)) 'Overview lists the client settings'
+    GoToSection 'Overview'
+    Check ([bool](WaitFor { HasText 'A test account' } 10)) 'Overview lists the client settings'
     Check (HasText "$script:imap") "the client settings show the IMAP port ($script:imap)"
     Check (-not (HasText 'Status')) 'Overview has no Status group, the sidebar shows the state'
     $field = FieldNamed 'IMAP port'
@@ -153,7 +161,7 @@ function OverviewSteps {
 # Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
 function ExtensionsSteps {
     Say '-- Extensions'
-    [void](ClickRow 'Extensions')
+    GoToSection 'Extensions'
     Check ([bool](WaitFor { @(Texts) | Where-Object { $_.StartsWith('QRESYNC') } } 10)) 'Extensions lists the catalog'
     # the search field: the section's only text field
     $search = @([Native.Win]::Children((Section), 'Edit'))[0]
@@ -171,59 +179,356 @@ function ExtensionsSteps {
     if ($search) { SetText $search '' }
 }
 
-# Accounts: the list, Add through its form with a refused name first, Discard
-function AccountsSteps {
-    Say '-- Accounts'
+# Accounts: the table of 1,001 accounts (seeded through Add several, the sidecar's addAccounts), its search, sorting,
+# selection and Remove; in the light pass also Add with a refused name, an account added at once (no restart), and the
+# Overview's Show accounts link. The pictures of both passes: the More menu, Add several, the filtered, sorted and
+# selected table, the remove confirmation
+$IDC_ACC_LIST = 600; $IDC_ACC_SEARCH = 601; $IDC_ACC_COUNT = 602; $IDC_ACC_ADD = 603; $IDC_ACC_REMOVE = 604; $IDC_ACC_MORE = 605
+function EditorWindow { WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10 }
+# the open popup menu's items (MN_GETHMENU on its window)
+function PopupItems {
+    $menuWindow = @([Native.Win]::Children([IntPtr]::Zero, '#32768') | Where-Object { [Native.Win]::IsWindowVisible($_) })[0]
+    if (-not $menuWindow) { return @() }
+    @(MenuItems ([Native.Win]::SendMessage($menuWindow, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)) | Where-Object { $_.Text })
+}
+# the numbers in a count's words ("1 002 accounts", "10 of 1,002 accounts": the user's settings group the digits)
+function CountsOf([string]$text) { @([regex]::Matches(($text -replace '(?<=\d)[\s,.\u00A0\u202F''](?=\d{3})', ''), '\d+') | ForEach-Object { [int]$_.Value }) }
+# a client logged in to an account, kept open (its stream for reading what the server sends)
+function LoginClient([string]$user, [string]$password = 'testpass') {
+    $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $script:imap
+    $client.ReceiveTimeout = 5000
+    $stream = $client.GetStream()
+    $line = [System.Text.Encoding]::ASCII.GetBytes("a LOGIN $user $password`r`n")
+    $stream.Write($line, 0, $line.Length)
+    $reader = New-Object System.IO.StreamReader $stream
+    while (($answer = $reader.ReadLine()) -and -not $answer.StartsWith('a ')) { }
+    [pscustomobject]@{ Client = $client; Reader = $reader; Answer = $answer }
+}
+function AccountsSteps([string]$appearance = 'light') {
+    Say "-- Accounts ($appearance)"
     [void](ClickRow 'Accounts')
-    Check ([bool](WaitFor { HasText 'message' } 10)) 'Accounts lists testuser with its messages'
-    $add = ButtonNamed (Section) $uiWords.add
-    if (-not $add) { Check $false 'Accounts has Add'; return }
-    ClickWindow $add
-    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
-    if (-not $editor) { Check $false 'Add opens a form'; return }
-    $fields = @([Native.Win]::Children($editor, 'Edit'))
-    SetText $fields[0] 'testuser'
-    SetText $fields[1] 'secret'
-    $ok = [Native.Win]::GetDlgItem($editor, 1)
-    Check ((TextOf $ok) -eq 'Add') "the form's primary button says Add ($(TextOf $ok))"
-    $taken = $uiWords.account_exists.Replace('{name}', 'testuser')
-    Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq $taken } 5)) 'a name that is taken shows why as it is typed'
-    Check (-not [Native.Win]::IsWindowEnabled($ok)) 'Add stays off while the name is taken'
-    [void](Shot 'win-light-accounts-sheet' -Keep)
-    SetText $fields[0] 'alice@example.com'
-    Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) 'Add turns on for a free name'
-    [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
-    Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)) 'OK adds the account'
-    Check ([bool](WaitFor { HasText 'alice@example.com' } 5)) 'the list shows it'
-    $marked = @(Texts | Where-Object { $_.Contains('after the restart') })
-    Check (($marked.Count -eq 1) -and $marked[0].StartsWith('Password secret')) "only the new account comes after the restart ($($marked -join ' | '))"
-    MouseAway
-    [void](Shot 'win-light-accounts-changed')
-    # two accounts: the Overview's Account group gets a picker of whose user name and password show
-    [void](ClickRow 'Overview')
-    $picker = WaitFor { @([Native.Win]::Children((Section), 'ComboBox') | Where-Object { (ComboItems $_) -contains 'alice@example.com' })[0] } 10
-    Check ([bool]$picker) "the Overview has an account picker ($((ComboItems $picker) -join ', '))"
-    if ($picker) {
-        $index = [array]::IndexOf(@(ComboItems $picker), 'alice@example.com')
-        [void][Native.Win]::SendMessage($picker, $CB_SETCURSEL, [IntPtr]$index, [IntPtr]::Zero)
-        $wParam = [IntPtr](([Native.Win]::GetDlgCtrlID($picker) -band 0xFFFF) -bor ($CBN_SELCHANGE -shl 16))
-        [void][Native.Win]::PostMessage((Section), $WM_COMMAND, $wParam, $picker)
-        Check ([bool](WaitFor { HasText 'alice@example.com' } 10)) 'picking alice shows her user name'
-        # the Account group at the end of the page: scrolled to
-        [void][Native.Win]::SendMessage((Section), 0x0115, [IntPtr]7, [IntPtr]::Zero)
-        MouseAway
-        [void](Shot 'win-light-overview-accounts')
+    if (-not (WaitFor { (SectionTitle) -eq 'Accounts' } 2)) { [void](ClickRow 'Accounts') }
+    [void](WaitFor { (SectionTitle) -eq 'Accounts' } 5)
+    $section = Section
+    $list = [Native.Win]::GetDlgItem($section, $IDC_ACC_LIST)
+    $count = [Native.Win]::GetDlgItem($section, $IDC_ACC_COUNT)
+    Check ([bool](WaitFor { (TextOf $count) -eq $uiWords.accounts_count_one } 10)) "Accounts counts one account ($(TextOf $count))"
+    Check (([Native.Win]::GetWindowLong($list, -16) -band 0x1000) -ne 0) 'the table is an owner-data list view: it makes no window or row of its own for an account'
+    Check (-not [Native.Win]::IsWindowEnabled([Native.Win]::GetDlgItem($section, $IDC_ACC_REMOVE))) 'Remove is off while nothing is selected'
+
+    if ($appearance -eq 'light') {
+        ClickWindow ([Native.Win]::GetDlgItem($section, $IDC_ACC_ADD))
+        $editor = EditorWindow
+        if (-not $editor) { Check $false 'Add opens a form'; return }
+        $fields = @([Native.Win]::Children($editor, 'Edit'))
+        SetText $fields[0] 'testuser'
+        SetText $fields[1] 'secret'
+        $ok = [Native.Win]::GetDlgItem($editor, 1)
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the form's primary button says Add ($(TextOf $ok))"
+        $taken = $uiWords.account_exists.Replace('{name}', 'testuser')
+        Check ([bool](WaitFor { (TextOf ([Native.Win]::GetDlgItem($editor, 50))) -eq $taken } 5)) 'a name that is taken shows why as it is typed'
+        Check (-not [Native.Win]::IsWindowEnabled($ok)) 'Add stays off while the name is taken'
+        [void](Shot 'win-light-accounts-sheet' -Keep)
+        SetText $fields[0] 'alice@example.com'
+        Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) 'Add turns on for a free name'
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, $ok)
+        Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)) 'OK adds the account'
+        Check ([bool](WaitFor { (TextOf $count) -eq ($uiWords.accounts_count.Replace('{n}', '2')) } 10)) "the table counts it ($(TextOf $count))"
+        $alice = LoginClient 'alice@example.com' 'secret'
+        Check ($alice.Answer -match '^a OK') "the new account logs in at once, without a restart ($($alice.Answer))"
+        $alice.Client.Dispose()
+        Check (-not (BarShown)) 'an account change shows no restart bar'
+        # Overview: no Account group, the Login rows link to the accounts
+        GoToSection 'Overview'
+        Check ([bool](WaitFor { HasText 'A test account' } 10)) 'the Overview says A test account for the IMAP login'
+        Check (@([Native.Win]::Children((Section), 'ComboBox') | Where-Object { (ComboItems $_) -contains 'alice@example.com' }).Count -eq 0) 'the Overview has no account picker'
+        Check (-not (HasText 'testpass')) 'the Overview shows no password'
+        $show = ButtonNamed (Section) $uiWords.show_accounts
+        Check ([bool]$show) 'the IMAP login row has Show accounts'
+        if ($show) {
+            ClickWindow $show
+            Check ([bool](WaitFor { (SectionTitle) -eq 'Accounts' } 5)) "Show accounts opens Accounts ($(SectionTitle))"
+        } else {
+            GoToSection 'Accounts'
+        }
+        [void](WaitFor { (SectionTitle) -eq 'Accounts' } 5)
+        $section = Section
+        $list = [Native.Win]::GetDlgItem($section, $IDC_ACC_LIST)
+        $count = [Native.Win]::GetDlgItem($section, $IDC_ACC_COUNT)
     }
-    [void](ClickRow 'Accounts')
-    [void](WaitFor { HasText 'alice@example.com' } 5)
+    $start = @(CountsOf (TextOf $count))[0]
+
+    # More: its menu, then Add several from it with 1,000 padded names
+    ClickWindow ([Native.Win]::GetDlgItem($section, $IDC_ACC_MORE))
+    [void](WaitFor { MenuShown } 5)
+    $items = @(PopupItems | ForEach-Object { $_.Text })
+    $more = @('add_accounts', 'import_users', 'export_users', 'copy_credentials', 'make_default' | ForEach-Object { $id = $_; @($ui.commands.windows | Where-Object { $_.id -eq $id })[0].label })
+    Check (($items -join '|') -eq ($more -join '|')) "More has the commands of the accounts ($($items -join ', '))"
+    [void](Shot "win-$appearance-accounts-menu" -Keep)
+    [Native.Win]::Press(0x41, 0)
+    $editor = EditorWindow
+    if (-not $editor) { Check $false 'Add several opens its form'; return }
+    $fields = @([Native.Win]::Children($editor, 'Edit'))
+    Check ($fields.Count -eq 4 -and (TextOf $fields[0]) -eq $uiWords.add_several_pattern_default) "Add several has the pattern, the count, the first number and the password ($(TextOf $fields[0]))"
+    SetText $fields[1] '1000'
+    $pad = ButtonNamed $editor $uiWords.add_several_pad
+    if ($pad) { ClickWindow $pad }
+    $preview = [Native.Win]::GetDlgItem($editor, 51)
+    # "1,000 accounts: user0001@example.com to user1000@example.com" (the count grouped as the user's settings say)
+    $names = $uiWords.add_several_preview.Replace('{count} accounts', '').Replace('{first}', 'user0001@example.com').Replace('{last}', 'user1000@example.com')
+    Check ([bool](WaitFor { $words = TextOf $preview; $words.EndsWith($names) -and @(CountsOf $words.Substring(0, $words.Length - $names.Length))[0] -eq 1000 } 5)) "the form shows how many, the first and the last name ($(TextOf $preview))"
+    [void](Shot "win-$appearance-accounts-add-several" -Keep)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, [Native.Win]::GetDlgItem($editor, 1))
+    $total = $start + 1000
+    Check ([bool](WaitFor { (@(CountsOf (TextOf $count)) -join ',') -eq "$total" } 30)) "Add several adds 1,000 accounts at once ($(TextOf $count) after $($watch.ElapsedMilliseconds) ms)"
+    $windows = @([Native.Win]::Children($section, '')).Count
+    Check ($windows -lt 30) "the section has $windows windows with $total accounts (a table of only the visible rows)"
+
+    # the search: every keystroke filters at once
+    $search = [Native.Win]::GetDlgItem($section, $IDC_ACC_SEARCH)
+    # what the addition set off (the list asked again, the counters) done first: the keystrokes are timed alone
+    Settle
+    $slowest = 0
+    $times = @()
+    foreach ($typed in 'u', 'us', 'use', 'user', 'user0', 'user07') {
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        SetText $search $typed
+        $shown = TextOf $count
+        $slowest = [Math]::Max($slowest, $watch.ElapsedMilliseconds)
+        $times += $watch.ElapsedMilliseconds
+    }
+    # user0700 to user0799
+    Check ((@(CountsOf $shown) -join ',') -eq "100,$total") "user07 leaves 100 accounts ($shown)"
+    Check ($slowest -lt 100) "a keystroke in the search updates the table in under 100 ms (the slowest $slowest ms of $($times -join ', '))"
+    MouseAway
+    [void](Shot "win-$appearance-accounts-filtered")
+    # the search's clear button empties it
+    $clear = @([Native.Win]::Children($search, 'Button'))[0]
+    Check ($clear -and [Native.Win]::IsWindowVisible($clear)) 'the search shows its clear button while it has words'
+    if ($clear) {
+        ClickWindow $clear
+        Check ([bool](WaitFor { (TextOf $search) -eq '' -and @(CountsOf (TextOf $count)).Count -eq 1 } 5)) "the clear button empties the search ($(TextOf $count))"
+    }
+    SetText $search 'nobody-has-this-name'
+    Check (@(CountsOf (TextOf $count))[0] -eq 0) "a search without matches counts 0 ($(TextOf $count))"
+    SetText $search ''
+
+    # sessions of two accounts, the table sorted by them (a click on the Sessions header, the most first)
+    $clients = @((LoginClient 'user0500@example.com'), (LoginClient 'user0500@example.com'), (LoginClient 'user0042@example.com'))
+    Check (@($clients | Where-Object { $_.Answer -match '^a OK' }).Count -eq 3) 'three clients log in to the new accounts'
+    $header = @([Native.Win]::Children($list, 'SysHeader32'))[0]
+    $headerRect = New-Object Native.Win+RECT
+    [void][Native.Win]::GetWindowRect($header, [ref]$headerRect)
+    $client = New-Object Native.Win+RECT
+    [void][Native.Win]::GetClientRect($list, [ref]$client)
+    $corner = New-Object Native.Win+POINT
+    [void][Native.Win]::ClientToScreen($list, [ref]$corner)
+    [Native.Win]::Click($corner.X + $client.Right - [int](40 * $Dpi / 96), [int](($headerRect.Top + $headerRect.Bottom) / 2))
+    $top = WaitFor { $rows = @([Native.Win]::AccessibleFirst($list, 2)); if ($rows.Count -eq 2 -and $rows[0].StartsWith('user0500@example.com') -and $rows[1].StartsWith('user0042@example.com')) { $rows } } 10
+    Check ([bool]$top) "the Sessions header sorts by sessions, the most first ($(@([Native.Win]::AccessibleFirst($list, 2)) -join ' | '))"
+    MouseAway
+    [void](Shot "win-$appearance-accounts-sorted")
+
+    # two rows selected (the first, then Shift+Down): Remove asks, as their sessions go with them
+    [Native.Win]::Click($corner.X + [int](120 * $Dpi / 96), $headerRect.Bottom + [int](12 * $Dpi / 96))
+    [Native.Win]::Press(0x24, 0)
+    [Native.Win]::Press(0x28, 0x10)
+    $remove = [Native.Win]::GetDlgItem($section, $IDC_ACC_REMOVE)
+    Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($remove) } 5)) 'Remove turns on with a selection'
+    $picked = @([Native.Win]::AccessibleSelection($list))
+    Check ($picked.Count -eq 2) "Shift+Down selects two rows ($($picked -join ', '))"
+    MouseAway
+    [void](Shot "win-$appearance-accounts-multi")
+    ClickWindow $remove
+    # the app's own dialog, its heading the question (accountSessions' title)
+    $question = EditorWindow
+    $asked = if ($question) { TextOf ([Native.Win]::GetDlgItem($question, 52)) } else { '' }
+    Check ($asked -eq 'Remove 2 accounts?') "Remove asks first when connected sessions go with the accounts ($asked)"
+    if ($question) {
+        [void](Shot "win-$appearance-accounts-remove" -Keep)
+        if ($appearance -eq 'light') {
+            # Enter is Cancel: removing is for good
+            [Native.Win]::Press(0x0D, 0)
+            Check ([bool](WaitFor { -not [Native.Win]::IsWindowVisible($question) } 5) -and (@(CountsOf (TextOf $count)) -join ',') -eq "$total") 'Enter cancels the removal'
+            ClickWindow $remove
+            $question = EditorWindow
+            if ($question) { ClickWindow ([Native.Win]::GetDlgItem($question, 1)) }
+            Check ([bool](WaitFor { (@(CountsOf (TextOf $count)) -join ',') -eq "$($total - 2)" } 10)) "Remove removes the two accounts ($(TextOf $count))"
+            $bye = try { $clients[0].Reader.ReadLine() } catch { '' }
+            Check ($bye -match '^\* BYE') "their sessions get BYE ($bye)"
+        } else {
+            [Native.Win]::Press(0x1B, 0)
+            [void](WaitFor { -not [Native.Win]::IsWindowVisible($question) } 5)
+        }
+    }
+    foreach ($c in $clients) { $c.Client.Dispose() }
+
+    if ($appearance -eq 'light') {
+        # More > Make default and Copy credentials act on the selected row; testuser is the default again after it
+        $chooseOne = {
+            param($name)
+            SetText $search $name
+            $row = { [Native.Win]::Click($corner.X + [int](120 * $Dpi / 96), $headerRect.Bottom + [int](12 * $Dpi / 96)) }
+            & $row
+            # a click the remote desktop drops now and then: clicked once more
+            if (-not (WaitFor { @([Native.Win]::AccessibleSelection($list)).Count -eq 1 } 2)) { & $row }
+            Check ([bool](WaitFor { @([Native.Win]::AccessibleSelection($list)).Count -eq 1 } 5)) "a click selects $name ($(@([Native.Win]::AccessibleSelection($list)) -join ', '))"
+        }
+        $fromMore = {
+            param($key)
+            ClickWindow ([Native.Win]::GetDlgItem($section, $IDC_ACC_MORE))
+            [void](WaitFor { MenuShown } 5)
+            [Native.Win]::Press($key, 0)
+            [void](WaitFor { -not (MenuShown) } 5)
+        }
+        & $chooseOne 'user0001@'
+        & $fromMore 0x4D
+        Check ([bool](WaitFor { @([Native.Win]::AccessibleFirst($list, 1))[0] -like "user0001@example.com, $($uiWords.default_badge)*" } 5)) "Make default moves the Default tag ($(@([Native.Win]::AccessibleFirst($list, 1))[0]))"
+        & $fromMore 0x43
+        Check ([bool](WaitFor { (Get-Clipboard -Raw) -match '^user0001@example\.com:testpass\s*$' } 5)) "Copy credentials copies user:password of the selection ($(Get-Clipboard -Raw))"
+        & $chooseOne 'testuser'
+        & $fromMore 0x4D
+        Check ([bool](WaitFor { @([Native.Win]::AccessibleFirst($list, 1))[0] -like "testuser, $($uiWords.default_badge)*" } 5)) 'testuser is the default again'
+        SetText $search ''
+    }
+}
+
+# Messages' account picker: a search over the accounts; picks user0070, then testuser again
+function AccountPickerSteps([string]$appearance = 'light') {
+    Say "-- the account picker ($appearance)"
+    [void](ClickRow 'Messages')
+    if (-not (WaitFor { (SectionTitle) -eq 'Messages' } 2)) { [void](ClickRow 'Messages') }
+    [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
+    # where the folders fold into a flyout, its picker opens it first (the account box lies on it)
+    $folded = [Native.Win]::GetDlgItem((Section), 466)
+    if ($folded -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($folded)) {
+        ClickWindow $folded
+        Start-Sleep -Milliseconds 500
+    }
+    $boxes = { @([Native.Win]::Children((Section), 'ComboBox')) + @([Native.Win]::Children([Native.Win]::FindWindow('ImapKitDesktopFolders', [NullString]::Value), 'ComboBox')) | Where-Object { $_ -ne [IntPtr]::Zero -and [Native.Win]::GetDlgCtrlID($_) -eq 460 } }
+    $box = WaitFor { @(& $boxes | Where-Object { [Native.Win]::IsWindowVisible($_) -and (TextOf $_) -eq 'testuser' })[0] } 10
+    if (-not $box) { Check $false 'Messages shows the account testuser'; return }
+    $openPicker = {
+        if (-not [Native.Win]::IsWindowVisible($box) -and [Native.Win]::IsWindowVisible($folded)) {
+            ClickWindow $folded
+            [void](WaitFor { [Native.Win]::IsWindowVisible($box) } 5)
+        }
+        ClickWindow $box
+        WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopAccountPicker', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 5
+    }
+    $picker = & $openPicker
+    Check ([bool]$picker) 'a click on the account opens the account picker'
+    if (-not $picker) { return }
+    $field = @([Native.Win]::Children($picker, 'Edit'))[0]
+    $rows = @([Native.Win]::Children($picker, 'ListBox'))[0]
+    Check ([int][Native.Win]::SendMessage($rows, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -gt 990) 'the picker lists every account'
+    SetText $field 'user07'
+    Check ([bool](WaitFor { [int][Native.Win]::SendMessage($rows, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -eq 100 } 5)) 'user07 leaves 100 accounts in the picker (user0700 to user0799)'
+    [void](Shot "win-$appearance-messages-accounts" -Keep)
+    [Native.Win]::Press(0x0D, 0)
+    Check ([bool](WaitFor { (TextOf $box) -eq 'user0700@example.com' } 5)) "Enter picks the first account ($(TextOf $box))"
+    # its Inbox: the title of the list, or the folded folders' picker
+    $where = { (TextOf ([Native.Win]::GetDlgItem((Section), 465))) + ' ' + (TextOf ([Native.Win]::GetDlgItem((Section), 466))) }
+    Check ([bool](WaitFor { (& $where) -match 'Inbox' } 10)) "its Inbox shows ($(& $where))"
+    $picker = & $openPicker
+    if ($picker) {
+        SetText @([Native.Win]::Children($picker, 'Edit'))[0] 'testuser'
+        [Native.Win]::Press(0x0D, 0)
+    }
+    Check ([bool](WaitFor { (TextOf $box) -eq 'testuser' } 5)) "the picker goes back to testuser ($(TextOf $box))"
+}
+
+# The item forms of SMTP (Reject a recipient) and OAuth (Add client): the default button says Add, is off while the
+# required field is empty and on once it is filled (the dark pass: OAuth only)
+function ItemSheetsSteps([string]$appearance = 'light') {
+    Say "-- the item forms ($appearance)"
+    $forms = @(@{ Section = 'SMTP'; Shot = 'smtp-reject-sheet'; Value = 'nobody@example.com' }, @{ Section = 'OAuth'; Shot = 'oauth-client-sheet'; Value = 'my-app' })
+    foreach ($form in $forms) {
+        if ($appearance -eq 'dark' -and $form.Section -ne 'OAuth') { continue }
+        # (no waiting for the section's data: the form is opened as soon as its button is there)
+        GoToSection $form.Section
+        $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
+        if (-not $add) { Check $false "$($form.Section) has Add"; continue }
+        # (the Clients group lies below the window at 150 percent: scrolled to, WM_VSCROLL SB_BOTTOM, as a user does)
+        [void][Native.Win]::SendMessage((Section), 0x0115, [IntPtr]7, [IntPtr]::Zero)
+        ClickWindow $add
+        $editor = EditorWindow
+        if (-not $editor) { Check $false "Add opens the $($form.Section) form"; continue }
+        $ok = [Native.Win]::GetDlgItem($editor, 1)
+        $first = @([Native.Win]::Children($editor, 'Edit'))[0]
+        if ($form.Section -eq 'OAuth') {
+            # opened right after the section showed, before the OAuth answer could be there: Sign-in has its value
+            $signIn = @([Native.Win]::Children($editor, 'ComboBox'))[0]
+            Check ($signIn -and (TextOf $signIn) -ne '' -and (ComboItems $signIn).Count -gt 1) "Add client's Sign-in has its choices at once ($(if ($signIn) { TextOf $signIn }))"
+        }
+        # the required field empty (Reject a recipient's address starts empty, as the client ID)
+        SetText $first ''
+        Check ((TextOf $ok) -eq $uiWords.add_item) "the $($form.Section) form's default button says $($uiWords.add_item) ($(TextOf $ok))"
+        Check ([bool](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)) "it is off while the required field is empty"
+        SetText $first $form.Value
+        Check ([bool](WaitFor { [Native.Win]::IsWindowEnabled($ok) } 5)) "it turns on once the field is filled"
+        SetText $first ''
+        [void](WaitFor { -not [Native.Win]::IsWindowEnabled($ok) } 5)
+        [void](Shot "win-$appearance-$($form.Shot)" -Keep)
+        [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]2, [Native.Win]::GetDlgItem($editor, 2))
+        [void](WaitFor { -not [Native.Win]::IsWindowVisible($editor) } 5)
+    }
+}
+
+# the steps of the accounts at scale together (-Only accountsall), to work on them
+function AccountsAllSteps { AccountsSteps; AccountPickerSteps; RestartBarSteps }
+
+# The restart bar takes its own room on every section: no control of the content lies over it (by the frames)
+function RestartBarSteps([string]$appearance = 'light') {
+    Say "-- the restart bar on every section ($appearance)"
+    GoToSection 'Overview'
+    [void](WaitFor { (SectionTitle) -eq 'Overview' } 5)
+    $field = WaitFor { FieldNamed 'IMAP port' } 10
+    if (-not $field) { Check $false 'Overview has the IMAP port field'; return }
+    SetText $field "$((FreePorts 1)[0])"
+    Check ([bool](WaitFor { BarShown } 5)) 'a changed port shows the restart bar'
+    foreach ($section in $sections) {
+        [void](ClickRow $section.Title)
+        if (-not (WaitFor { (SectionTitle) -eq $section.Title } 2)) { [void](ClickRow $section.Title) }
+        [void](WaitFor { (SectionTitle) -eq $section.Title } 5)
+        Settle
+        $view = Section
+        $own = @($IDC_RESTART, $IDC_DISCARD, $IDC_BAR_TEXT)
+        $viewRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect($view, [ref]$viewRect)
+        # the bar under the title: 52 high around its buttons (host-win/src/section.cpp); the title above it, the
+        # content under it, nothing over it
+        $restartRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect([Native.Win]::GetDlgItem($view, $IDC_RESTART), [ref]$restartRect)
+        $middle = [int](($restartRect.Top + $restartRect.Bottom) / 2)
+        $barTop = $middle - [int](26 * $Dpi / 96); $barBottom = $middle + [int](26 * $Dpi / 96)
+        $titleRect = New-Object Native.Win+RECT
+        [void][Native.Win]::GetWindowRect([Native.Win]::GetDlgItem($view, $IDC_TITLE), [ref]$titleRect)
+        $over = @([Native.Win]::Children($view, '') | Where-Object {
+                $id = [Native.Win]::GetDlgCtrlID($_)
+                $rect = New-Object Native.Win+RECT
+                [void][Native.Win]::GetWindowRect($_, [ref]$rect)
+                [Native.Win]::IsWindowVisible($_) -and $own -notcontains $id -and $rect.Bottom -gt $barTop -and $rect.Top -lt $barBottom -and $rect.Bottom -gt $rect.Top
+            } | ForEach-Object { "$([Native.Win]::ClassOf($_)) $([Native.Win]::GetDlgCtrlID($_))" })
+        Check (BarShown -and $over.Count -eq 0 -and $titleRect.Bottom -le $barTop) "$($section.Title): the restart bar takes its own room under the title ($($over -join ', '))"
+        if ($section.Id -eq 'messages') {
+            MouseAway
+            [void](Shot "win-$appearance-messages-restart")
+        }
+    }
     ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
-    Check ([bool](WaitFor { -not (BarShown) -and -not (HasText 'alice@example.com') } 10)) 'Discard drops the account'
+    # a click the remote desktop drops now and then: clicked once more
+    if (-not (WaitFor { -not (BarShown) } 3)) { ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD)) }
+    $dropped = [bool](WaitFor { -not (BarShown) } 5)
+    if (-not $dropped) { [void](Shot "win-$appearance-discard-failed") }
+    Check $dropped 'Discard drops the change'
 }
 
 # Connections: a client logs in and out, its session and its lines show
 function ConnectionsSteps {
     Say '-- Connections'
-    [void](ClickRow 'Connections')
+    GoToSection 'Connections'
     $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $script:imap
     try {
         $stream = $client.GetStream()
@@ -254,7 +559,7 @@ function ConnectionsSteps {
 # Client: the IMAP server's preset, Connect, the greeting, a command and its answer, STARTTLS, Disconnect
 function ClientSteps {
     Say '-- Client'
-    [void](ClickRow 'Client')
+    GoToSection 'Client'
     $item = { param($id) [Native.Win]::GetDlgItem((Section), $id) }
     $session = { TextOf (& $item 442) }
     $state = { TextOf (& $item 443) }
@@ -364,6 +669,8 @@ $script:MessageHelpers = {
     }
     $open = { param($subject)
         if (-not (& $clickRow 462 $subject)) { Check $false "the list has $subject"; return }
+        # a click the remote desktop drops now and then: clicked once more
+        if (-not (WaitFor { (TextOf (& $item 481)) -eq $subject } 3)) { [void](& $clickRow 462 $subject) }
         Check ([bool](WaitFor { (TextOf (& $item 481)) -eq $subject } 10)) "$subject opens ($(TextOf (& $item 481)))"
     }
 }
@@ -375,7 +682,7 @@ function MessagesSteps {
     $room = ScreenRoom
     $wide = $room.Width -ge 1460 -and $room.Height -ge 920
     WindowSize ([Math]::Min(1440, $room.Width - 20)) ([Math]::Min(900, $room.Height - 20))
-    [void](ClickRow 'Messages')
+    GoToSection 'Messages'
     . $script:MessageHelpers
     $welcome = 'Welcome to ImapKit Desktop'
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 15)) 'the Inbox shows the welcome message'
@@ -459,7 +766,7 @@ function MessagesSteps {
     [Native.Win]::Press(0x79, 0x10)
     [void](WaitFor { MenuShown } 5)
     [Native.Win]::Press(0x4E, 0)
-    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    $editor = EditorWindow
     if ($editor) {
         SetText (@([Native.Win]::Children($editor, 'Edit'))[0]) 'Test results'
         [void][Native.Win]::PostMessage($editor, $WM_COMMAND, [IntPtr]1, [Native.Win]::GetDlgItem($editor, 1))
@@ -469,7 +776,7 @@ function MessagesSteps {
     }
 
     ClickWindow (& $item 470)
-    $editor = WaitFor { $w = [Native.Win]::FindWindow('ImapKitDesktopEditor', [NullString]::Value); if ($w -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($w)) { $w } } 10
+    $editor = EditorWindow
     if ($editor) {
         $fields = @([Native.Win]::Children($editor, 'Edit'))
         Check ((TextOf $fields[0]) -eq 'testuser@imapkit.local') "From is the account's address ($(TextOf $fields[0]))"
@@ -583,7 +890,7 @@ function StructureSteps {
     Say '-- Structure'
     $room = ScreenRoom
     WindowSize ([Math]::Min(1280, $room.Width - 20)) ([Math]::Min(860, $room.Height - 20))
-    [void](ClickRow 'Messages')
+    GoToSection 'Messages'
     [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
     . $script:MessageHelpers
     $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
@@ -908,6 +1215,8 @@ function ListSel([IntPtr]$list) { [int][Native.Win]::SendMessage($list, $LB_GETC
 # a section shown from the sidebar, settled; false when the sidebar has no row for it
 function ShowSection([string]$title) {
     if (-not (ClickRow $title)) { return $false }
+    # a click the remote desktop drops now and then (the pointer still moving): clicked once more
+    if (-not (WaitFor { (SectionTitle) -eq $title } 2)) { [void](ClickRow $title) }
     [void](WaitFor { (SectionTitle) -eq $title } 5)
     Settle
     return $true
@@ -1106,6 +1415,8 @@ if (Get-Process ImapKitDesktop -ErrorAction SilentlyContinue) {
 }
 
 foreach ($appearance in 'light', 'dark') {
+    # -Only with -Dark: the steps of one section in the dark pass
+    if ($Only -and $Dark -and $appearance -eq 'light') { continue }
     Say "-- the $appearance pass"
     $data = Join-Path $env:TEMP ("imapkit-desktop-ui-e2e-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $data | Out-Null
@@ -1136,7 +1447,7 @@ foreach ($appearance in 'light', 'dark') {
         Check (($names -join '|') -eq ($rows -join '|')) "screen readers get the same names ($($names -join ', '))"
         Check ([bool](WaitFor { (StateText) -eq $uiWords.state_running })) "the sidebar says Running ($(StateText))"
         if ($Only) {
-            & "$($Only)Steps"
+            & "$($Only)Steps" $appearance
             [void][Native.Win]::PostMessage($script:main, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
             [void]$process.WaitForExit(15000)
             break
@@ -1145,11 +1456,19 @@ foreach ($appearance in 'light', 'dark') {
             OverviewSteps
             ExtensionsSteps
             AccountsSteps
+            ItemSheetsSteps
             ConnectionsSteps
             ClientSteps
             MessagesSteps
+            AccountPickerSteps
+            RestartBarSteps
             StructureSteps
             AccessibilitySteps
+        } else {
+            AccountsSteps 'dark'
+            ItemSheetsSteps 'dark'
+            AccountPickerSteps 'dark'
+            RestartBarSteps 'dark'
         }
         $imap = $script:imap
         # a client logged in for the whole pass, the count after Connections

@@ -52,6 +52,8 @@ struct Mailbox {
     // the sidecar's: the depth in the tree, the name of its icon in shell/icons
     int depth = 0;
     std::string icon = "folder";
+    // "\\Drafts", "\\Trash"... or empty
+    std::string specialUse;
 };
 
 // a message of the sidecar's messages method, a row of the list
@@ -129,7 +131,8 @@ LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
             return SendMessageW(reinterpret_cast<HWND>(GetPropW(hwnd, kSectionProp)), message, wParam, lParam);
         case WM_ACTIVATE:
             // the flyout closes once something else is used
-            if (LOWORD(wParam) == WA_INACTIVE && GetPropW(hwnd, kFlyoutProp)) {
+            // (the account picker over it keeps it)
+            if (LOWORD(wParam) == WA_INACTIVE && GetPropW(hwnd, kFlyoutProp) && !AccountPickerShown()) {
                 PostMessageW(reinterpret_cast<HWND>(GetPropW(hwnd, kSectionProp)), WM_COMMAND, MAKEWPARAM(IDC_MSG_PICKER, kFlyoutClose), 0);
             }
             break;
@@ -155,6 +158,55 @@ LRESULT CALLBACK FolderPanelProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM 
 }
 
 bool g_flyoutShown = false;
+
+// a notification of the account box's id: open the account picker (with the words of g_typed)
+constexpr WORD kOpenPicker = 0x7F02;
+std::wstring g_typed;
+
+// the account box opens the account picker (a search over the accounts) instead of its own list: a click, F4,
+// Alt+Down, the arrows, Space, Enter, a letter typed (the search starts with it), or Expand of screen readers
+LRESULT CALLBACK AccountBoxProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    auto open = [hwnd](const std::wstring& typed) {
+        g_typed = typed;
+        // (posted: the flyout opens once the click or the key that asked for it is done, so nothing takes the keyboard
+        // back from it)
+        PostMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(IDC_MSG_ACCOUNT, kOpenPicker), reinterpret_cast<LPARAM>(hwnd));
+    };
+    switch (message) {
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+            SetFocus(hwnd);
+            open(L"");
+            return 0;
+        case CB_SHOWDROPDOWN:
+            if (wParam) {
+                open(L"");
+            }
+            return TRUE;
+        case WM_KEYDOWN:
+            if (wParam == VK_F4 || wParam == VK_DOWN || wParam == VK_UP || wParam == VK_SPACE || wParam == VK_RETURN) {
+                open(L"");
+                return 0;
+            }
+            break;
+        case WM_SYSKEYDOWN:
+            if (wParam == VK_DOWN || wParam == VK_UP) {
+                open(L"");
+                return 0;
+            }
+            break;
+        case WM_CHAR:
+            // (the character of a key that opened it comes after it)
+            if (!AccountPickerShown() && wParam > L' ' && wParam != 0x7F) {
+                open(std::wstring(1, static_cast<wchar_t>(wParam)));
+            }
+            return 0;
+        case WM_NCDESTROY:
+            RemoveWindowSubclass(hwnd, AccountBoxProc, 0);
+            break;
+    }
+    return DefSubclassProc(hwnd, message, wParam, lParam);
+}
 
 HWND MakeFolderPanel(HWND parent) {
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -207,11 +259,6 @@ void PlaceFolderPanel(HWND panel, bool flyout, RECT box, bool shown) {
     }
     SetWindowPos(panel, above, box.left, box.top, std::max<int>(0, box.right - box.left), std::max<int>(0, box.bottom - box.top),
                  SWP_NOACTIVATE | SWP_FRAMECHANGED | (shown ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
-}
-
-std::wstring Lower(std::wstring text) {
-    std::transform(text.begin(), text.end(), text.begin(), towlower);
-    return text;
 }
 
 std::wstring Format(const SYSTEMTIME& time, bool date, DWORD flags) {
@@ -354,17 +401,20 @@ struct MessagesView::Impl {
     RECT columnHeader = {};
     int toolbarTop = 0;
 
-    std::vector<std::string> accounts;
-    json accountList = json::array();
+    // the account list's listener (accounts.cpp), and whether the open account's folders were asked for
+    int accountsListener = 0;
+    bool accountShown = false;
 
-    // the open account as the sidecar describes it: address, draftsPath, trashPath
-    json Account() const {
-        for (const json& item : accountList) {
-            if (JsonString(item, "user") == g_place.account) {
-                return item;
+    // the address the open account writes from: its user name when that is an address (the sidecar's rule)
+    std::string Address() const { return g_place.account.find('@') != std::string::npos ? g_place.account : g_place.account + "@imapkit.local"; }
+    // the path of the open account's mailbox of a special use (New message's drafts, Delete's trash), empty without one
+    std::string SpecialPath(const char* use) const {
+        for (const Mailbox& mailbox : mailboxes) {
+            if (mailbox.specialUse == use) {
+                return mailbox.path;
             }
         }
-        return json::object();
+        return "";
     }
     std::vector<Mailbox> mailboxes;
     // the rows of the folder list: an index into mailboxes, -1 for the Outbox, -2 for a heading
@@ -575,51 +625,68 @@ struct MessagesView::Impl {
 
     // ---- accounts and folders ----
 
-    void LoadAccounts() {
-        TheSidecar().Call("accounts", json::object(), [](const json& result, const std::string& error) {
-            if (!g_view || !error.empty()) {
-                return;
-            }
-            Impl& v = *g_view->impl_;
-            v.accounts.clear();
-            v.accountList = result;
-            SendMessageW(v.account, CB_RESETCONTENT, 0, 0);
-            for (const json& item : result) {
-                v.accounts.push_back(JsonString(item, "user"));
-                SendMessageW(v.account, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(JsonText(item, "user").c_str()));
-            }
-            // the account chosen earlier stays while it exists, else the first one, which gets unaddressed mail
-            auto chosen = std::find(v.accounts.begin(), v.accounts.end(), g_place.account);
-            if (chosen == v.accounts.end() && !v.accounts.empty()) {
-                Place place = g_place;
-                place.account = v.accounts[0];
-                place.path = "INBOX";
-                place.uid = -1;
-                g_place = place;
-                chosen = v.accounts.begin();
-            }
-            SendMessageW(v.account, CB_SETCURSEL, chosen - v.accounts.begin(), 0);
-            v.LoadMailboxes();
-            v.LoadOutbox();
-            v.LoadMessages();
-        });
-    }
-
-    void AccountChanged() {
-        auto index = SendMessageW(account, CB_GETCURSEL, 0, 0);
-        if (index < 0 || static_cast<size_t>(index) >= accounts.size() || accounts[static_cast<size_t>(index)] == g_place.account) {
+    // the accounts listed (or listed again): the account chosen earlier stays while it exists, else the default one,
+    // which gets unaddressed mail. Its folders and messages are asked for the first time and when it changed
+    void AccountsListed() {
+        if (!AccountListLoaded() || AccountList().empty()) {
             return;
         }
-        g_place.account = accounts[static_cast<size_t>(index)];
+        const std::vector<AccountRow>& known = AccountList();
+        bool exists = std::any_of(known.begin(), known.end(), [](const AccountRow& row) { return row.user == g_place.account; });
+        if (!exists) {
+            const std::string& fallback = DefaultAccount();
+            bool listed = std::any_of(known.begin(), known.end(), [&](const AccountRow& row) { return row.user == fallback; });
+            Choose(listed ? fallback : known[0].user);
+            return;
+        }
+        ShowAccount();
+        if (!accountShown) {
+            accountShown = true;
+            LoadMailboxes();
+            LoadOutbox();
+            LoadMessages();
+        }
+    }
+
+    // the account box holds the open account only: the picker (account_picker.cpp) lists them all
+    void ShowAccount() {
+        std::wstring name = Widen(g_place.account);
+        if (GetWindowString(account) != name) {
+            SendMessageW(account, CB_RESETCONTENT, 0, 0);
+            SendMessageW(account, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+            SendMessageW(account, CB_SETCURSEL, 0, 0);
+        }
+    }
+
+    void Choose(const std::string& user) {
+        if (user == g_place.account && accountShown) {
+            return;
+        }
+        g_place.account = user;
         g_place.path = "INBOX";
         g_place.uid = -1;
+        accountShown = true;
+        ShowAccount();
+        UpdatePicker();
         SetWindowTextW(search, L"");
         all.clear();
         listLoaded = false;
         ApplyRows({});
         ShowNothing(0);
         LoadMailboxes();
+        LoadOutbox();
         LoadMessages();
+    }
+
+    void PickAccount(const std::wstring& typed = L"") {
+        OpenAccountPicker(
+            account, g_place.account,
+            [](const std::string& user) {
+                if (g_view) {
+                    g_view->impl_->Choose(user);
+                }
+            },
+            typed);
     }
 
     void LoadMailboxes() {
@@ -641,6 +708,7 @@ struct MessagesView::Impl {
                 mailbox.canDelete = item.value("canDelete", false);
                 mailbox.depth = item.value("depth", 0);
                 mailbox.icon = item.value("icon", std::string("folder"));
+                mailbox.specialUse = JsonString(item, "specialUse");
                 v.mailboxes.push_back(mailbox);
             }
             // the open folder went away (deleted, or renamed by a client): back to the Inbox
@@ -822,7 +890,7 @@ struct MessagesView::Impl {
     // recipients), in the sidecar's order
     void ApplyRows(const std::vector<long long>& keep) {
         std::vector<std::wstring> words;
-        std::wstring query = Lower(GetWindowString(search));
+        std::wstring query = LowerCase(GetWindowString(search));
         for (size_t start = 0; start < query.size();) {
             size_t end = query.find(L' ', start);
             std::wstring word = query.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
@@ -836,7 +904,7 @@ struct MessagesView::Impl {
         }
         rows.clear();
         for (const Summary& s : all) {
-            std::wstring haystack = Lower(s.fromName + L"\n" + s.from + L"\n" + s.subject + L"\n" + s.to);
+            std::wstring haystack = LowerCase(s.fromName + L"\n" + s.from + L"\n" + s.subject + L"\n" + s.to);
             if (std::all_of(words.begin(), words.end(), [&](const std::wstring& w) { return haystack.find(w) != std::wstring::npos; })) {
                 rows.push_back(s);
             }
@@ -997,7 +1065,7 @@ struct MessagesView::Impl {
         bool drafts = false;
         if (!IsOutbox()) {
             const Mailbox* mailbox = Current();
-            std::string draftsPath = JsonString(Account(), "draftsPath");
+            std::string draftsPath = SpecialPath("\\Drafts");
             if (!mailbox || !mailbox->selectable) {
                 mailbox = nullptr;
                 for (const Mailbox& m : mailboxes) {
@@ -1010,7 +1078,7 @@ struct MessagesView::Impl {
             name = mailbox ? mailbox->name : L"Inbox";
             drafts = mailbox && !draftsPath.empty() && mailbox->path == draftsPath;
         }
-        json values = {{"from", JsonString(Account(), "address")}};
+        json values = {{"from", Address()}};
         bool ok = EditDialog(
             MainWindow(), L"New message in " + name,
             {{L"From", "from", {}}, {L"To", "to", {}}, {L"Cc", "cc", {}}, {L"Subject", "subject", {}}, {L"Message text", "text", {}, true}}, values,
@@ -1188,7 +1256,7 @@ struct MessagesView::Impl {
         bool anyFlagged = std::any_of(selected.begin(), selected.end(), [](const Summary* s) { return s->flagged; });
         bool one = selected.size() == 1;
         const Mailbox* mailbox = Current();
-        std::string trashPath = JsonString(Account(), "trashPath");
+        std::string trashPath = SpecialPath("\\Trash");
         bool forGood = IsOutbox() || (mailbox && !trashPath.empty() && mailbox->path == trashPath);
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | (anyUnread ? 0 : MF_GRAYED), kMarkRead, L"Mark as &read\tCtrl+Q");
@@ -1259,7 +1327,7 @@ struct MessagesView::Impl {
     }
 
     void UpdateSortTitle() {
-        std::wstring text = Words(gen::words::SortBy, {{L"{key}", Lower(SortInfoOf(g_place.sort).label)}}) + (g_place.ascending ? L" ↑" : L" ↓");
+        std::wstring text = Words(gen::words::SortBy, {{L"{key}", LowerCase(SortInfoOf(g_place.sort).label)}}) + (g_place.ascending ? L" ↑" : L" ↓");
         SetWindowTextW(sort, text.c_str());
     }
 
@@ -2398,6 +2466,8 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
                  ui::IconButton(parent, "save", gen::words::SaveEml, IDC_MSG_SAVE)};
     v.folderPanel = MakeFolderPanel(parent);
     v.account = ui::Choice(v.folderPanel, IDC_MSG_ACCOUNT);
+    SetWindowSubclass(v.account, AccountBoxProc, 0, 0);
+    AccessibleName(v.account, L"Account");
     v.folders = CreateWindowExW(0, L"LISTBOX", L"Folders",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0,
                                 0, 0, v.folderPanel, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_MSG_FOLDERS)), GetModuleHandleW(nullptr), nullptr);
@@ -2414,7 +2484,7 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     SendMessageW(v.wrap, BM_SETCHECK, g_place.wrapSource ? BST_CHECKED : BST_UNCHECKED, 0);
     v.title = ui::Label(parent, L"", IDC_MSG_TITLE, SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS);
     v.search = ui::Field(parent, IDC_MSG_SEARCH);
-    ui::Placeholder(v.search, gen::words::Search, L"Search messages");
+    ui::SearchField(v.search, gen::words::Search, L"Search messages");
     v.sort = ui::Button(parent, L"", IDC_MSG_SORT);
     v.list = CreateWindowExW(
         0, L"LISTBOX", L"Messages",
@@ -2453,7 +2523,13 @@ MessagesView::MessagesView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     v.preview.Create(parent, [](const std::wstring& error) { ReportError(Narrow(error)); });
     v.FollowLook();
     v.ShowNothing(0);
-    v.LoadAccounts();
+    v.accountsListener = ListenToAccounts([](bool list) {
+        if (g_view && list) {
+            g_view->impl_->AccountsListed();
+        }
+    });
+    LoadAccountList();
+    v.AccountsListed();
 }
 
 MessagesView::~MessagesView() {
@@ -2461,6 +2537,7 @@ MessagesView::~MessagesView() {
     if (g_view == this) {
         g_view = nullptr;
     }
+    StopListening(v.accountsListener);
     if (v.storeTimer) {
         KillTimer(nullptr, v.storeTimer);
     }
@@ -2689,8 +2766,8 @@ bool MessagesView::Command(int id, int code) {
     }
     switch (id) {
         case IDC_MSG_ACCOUNT:
-            if (code == CBN_SELCHANGE) {
-                v.AccountChanged();
+            if (code == kOpenPicker) {
+                v.PickAccount(g_typed);
             }
             return true;
         case IDC_MSG_FOLDERS:

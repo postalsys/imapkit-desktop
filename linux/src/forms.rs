@@ -51,6 +51,24 @@ pub fn check_rejected(values: &Values) -> Option<String> {
     }
 }
 
+/// What is wrong with a rejected recipient while it is typed: Some(None) while the address is empty (Add waits for
+/// it), Some(reason) for a reply code that will not do, None when it will do
+pub fn rejected_ready(values: &Values) -> Option<Option<String>> {
+    if text(values, "address").trim().is_empty() {
+        return Some(None);
+    }
+    check_rejected(values).map(Some)
+}
+
+/// What is wrong with an OAuth client while it is typed: Some(None) while the client ID is empty, Some(reason) for a
+/// client ID that is taken, None when it will do (a client without redirect URIs takes loopback ones on any port)
+pub fn client_ready(clients: &[Value], index: Option<usize>, values: &Values) -> Option<Option<String>> {
+    if text(values, "id").trim().is_empty() {
+        return Some(None);
+    }
+    check_client(clients, index, values).map(Some)
+}
+
 /// What is wrong with an OAuth client
 pub fn check_client(clients: &[Value], index: Option<usize>, values: &Values) -> Option<String> {
     let id = text(values, "id");
@@ -88,11 +106,6 @@ pub fn script_rule(rule: &Value) -> (String, String) {
         .unwrap_or_default();
     effects.sort();
     (format!("On {on} matching {matching}"), effects.join(", "))
-}
-
-/// "1 message", "2 messages"
-pub fn plural(count: u64, word: &str) -> String {
-    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]
@@ -147,6 +160,34 @@ mod tests {
             None
         );
         assert!(check_client(&clients, None, &values(json!({ "id": "" }))).is_some());
+        // while typed: empty fields keep the button waiting without a reason, a wrong value says why
+        assert_eq!(
+            rejected_ready(&values(json!({ "address": " ", "code": "550" }))),
+            Some(None)
+        );
+        assert_eq!(
+            rejected_ready(&values(json!({ "address": "a", "code": "250" }))),
+            Some(Some(words::REPLY_CODE.to_string()))
+        );
+        assert_eq!(rejected_ready(&values(json!({ "address": "a", "code": "550" }))), None);
+        assert_eq!(client_ready(&clients, None, &values(json!({ "id": " " }))), Some(None));
+        assert_eq!(client_ready(&clients, None, &values(json!({ "id": "app" }))), None);
+        assert_eq!(
+            client_ready(
+                &clients,
+                None,
+                &values(json!({ "id": "imapkit", "redirectUris": "http://127.0.0.1/" }))
+            ),
+            Some(Some("There is already a client imapkit.".to_string()))
+        );
+        assert_eq!(
+            client_ready(
+                &clients,
+                None,
+                &values(json!({ "id": "app", "redirectUris": "http://127.0.0.1/" }))
+            ),
+            None
+        );
     }
 
     #[test]
@@ -162,7 +203,5 @@ mod tests {
             script_rule(&json!({ "drop": true })),
             ("On command matching everything".to_string(), "drop true".to_string())
         );
-        assert_eq!(plural(1, "message"), "1 message");
-        assert_eq!(plural(0, "session"), "0 sessions");
     }
 }

@@ -28,17 +28,36 @@ public static string[] AccessibleNames(IntPtr hwnd) {
     for (int i = 0; i < names.Length; i++) { names[i] = accessible.get_accName(i + 1); }
     return names;
 }
-// the names and descriptions of the items of a control (a list view's rows: their first column, then the others)
-public static string[] AccessibleItems(IntPtr hwnd) {
+// the names and descriptions of the first `count` items of a control (a list view's rows: their first column, then
+// the others), all of them with AccessibleItems
+public static string[] AccessibleFirst(IntPtr hwnd, int count) {
     Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
     object found;
     if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
     var accessible = (Accessibility.IAccessible)found;
-    var items = new string[accessible.accChildCount];
+    var items = new string[Math.Min(count, accessible.accChildCount)];
     for (int i = 0; i < items.Length; i++) {
         try { items[i] = accessible.get_accName(i + 1) + " " + accessible.get_accDescription(i + 1); } catch (ArgumentException) { items[i] = ""; }
     }
     return items;
+}
+public static string[] AccessibleItems(IntPtr hwnd) { return AccessibleFirst(hwnd, int.MaxValue); }
+[DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
+// the names of the selected items of a control (MSAA's selection: one child, or an enumeration of several)
+public static string[] AccessibleSelection(IntPtr hwnd) {
+    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+    object found;
+    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
+    var accessible = (Accessibility.IAccessible)found;
+    object selection = accessible.accSelection;
+    var names = new System.Collections.Generic.List<string>();
+    if (selection is int) { names.Add(accessible.get_accName(selection)); }
+    var items = selection as System.Runtime.InteropServices.ComTypes.IEnumVARIANT;
+    if (items != null) {
+        object[] one = new object[1];
+        while (items.Next(1, one, IntPtr.Zero) == 0) { names.Add(accessible.get_accName(one[0])); }
+    }
+    return names.ToArray();
 }
 // the name of a control as screen readers get it (a field's comes from the label before it)
 public static string AccessibleName(IntPtr hwnd) {
@@ -112,7 +131,10 @@ public static void MoveTo(int x, int y) { Mouse(x, y, 0); }
 static void Key(ushort vk, bool up) {
     var input = new Input { type = 1 };
     input.key.vk = vk;
-    input.key.flags = up ? 2u : 0u;
+    // the arrows, Home, End, Page Up and Down, Insert and Delete are extended keys: without the flag Shift and the
+    // number pad's keys of a Num Lock that is on, Windows lets Shift go for them
+    bool extended = (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E;
+    input.key.flags = (up ? 2u : 0u) | (extended ? 1u : 0u);
     SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input)));
     System.Threading.Thread.Sleep(40);
 }
@@ -138,10 +160,12 @@ $IDC_RESTART = 410; $IDC_DISCARD = 411; $IDC_BAR_TEXT = 412; $IDC_SESSIONS = 420
 # the menu ids of the sections, 2000 and their index in the table (host-win/src/main.cpp)
 $SECTION_BASE = 2000
 
-# the words of a window (a control, a drop-down list answers with its chosen item)
+# the words of a window (a control, a drop-down list answers with its chosen item), all of them (a log is long)
 function TextOf([IntPtr]$window) {
-    $buffer = New-Object System.Text.StringBuilder 1024
-    [void][Native.Win]::SendMessage($window, $WM_GETTEXT, [IntPtr]1024, $buffer)
+    # WM_GETTEXTLENGTH
+    $length = [int][Native.Win]::SendMessage($window, 0x000E, [IntPtr]::Zero, [IntPtr]::Zero) + 1
+    $buffer = New-Object System.Text.StringBuilder ([Math]::Max($length, 1024))
+    [void][Native.Win]::SendMessage($window, $WM_GETTEXT, [IntPtr]$buffer.Capacity, $buffer)
     $buffer.ToString()
 }
 

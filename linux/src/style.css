@@ -186,3 +186,29 @@ row.conflict .subtitle {
 .linked-part {
     box-shadow: inset 0 0 0 2px var(--accent-color);
 }
+
+/* The Default badge of the account that gets the mail naming no account, in the Accounts table */
+.accounts-badge {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background-color: alpha(var(--accent-bg-color), 0.15);
+    color: var(--accent-color);
+    font-weight: bold;
+}
+
+/* The Accounts table: its headings readable (at least 4.5:1), its rows without padding of their own, so their heights
+   stay whole pixels (accounts.rs, ROW_HEIGHT) */
+.accounts-table > header > button > box {
+    color: alpha(currentColor, 0.75);
+}
+
+.accounts-table > listview > row > cell {
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+/* The dash of an account whose mailboxes are not open yet: 2 px, in the secondary text color (at least 3:1) */
+.accounts-not-opened {
+    background-color: alpha(currentColor, 0.6);
+    margin-right: 2px;
+}

@@ -20,28 +20,39 @@ describe('overview', () => {
     it('gives the groups and rows stable ids', () => {
         const config = { ...DEFAULT_CONFIG, oauth: { ...DEFAULT_CONFIG.oauth, enabled: true } };
         const result = overview(config, { running: false });
-        assert.deepEqual(Object.keys(result), ['accounts', 'account', 'clientSettings', 'text']);
+        assert.deepEqual(Object.keys(result), ['clientSettings', 'text']);
         assert.deepEqual(
             result.clientSettings.map(group => [group.id, group.rows.map(row => row.id)]),
             [
-                ['imap', ['server', 'port', 'security', 'imapsPort']],
+                ['imap', ['server', 'port', 'security', 'imapsPort', 'login']],
                 ['smtp', ['server', 'port', 'security', 'login']],
-                ['account', ['username', 'password']],
                 ['oauth', ['issuer', 'discovery', 'clientId', 'scopes', 'redirect']]
             ]
         );
     });
 
-    it('gives the client settings of the first account', () => {
+    it('gives the client settings, with the Login rows pointing to the accounts', () => {
         const result = overview(DEFAULT_CONFIG, running);
-        assert.deepEqual(values(result, 'Incoming mail (IMAP)'), { Server: 'localhost', Port: '1143', Security: 'STARTTLS', 'Or port': '1993 with SSL/TLS' });
+        assert.deepEqual(values(result, 'Incoming mail (IMAP)'), {
+            Server: 'localhost',
+            Port: '1143',
+            Security: 'STARTTLS',
+            'Or port': '1993 with SSL/TLS',
+            Login: 'A test account'
+        });
         assert.deepEqual(values(result, 'Outgoing mail (SMTP)'), {
             Server: 'localhost',
             Port: '1025',
             Security: 'STARTTLS',
             Login: 'Any user name and password'
         });
-        assert.deepEqual(values(result, 'Account'), { 'User name': 'testuser', Password: 'testpass' });
+        const logins = result.clientSettings.flatMap(group => group.rows.filter(row => row.id === 'login'));
+        assert.equal(logins.length, 2);
+        assert.ok(logins.every(row => row.note === true && row.link === 'accounts'));
+        assert.equal(
+            result.clientSettings.some(group => group.id === 'account'),
+            false
+        );
     });
 
     it('says SMTP needs a test account when it requires a login', () => {
@@ -72,7 +83,7 @@ describe('overview', () => {
         assert.doesNotMatch(result.text, /OAuth|2143/);
     });
 
-    it('shows the account asked for, lists every account, and falls back to the first', () => {
+    it('leaves the accounts out, whatever they are and however they change', () => {
         const config = {
             ...DEFAULT_CONFIG,
             users: [
@@ -80,29 +91,11 @@ describe('overview', () => {
                 { username: 'bob', password: 'b2' }
             ]
         };
-        const bob = overview(config, { running: false }, { account: 'bob' });
-        assert.deepEqual(bob.accounts, ['alice', 'bob']);
-        assert.equal(bob.account, 'bob');
-        assert.deepEqual(values(bob, 'Account'), { 'User name': 'bob', Password: 'b2' });
-        assert.match(bob.text, /User name: bob/);
-        const gone = overview(config, { running: false }, { account: 'carol' });
-        assert.equal(gone.account, 'alice');
-        assert.equal(values(gone, 'Account')['User name'], 'alice');
-        // a pending password change of the shown account is pending on its row
-        const changed = { ...config, users: [config.users[0], { username: 'bob', password: 'new' }] };
-        const pending = overview(changed, running, { pending: true, applied: config, account: 'bob' });
-        const password = pending.clientSettings.find(group => group.id === 'account').rows.find(row => row.id === 'password');
-        assert.deepEqual([password.value, password.pending], ['b2', 'new']);
-        // an account only the unsaved settings have shows as coming with the restart
-        const added = { ...config, users: [...config.users, { username: 'carol', password: 'c3' }] };
-        const carol = overview(added, running, { pending: true, applied: config, account: 'carol' });
-        const group = carol.clientSettings.find(other => other.id === 'account');
-        assert.equal(group.pending, true);
-        assert.deepEqual(
-            group.rows.map(row => row.value),
-            ['carol', 'c3']
-        );
-        assert.doesNotMatch(carol.text, /carol/);
+        const changed = { ...config, users: [{ username: 'carol', password: 'c3' }] };
+        for (const result of [overview(config, { running: false }), overview(changed, running, { pending: true, applied: config })]) {
+            assert.doesNotMatch(JSON.stringify(result), /alice|bob|carol|a1|b2|c3|testpass/);
+            assert.ok(result.clientSettings.every(group => !group.pending && group.rows.every(row => !('pending' in row))));
+        }
     });
 
     it('marks the SMTP login row as a note, not a value to copy', () => {
@@ -131,7 +124,7 @@ describe('overview', () => {
         const pending = Object.fromEntries(
             result.clientSettings.flatMap(group => group.rows.filter(row => 'pending' in row).map(row => [`${group.id}.${row.id}`, row.pending]))
         );
-        assert.deepEqual(pending, { 'smtp.port': '2025', 'account.username': 'alice', 'account.password': 'secret' });
+        assert.deepEqual(pending, { 'smtp.port': '2025' });
     });
 
     it('names this computer when listening on every interface, and an IPv6 issuer in brackets', () => {
@@ -146,6 +139,8 @@ describe('overview', () => {
     it('writes every group as text for Copy all', () => {
         const { text } = overview(DEFAULT_CONFIG, running);
         assert.match(text, /^Incoming mail \(IMAP\)\n {2}Server: localhost\n {2}Port: 1143\n/);
-        assert.match(text, /\n\nAccount\n {2}User name: testuser\n {2}Password: testpass$/);
+        assert.match(text, /\n {2}Login: A test account\n\nOutgoing mail \(SMTP\)\n/);
+        assert.match(text, /\n {2}Login: Any user name and password$/);
+        assert.doesNotMatch(text, /testuser|testpass/);
     });
 });
