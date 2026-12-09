@@ -107,6 +107,9 @@ export function storageSummary(storage) {
 // the counters of an account whose mailboxes were not opened
 const NOT_BUILT = Object.freeze({ messages: null, sessions: 0 });
 
+// the counters of one account, NOT_BUILT when its mailboxes were not opened
+const countsOf = (counts, name) => counts.get(name) || NOT_BUILT;
+
 // longer chunks of protocol traffic are cut in the log, a FETCH of a large message would flood it
 const TRACE_LIMIT = 8 * 1024;
 
@@ -394,7 +397,7 @@ export class MailServer extends EventEmitter {
         const counts = this.accountCounts();
         let defaults = null;
         return (this.config.users || []).map(({ username }) => {
-            const { messages, sessions } = counts.get(username) || NOT_BUILT;
+            const { messages, sessions } = countsOf(counts, username);
             const summary = { user: username, address: accountAddress(username), sessions };
             if (messages !== null) {
                 // an opened account: its mailboxes as they are now, listing them opens nothing
@@ -417,7 +420,7 @@ export class MailServer extends EventEmitter {
         const defaultAccount = this.config.defaultAccount;
         const counts = this.accountCounts();
         return (this.config.users || []).map(user => {
-            const { messages, sessions } = counts.get(user.username) || NOT_BUILT;
+            const { messages, sessions } = countsOf(counts, user.username);
             return { user: user.username, password: user.password, messages, sessions, default: user.username === defaultAccount };
         });
     }
@@ -447,7 +450,7 @@ export class MailServer extends EventEmitter {
      */
     accountCounters(names) {
         const counts = this.accountCounts();
-        return [...names].map(user => Object.assign({ user }, counts.get(user) || NOT_BUILT));
+        return [...names].map(user => Object.assign({ user }, countsOf(counts, user)));
     }
 
     /**
@@ -559,7 +562,7 @@ export class MailServer extends EventEmitter {
         const counts = this.accountCounts();
         const accounts = {};
         for (const { username } of this.config.users || []) {
-            const built = (counts.get(username) || NOT_BUILT).messages !== null;
+            const built = countsOf(counts, username).messages !== null;
             const storage = built ? this.imap.control.account(username).snapshot() : this.storage.accounts[username];
             if (storage) {
                 accounts[username] = storage;
