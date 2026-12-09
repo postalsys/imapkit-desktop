@@ -263,8 +263,11 @@ export function sortAccountRows(rows, sort, ascending) {
     return rows.sort((a, b) => direction * compare(value(a), value(b)) || collator.compare(a.user, b.user));
 }
 
+// `one` for 1, else the number with thousands separators before `many`: "1 session is", "1,200 sessions are"
+export const countOf = (n, one, many) => (n === 1 ? one : n.toLocaleString('en-US') + ' ' + many);
+
 // "1 account" or "1,200 accounts"
-export const plural = (n, one, many) => (n === 1 ? one : n.toLocaleString('en-US') + ' ' + many);
+export const count = (n, word) => countOf(n, '1 ' + word, word + 's');
 
 /**
  * The question before removing accounts with connected sessions
@@ -276,8 +279,8 @@ export const plural = (n, one, many) => (n === 1 ? one : n.toLocaleString('en-US
  */
 export function removeQuestion(accounts, sessions, name) {
     return {
-        title: accounts === 1 && name ? 'Remove ' + name + '?' : 'Remove ' + plural(accounts, '1 account', 'accounts') + '?',
-        text: plural(sessions, '1 connected session is', 'connected sessions are') + ' disconnected.'
+        title: accounts === 1 && name ? 'Remove ' + name + '?' : 'Remove ' + count(accounts, 'account') + '?',
+        text: countOf(sessions, '1 connected session is', 'connected sessions are') + ' disconnected.'
     };
 }
 
@@ -291,19 +294,19 @@ export function changeSummary(counts) {
     const parts = [];
     const { created = 0, updated = 0, skipped = 0, removed = 0, disconnected = 0 } = counts;
     if (created || !(updated || skipped || removed)) {
-        parts.push('added ' + plural(created, '1 account', 'accounts'));
+        parts.push('added ' + count(created, 'account'));
     }
     if (updated) {
-        parts.push('changed the password of ' + plural(updated, '1 account', 'accounts'));
+        parts.push('changed the password of ' + count(updated, 'account'));
     }
     if (skipped) {
-        parts.push('skipped ' + plural(skipped, '1 that already exists', 'that already exist'));
+        parts.push('skipped ' + countOf(skipped, '1 that already exists', 'that already exist'));
     }
     if (removed) {
-        parts.push('removed ' + plural(removed, '1 account', 'accounts'));
+        parts.push('removed ' + count(removed, 'account'));
     }
     if (disconnected) {
-        parts.push('disconnected ' + plural(disconnected, '1 session', 'sessions'));
+        parts.push('disconnected ' + count(disconnected, 'session'));
     }
     const text = parts.join(', ');
     return text.charAt(0).toUpperCase() + text.slice(1) + '.';

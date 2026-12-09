@@ -18,7 +18,8 @@ import {
     removeQuestion,
     changeSummary,
     failure,
-    plural
+    count,
+    countOf
 } from './accounts.js';
 
 // the counters of changed accounts are sent at most this often
@@ -270,12 +271,10 @@ export function accountsSection(server, { saveConfig, saveStorage, send }) {
 }
 
 // the line of the Add several dialog about the user names that exist
-const existingQuestion = (existing, count) =>
-    existing === count
-        ? (count === 1 ? 'The account already exists' : 'All of them already exist') + ', nothing is added.'
-        : existing.toLocaleString('en-US') + ' of them already ' + (existing === 1 ? 'exists and is' : 'exist and are') + ' skipped.';
-
-const many = (n, word) => plural(n, '1 ' + word, word + 's');
+const existingQuestion = (existing, total) =>
+    existing === total
+        ? (total === 1 ? 'The account already exists' : 'All of them already exist') + ', nothing is added.'
+        : countOf(existing, '1 of them already exists and is', 'of them already exist and are') + ' skipped.';
 
 // the protocol log lines of the account changes (index.js ACTIONS), never with a password
 export const ACCOUNT_ACTIONS = {
@@ -286,9 +285,9 @@ export const ACCOUNT_ACTIONS = {
         }
         return params.password === undefined ? null : 'Changed the password of ' + params.user;
     },
-    removeAccounts: (params, result) => 'Removed ' + (result.removed === 1 ? 'the account ' + params.users[0] : many(result.removed, 'account')),
+    removeAccounts: (params, result) => 'Removed ' + (result.removed === 1 ? 'the account ' + params.users[0] : count(result.removed, 'account')),
     setDefaultAccount: params => 'Made ' + params.user + ' the default account',
-    addAccounts: (params, result) => (result.created ? 'Added ' + many(result.created, 'account') : null),
+    addAccounts: (params, result) => (result.created ? 'Added ' + count(result.created, 'account') : null),
     importUsers: (params, result) => 'Imported a users file (' + result.text.replace(/\.$/, '').toLowerCase() + ')',
-    exportUsers: (params, result) => 'Exported ' + many(result.exported, 'account') + ' to a users file'
+    exportUsers: (params, result) => 'Exported ' + count(result.exported, 'account') + ' to a users file'
 };
