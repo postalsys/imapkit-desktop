@@ -126,6 +126,10 @@ const std::vector<AccountRow>& AccountList() {
     return g_model.rows;
 }
 
+bool HasAccount(const std::string& user) {
+    return g_model.byUser.count(user) > 0;
+}
+
 const std::string& DefaultAccount() {
     return g_model.defaultAccount;
 }
@@ -184,6 +188,12 @@ namespace {
 AccountsView* g_view = nullptr;
 
 enum Column { kUser, kPassword, kMessages, kSessions, kColumns };
+constexpr const wchar_t* kTitles[kColumns] = {gen::words::ColumnUser, gen::words::ColumnPassword, gen::words::ColumnMessages, gen::words::ColumnSessions};
+
+// the columns of counts, their words at the right
+bool IsCount(int column) {
+    return column == kMessages || column == kSessions;
+}
 // sizes at 96 DPI
 constexpr int kSearchWidth = 280;
 // how long what a change did shows after the count
@@ -203,6 +213,11 @@ std::wstring CellText(const AccountRow& row, int column) {
     }
 }
 
+// whether the user name of `row` holds `needle` (lower case), every row for an empty one
+bool Matches(const AccountRow& row, const std::wstring& needle) {
+    return needle.empty() || row.lower.find(needle) != std::wstring::npos;
+}
+
 }  // namespace
 
 std::vector<size_t> MatchingAccounts(const std::wstring& text) {
@@ -210,7 +225,7 @@ std::vector<size_t> MatchingAccounts(const std::wstring& text) {
     std::vector<size_t> found;
     found.reserve(g_model.rows.size());
     for (size_t i = 0; i < g_model.rows.size(); i++) {
-        if (needle.empty() || g_model.rows[i].lower.find(needle) != std::wstring::npos) {
+        if (Matches(g_model.rows[i], needle)) {
             found.push_back(i);
         }
     }
@@ -323,7 +338,7 @@ struct AccountsView::Impl {
         std::wstring needle = LowerCase(GetWindowString(search));
         shown.clear();
         for (size_t index : order) {
-            if (needle.empty() || g_model.rows[index].lower.find(needle) != std::wstring::npos) {
+            if (Matches(g_model.rows[index], needle)) {
                 shown.push_back(index);
             }
         }
@@ -350,8 +365,7 @@ struct AccountsView::Impl {
 
     // the counters of some accounts changed: drawn again, sorted again when the order is by them
     void CountersChanged() {
-        if ((sortColumn == kMessages || sortColumn == kSessions) &&
-            !std::is_sorted(order.begin(), order.end(), [this](size_t a, size_t b) { return Before(a, b); })) {
+        if (IsCount(sortColumn) && !std::is_sorted(order.begin(), order.end(), [this](size_t a, size_t b) { return Before(a, b); })) {
             sorted = false;
             Rebuild();
         } else {
@@ -455,7 +469,7 @@ struct AccountsView::Impl {
             if (ListView_GetColumnWidth(list, column) <= 0 || !Header_GetItemRect(ListView_GetHeader(list), column, &cell)) {
                 continue;
             }
-            bool number = column == kMessages || column == kSessions;
+            bool number = IsCount(column);
             RECT text = CellWords(cell, box);
             std::wstring words = CellText(*row, column);
             UINT format = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | (number ? DT_RIGHT : DT_LEFT);
@@ -493,10 +507,8 @@ struct AccountsView::Impl {
             const look::AlphaMask& chevron = CachedIcon(ascending ? "chevron_up" : "chevron_down", Px(10));
             canvas.Mask(chevron, (box.left + box.right - chevron.size) / 2, box.top, look::Color(look::Role::GrayText));
         }
-        const wchar_t* titles[] = {gen::words::ColumnUser, gen::words::ColumnPassword, gen::words::ColumnMessages, gen::words::ColumnSessions};
-        bool number = column == kMessages || column == kSessions;
-        canvas.Text(column < kColumns ? titles[column] : L"", CellWords(box, box), look::Color(look::Role::Text), fonts.text,
-                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | (number ? DT_RIGHT : DT_LEFT));
+        canvas.Text(column < kColumns ? kTitles[column] : L"", CellWords(box, box), look::Color(look::Role::Text), fonts.text,
+                    DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS | (IsCount(column) ? DT_RIGHT : DT_LEFT));
     }
 
     // nothing matches the search: said in the middle of the empty list
@@ -937,11 +949,10 @@ AccountsView::AccountsView(HWND parent, const Fonts& fonts) : impl_(std::make_un
     ListView_SetExtendedListViewStyle(v.list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     SetWindowSubclass(v.list, ListProc, 0, 0);
     AccessibleName(v.list, L"Accounts");
-    const wchar_t* titles[] = {gen::words::ColumnUser, gen::words::ColumnPassword, gen::words::ColumnMessages, gen::words::ColumnSessions};
     for (int i = 0; i < kColumns; i++) {
         LVCOLUMNW column = {LVCF_TEXT | LVCF_WIDTH | LVCF_FMT};
-        column.fmt = i == kMessages || i == kSessions ? LVCFMT_RIGHT : LVCFMT_LEFT;
-        column.pszText = const_cast<wchar_t*>(titles[i]);
+        column.fmt = IsCount(i) ? LVCFMT_RIGHT : LVCFMT_LEFT;
+        column.pszText = const_cast<wchar_t*>(kTitles[i]);
         column.cx = v.Px(120);
         ListView_InsertColumn(v.list, i, &column);
     }

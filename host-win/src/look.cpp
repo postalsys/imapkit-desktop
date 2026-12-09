@@ -967,12 +967,12 @@ bool HeaderInk(HWND list, LPARAM lParam, LRESULT& result) {
     return false;
 }
 
-void ListRowBack(Canvas& canvas, const RECT& box, bool selected, bool hot, UINT dpi) {
+void ListRowBack(Canvas& canvas, const RECT& box, bool selected, bool hot, UINT dpi, int inset, int markInset) {
     bool dark = Dark();
-    RECT pill = {box.left + Scale(4, dpi), box.top + Scale(1, dpi), box.right - Scale(4, dpi), box.bottom - Scale(1, dpi)};
+    RECT pill = {box.left + Scale(4, dpi), box.top + Scale(inset, dpi), box.right - Scale(4, dpi), box.bottom - Scale(inset, dpi)};
     if (selected) {
         canvas.Fill(pill, fill::Selected(dark), Scale(4, dpi));
-        RECT mark = {pill.left, pill.top + Scale(5, dpi), pill.left + Scale(3, dpi), pill.bottom - Scale(5, dpi)};
+        RECT mark = {pill.left, pill.top + Scale(markInset, dpi), pill.left + Scale(3, dpi), pill.bottom - Scale(markInset, dpi)};
         canvas.Fill(mark, Argb(255, Color(Role::Accent)), Scale(2, dpi));
     } else if (hot) {
         canvas.Fill(pill, fill::Hot(dark), Scale(4, dpi));

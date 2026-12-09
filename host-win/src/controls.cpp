@@ -574,14 +574,18 @@ int ButtonWidth(HWND button) {
     if (GetPropW(button, kIcon)) {
         return Px(button, 36) + 2 * Px(button, kRingSpace);
     }
-    HDC dc = GetDC(button);
-    int words = look::TextWidth(dc, FontOf(button), GetWindowString(button));
-    ReleaseDC(button, dc);
+    return ButtonWidthFor(GetWindowString(button), FontOf(button), look::WindowDpi(button), GetPropW(button, kLead) != nullptr);
+}
+
+int ButtonWidthFor(const std::wstring& text, HFONT font, UINT dpi, bool lead) {
+    HDC dc = GetDC(nullptr);
+    int words = look::TextWidth(dc, font, text);
+    ReleaseDC(nullptr, dc);
     // a leading glyph: its 12 pixels and the gap after it
-    if (GetPropW(button, kLead)) {
-        words += Px(button, 18);
+    if (lead) {
+        words += look::Scale(18, dpi);
     }
-    return std::max(Px(button, 72), words + Px(button, 24)) + 2 * Px(button, kRingSpace);
+    return std::max(look::Scale(72, dpi), words + look::Scale(24, dpi)) + 2 * look::Scale(kRingSpace, dpi);
 }
 
 int ButtonHeight(UINT dpi) {

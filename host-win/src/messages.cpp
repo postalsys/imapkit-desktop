@@ -631,12 +631,9 @@ struct MessagesView::Impl {
         if (!AccountListLoaded() || AccountList().empty()) {
             return;
         }
-        const std::vector<AccountRow>& known = AccountList();
-        bool exists = std::any_of(known.begin(), known.end(), [](const AccountRow& row) { return row.user == g_place.account; });
-        if (!exists) {
+        if (!HasAccount(g_place.account)) {
             const std::string& fallback = DefaultAccount();
-            bool listed = std::any_of(known.begin(), known.end(), [&](const AccountRow& row) { return row.user == fallback; });
-            Choose(listed ? fallback : known[0].user);
+            Choose(HasAccount(fallback) ? fallback : AccountList()[0].user);
             return;
         }
         ShowAccount();

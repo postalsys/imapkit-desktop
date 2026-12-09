@@ -104,11 +104,20 @@ function ClickRow([string]$title) {
     [Native.Win]::Click($point.X, $point.Y)
     return $true
 }
-# a section shown through its sidebar row, clicked once more when the remote desktop dropped the click
+# a section shown through its sidebar row, clicked once more when the remote desktop dropped the click (the pointer
+# still moving); false when the sidebar has no row for it
 function GoToSection([string]$title) {
-    [void](ClickRow $title)
+    if (-not (ClickRow $title)) { return $false }
     if (-not (WaitFor { (SectionTitle) -eq $title } 2)) { [void](ClickRow $title) }
     [void](WaitFor { (SectionTitle) -eq $title } 5)
+    return $true
+}
+# a click, and once more when $Done does not come within $Retry seconds (a click the remote desktop drops now and
+# then); whether $Done came within $Seconds more
+function ClickUntil([scriptblock]$Click, [scriptblock]$Done, [int]$Retry = 2, [int]$Seconds = 5) {
+    [void](& $Click)
+    if (-not (WaitFor $Done $Retry)) { [void](& $Click) }
+    [bool](WaitFor $Done $Seconds)
 }
 # a click in the middle of a window (a button)
 function ClickWindow([IntPtr]$window) {
@@ -141,7 +150,7 @@ function BarShown { [Native.Win]::IsWindowVisible([Native.Win]::GetDlgItem((Sect
 # Overview: where it listens, the client settings, a changed port with the restart bar, Restart
 function OverviewSteps {
     Say '-- Overview'
-    GoToSection 'Overview'
+    [void](GoToSection 'Overview')
     Check ([bool](WaitFor { HasText 'A test account' } 10)) 'Overview lists the client settings'
     Check (HasText "$script:imap") "the client settings show the IMAP port ($script:imap)"
     Check (-not (HasText 'Status')) 'Overview has no Status group, the sidebar shows the state'
@@ -161,7 +170,7 @@ function OverviewSteps {
 # Extensions: the catalog in groups, a switch that loads another extension, the restart bar, Discard
 function ExtensionsSteps {
     Say '-- Extensions'
-    GoToSection 'Extensions'
+    [void](GoToSection 'Extensions')
     Check ([bool](WaitFor { @(Texts) | Where-Object { $_.StartsWith('QRESYNC') } } 10)) 'Extensions lists the catalog'
     # the search field: the section's only text field
     $search = @([Native.Win]::Children((Section), 'Edit'))[0]
@@ -206,9 +215,7 @@ function LoginClient([string]$user, [string]$password = 'testpass') {
 }
 function AccountsSteps([string]$appearance = 'light') {
     Say "-- Accounts ($appearance)"
-    [void](ClickRow 'Accounts')
-    if (-not (WaitFor { (SectionTitle) -eq 'Accounts' } 2)) { [void](ClickRow 'Accounts') }
-    [void](WaitFor { (SectionTitle) -eq 'Accounts' } 5)
+    [void](GoToSection 'Accounts')
     $section = Section
     $list = [Native.Win]::GetDlgItem($section, $IDC_ACC_LIST)
     $count = [Native.Win]::GetDlgItem($section, $IDC_ACC_COUNT)
@@ -239,7 +246,7 @@ function AccountsSteps([string]$appearance = 'light') {
         $alice.Client.Dispose()
         Check (-not (BarShown)) 'an account change shows no restart bar'
         # Overview: no Account group, the Login rows link to the accounts
-        GoToSection 'Overview'
+        [void](GoToSection 'Overview')
         Check ([bool](WaitFor { HasText 'A test account' } 10)) 'the Overview says A test account for the IMAP login'
         Check (@([Native.Win]::Children((Section), 'ComboBox') | Where-Object { (ComboItems $_) -contains 'alice@example.com' }).Count -eq 0) 'the Overview has no account picker'
         Check (-not (HasText 'testpass')) 'the Overview shows no password'
@@ -249,7 +256,7 @@ function AccountsSteps([string]$appearance = 'light') {
             ClickWindow $show
             Check ([bool](WaitFor { (SectionTitle) -eq 'Accounts' } 5)) "Show accounts opens Accounts ($(SectionTitle))"
         } else {
-            GoToSection 'Accounts'
+            [void](GoToSection 'Accounts')
         }
         [void](WaitFor { (SectionTitle) -eq 'Accounts' } 5)
         $section = Section
@@ -370,10 +377,7 @@ function AccountsSteps([string]$appearance = 'light') {
             param($name)
             SetText $search $name
             $row = { [Native.Win]::Click($corner.X + [int](120 * $Dpi / 96), $headerRect.Bottom + [int](12 * $Dpi / 96)) }
-            & $row
-            # a click the remote desktop drops now and then: clicked once more
-            if (-not (WaitFor { @([Native.Win]::AccessibleSelection($list)).Count -eq 1 } 2)) { & $row }
-            Check ([bool](WaitFor { @([Native.Win]::AccessibleSelection($list)).Count -eq 1 } 5)) "a click selects $name ($(@([Native.Win]::AccessibleSelection($list)) -join ', '))"
+            Check (ClickUntil $row { @([Native.Win]::AccessibleSelection($list)).Count -eq 1 }) "a click selects $name ($(@([Native.Win]::AccessibleSelection($list)) -join ', '))"
         }
         $fromMore = {
             param($key)
@@ -397,9 +401,7 @@ function AccountsSteps([string]$appearance = 'light') {
 # Messages' account picker: a search over the accounts; picks user0070, then testuser again
 function AccountPickerSteps([string]$appearance = 'light') {
     Say "-- the account picker ($appearance)"
-    [void](ClickRow 'Messages')
-    if (-not (WaitFor { (SectionTitle) -eq 'Messages' } 2)) { [void](ClickRow 'Messages') }
-    [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
+    [void](GoToSection 'Messages')
     # where the folders fold into a flyout, its picker opens it first (the account box lies on it)
     $folded = [Native.Win]::GetDlgItem((Section), 466)
     if ($folded -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($folded)) {
@@ -447,7 +449,7 @@ function ItemSheetsSteps([string]$appearance = 'light') {
     foreach ($form in $forms) {
         if ($appearance -eq 'dark' -and $form.Section -ne 'OAuth') { continue }
         # (no waiting for the section's data: the form is opened as soon as its button is there)
-        GoToSection $form.Section
+        [void](GoToSection $form.Section)
         $add = WaitFor { ButtonNamed (Section) $uiWords.add } 10
         if (-not $add) { Check $false "$($form.Section) has Add"; continue }
         # (the Clients group lies below the window at 150 percent: scrolled to, WM_VSCROLL SB_BOTTOM, as a user does)
@@ -482,17 +484,14 @@ function AccountsAllSteps { AccountsSteps; AccountPickerSteps; RestartBarSteps }
 # The restart bar takes its own room on every section: no control of the content lies over it (by the frames)
 function RestartBarSteps([string]$appearance = 'light') {
     Say "-- the restart bar on every section ($appearance)"
-    GoToSection 'Overview'
+    [void](GoToSection 'Overview')
     [void](WaitFor { (SectionTitle) -eq 'Overview' } 5)
     $field = WaitFor { FieldNamed 'IMAP port' } 10
     if (-not $field) { Check $false 'Overview has the IMAP port field'; return }
     SetText $field "$((FreePorts 1)[0])"
     Check ([bool](WaitFor { BarShown } 5)) 'a changed port shows the restart bar'
     foreach ($section in $sections) {
-        [void](ClickRow $section.Title)
-        if (-not (WaitFor { (SectionTitle) -eq $section.Title } 2)) { [void](ClickRow $section.Title) }
-        [void](WaitFor { (SectionTitle) -eq $section.Title } 5)
-        Settle
+        [void](ShowSection $section.Title)
         $view = Section
         $own = @($IDC_RESTART, $IDC_DISCARD, $IDC_BAR_TEXT)
         $viewRect = New-Object Native.Win+RECT
@@ -517,10 +516,7 @@ function RestartBarSteps([string]$appearance = 'light') {
             [void](Shot "win-$appearance-messages-restart")
         }
     }
-    ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD))
-    # a click the remote desktop drops now and then: clicked once more
-    if (-not (WaitFor { -not (BarShown) } 3)) { ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD)) }
-    $dropped = [bool](WaitFor { -not (BarShown) } 5)
+    $dropped = ClickUntil { ClickWindow ([Native.Win]::GetDlgItem((Section), $IDC_DISCARD)) } { -not (BarShown) } 3
     if (-not $dropped) { [void](Shot "win-$appearance-discard-failed") }
     Check $dropped 'Discard drops the change'
 }
@@ -528,7 +524,7 @@ function RestartBarSteps([string]$appearance = 'light') {
 # Connections: a client logs in and out, its session and its lines show
 function ConnectionsSteps {
     Say '-- Connections'
-    GoToSection 'Connections'
+    [void](GoToSection 'Connections')
     $client = New-Object System.Net.Sockets.TcpClient '127.0.0.1', $script:imap
     try {
         $stream = $client.GetStream()
@@ -559,7 +555,7 @@ function ConnectionsSteps {
 # Client: the IMAP server's preset, Connect, the greeting, a command and its answer, STARTTLS, Disconnect
 function ClientSteps {
     Say '-- Client'
-    GoToSection 'Client'
+    [void](GoToSection 'Client')
     $item = { param($id) [Native.Win]::GetDlgItem((Section), $id) }
     $session = { TextOf (& $item 442) }
     $state = { TextOf (& $item 443) }
@@ -668,10 +664,8 @@ $script:MessageHelpers = {
         & $clickRow 461 $name
     }
     $open = { param($subject)
-        if (-not (& $clickRow 462 $subject)) { Check $false "the list has $subject"; return }
-        # a click the remote desktop drops now and then: clicked once more
-        if (-not (WaitFor { (TextOf (& $item 481)) -eq $subject } 3)) { [void](& $clickRow 462 $subject) }
-        Check ([bool](WaitFor { (TextOf (& $item 481)) -eq $subject } 10)) "$subject opens ($(TextOf (& $item 481)))"
+        if ((& $rowOf 462 $subject) -lt 0) { Check $false "the list has $subject"; return }
+        Check (ClickUntil { & $clickRow 462 $subject } { (TextOf (& $item 481)) -eq $subject } 3 10) "$subject opens ($(TextOf (& $item 481)))"
     }
 }
 
@@ -682,7 +676,7 @@ function MessagesSteps {
     $room = ScreenRoom
     $wide = $room.Width -ge 1460 -and $room.Height -ge 920
     WindowSize ([Math]::Min(1440, $room.Width - 20)) ([Math]::Min(900, $room.Height - 20))
-    GoToSection 'Messages'
+    [void](GoToSection 'Messages')
     . $script:MessageHelpers
     $welcome = 'Welcome to ImapKit Desktop'
     Check ([bool](WaitFor { (& $rowOf 462 $welcome) -ge 0 } 15)) 'the Inbox shows the welcome message'
@@ -890,7 +884,7 @@ function StructureSteps {
     Say '-- Structure'
     $room = ScreenRoom
     WindowSize ([Math]::Min(1280, $room.Width - 20)) ([Math]::Min(860, $room.Height - 20))
-    GoToSection 'Messages'
+    [void](GoToSection 'Messages')
     [void](WaitFor { (SectionTitle) -eq 'Messages' } 5)
     . $script:MessageHelpers
     $visible = { param($id) [Native.Win]::IsWindowVisible((& $item $id)) }
@@ -1214,10 +1208,7 @@ function ListCount([IntPtr]$list) { [int][Native.Win]::SendMessage($list, $LB_GE
 function ListSel([IntPtr]$list) { [int][Native.Win]::SendMessage($list, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero) }
 # a section shown from the sidebar, settled; false when the sidebar has no row for it
 function ShowSection([string]$title) {
-    if (-not (ClickRow $title)) { return $false }
-    # a click the remote desktop drops now and then (the pointer still moving): clicked once more
-    if (-not (WaitFor { (SectionTitle) -eq $title } 2)) { [void](ClickRow $title) }
-    [void](WaitFor { (SectionTitle) -eq $title } 5)
+    if (-not (GoToSection $title)) { return $false }
     Settle
     return $true
 }
@@ -1482,13 +1473,11 @@ foreach ($appearance in 'light', 'dark') {
         while (($answer = $reader.ReadLine()) -and -not $answer.StartsWith('a ')) { }
 
         foreach ($section in $sections) {
-            if (-not (ClickRow $section.Title)) {
+            if (-not (GoToSection $section.Title)) {
                 Check $false "the sidebar has a row $($section.Title)"
                 continue
             }
-            # a click the remote desktop drops now and then (the pointer still moving): clicked once more
-            if (-not (WaitFor { (SectionTitle) -eq $section.Title } 2)) { [void](ClickRow $section.Title) }
-            Check ([bool](WaitFor { (SectionTitle) -eq $section.Title } 5)) "a click on $($section.Title) shows it ($(SectionTitle))"
+            Check ((SectionTitle) -eq $section.Title) "a click on $($section.Title) shows it ($(SectionTitle))"
             if ($section.Id -eq 'messages') { WaitPreviewSettled }
             MouseAway
             $bitmap = Shot "win-$appearance-$($section.Id)"
@@ -1503,8 +1492,7 @@ foreach ($appearance in 'light', 'dark') {
 
         if ($appearance -eq 'dark') {
             # the welcome message in dark
-            [void](ClickRow 'Messages')
-            if (-not (WaitFor { (SectionTitle) -eq 'Messages' } 2)) { [void](ClickRow 'Messages') }
+            [void](GoToSection 'Messages')
             $messagesList = [Native.Win]::GetDlgItem((Section), 462)
             $listed = WaitFor { [int][Native.Win]::SendMessage($messagesList, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero) -gt 0 } 10
             Check ([bool]$listed) "the Inbox lists messages in dark ($(SectionTitle))"

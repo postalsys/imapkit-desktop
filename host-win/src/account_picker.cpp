@@ -116,15 +116,9 @@ struct Picker {
             return;
         }
         const AccountRow& row = AccountList()[shown[item.itemID]];
-        bool dark = look::Dark();
+        // the fill 2 pixels in from the row, the mark 16 pixels tall in its middle (the row is kRow tall)
+        look::ListRowBack(canvas, item.rcItem, (item.itemState & ODS_SELECTED) != 0, static_cast<int>(item.itemID) == hot, dpi, 2, (kRow - 2 * 2 - 16) / 2);
         RECT pill = {item.rcItem.left + Px(4), item.rcItem.top + Px(2), item.rcItem.right - Px(4), item.rcItem.bottom - Px(2)};
-        if (item.itemState & ODS_SELECTED) {
-            canvas.Fill(pill, look::fill::Selected(dark), Px(4));
-            int bar = std::max(2, Px(3)), middle = (pill.top + pill.bottom) / 2;
-            canvas.Fill({pill.left, middle - Px(8), pill.left + bar, middle + Px(8)}, look::Argb(255, look::Color(look::Role::Accent)), bar / 2);
-        } else if (static_cast<int>(item.itemID) == hot) {
-            canvas.Fill(pill, look::fill::Hot(dark), Px(4));
-        }
         RECT words = {pill.left + Px(12), pill.top, pill.right - Px(10), pill.bottom};
         if (row.user == DefaultAccount()) {
             // the Default tag at the right, as in the Accounts table

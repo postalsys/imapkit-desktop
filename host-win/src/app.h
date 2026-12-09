@@ -316,6 +316,8 @@ void SetIcon(HWND button, const char* icon, const std::wstring& name);
 void SetButtonKind(HWND button, look::ButtonKind kind);
 // a button's width for its words, and the height of every button, with the room of the focus ring
 int ButtonWidth(HWND button);
+// the width of a button (not an icon button) with `text` in `font` at `dpi`, with a leading glyph or without
+int ButtonWidthFor(const std::wstring& text, HFONT font, UINT dpi, bool lead = false);
 int ButtonHeight(UINT dpi);
 int RingSpace(UINT dpi);
 // WM_DRAWITEM of a button made by Button, false for other controls
@@ -745,6 +747,8 @@ std::vector<size_t> MatchingAccounts(const std::wstring& text);
 // something wants them (LoadAccountList) and again when the sidecar says the list changed
 const std::vector<AccountRow>& AccountList();
 const std::string& DefaultAccount();
+// whether the list holds the account `user`
+bool HasAccount(const std::string& user);
 bool AccountListLoaded();
 void LoadAccountList();
 // `changed` runs after the list (true) or only counters (false) changed, until the returned number is given to
