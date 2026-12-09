@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.1.0](https://github.com/postalsys/imapkit-desktop/compare/v1.0.1...v1.1.0) (2026-12-09)
+
+
+### Features
+
+* Accounts for thousands of accounts, live account changes, Overview without the Account group ([6e7aecf](https://github.com/postalsys/imapkit-desktop/commit/6e7aecf3d25fe4d72d4b2951bdb384d5f1f6292a))
+* **linux:** Accounts for 1,000+ accounts, live account changes, Overview without the Account group ([1df1b57](https://github.com/postalsys/imapkit-desktop/commit/1df1b57cd147c599819e9b17a0f30c4dd313371a))
+* live account changes, default account, Add several and users files ([855c34f](https://github.com/postalsys/imapkit-desktop/commit/855c34ff297c8fc5474b272c3668eadf4d9dc94a))
+* **mac:** the Accounts table for a thousand accounts, live account changes, the searchable account picker ([9c0866a](https://github.com/postalsys/imapkit-desktop/commit/9c0866a94ca8cf1a628364115c62aa9c5c1eca62))
+* Overview without the Account group, Login rows link to the accounts ([bd85540](https://github.com/postalsys/imapkit-desktop/commit/bd85540f19a203c6df59575d52da0f9145db2630))
+* shared words for the Add and Save buttons of the item forms ([5c37c23](https://github.com/postalsys/imapkit-desktop/commit/5c37c2354b0f18729d6879506a7dd17366880275))
+* **windows:** the Accounts table for thousands of accounts, live changes and a searchable account picker ([567cd28](https://github.com/postalsys/imapkit-desktop/commit/567cd28d0bda56814c91dfbd28643f5994a082dd))
+* words for the scope of Copy credentials and the count in the Add several preview ([38c83c9](https://github.com/postalsys/imapkit-desktop/commit/38c83c95e1111db678304bce95724a427ddb841c))
+
+
+### Bug Fixes
+
+* a restart keeps the mailbox changes made while the server ran ([c9108d0](https://github.com/postalsys/imapkit-desktop/commit/c9108d09ef97553843ad1e8e29553200207b0cf6))
+* **linux:** Add client never opens with an empty Sign-in choice ([ff64e60](https://github.com/postalsys/imapkit-desktop/commit/ff64e60ee52cd6228e4bcc558fc2998247a82496))
+* **linux:** the Accounts review, round 1 ([36a294c](https://github.com/postalsys/imapkit-desktop/commit/36a294c4bdb1ccff77a212617da70f59683ac0f4))
+* **linux:** the dash of an account not opened yet draws the same in every row ([b70f87f](https://github.com/postalsys/imapkit-desktop/commit/b70f87fe57b5057986aafe2afb0c7cb277c2d1e8))
+* **linux:** the item forms name their action and wait for their required fields ([4c64242](https://github.com/postalsys/imapkit-desktop/commit/4c64242c1c916fa1b46486eea22447721a4c260b))
+* **linux:** the Messages cell of an account not opened yet is named for screen readers ([c404e5e](https://github.com/postalsys/imapkit-desktop/commit/c404e5ec5e9b2f4aeb6c21db38c3cee954c88ffc))
+* **mac:** Accounts UX round 1, and a crash of a sheet waiting behind another ([66343f2](https://github.com/postalsys/imapkit-desktop/commit/66343f2a340b7319d3feb054d5f815f35bd44053))
+* **mac:** Add client waits for the Sign-in choices ([f4c9a75](https://github.com/postalsys/imapkit-desktop/commit/f4c9a7537f47995a9c2734fede59e9ebd8c748a3))
+* **mac:** the account sheets in the Mac dialog layout ([7f8f6d8](https://github.com/postalsys/imapkit-desktop/commit/7f8f6d806aba3b8d209e66f258262cc7923d60b1))
+* **mac:** the accounts count groups its digits, the account picker fits its list ([7a5cd4d](https://github.com/postalsys/imapkit-desktop/commit/7a5cd4d6b1ee25011d17b440e5b116c6eb374174))
+* **mac:** the item forms name their action and wait for the required field ([f74c819](https://github.com/postalsys/imapkit-desktop/commit/f74c819395541bad48b70d277a99d5ea3338007f))
+* the accounts method opens no mailboxes ([2781ecc](https://github.com/postalsys/imapkit-desktop/commit/2781ecc8122f5f4b7470032507644257f0bb8ef1))
+* **windows:** Add client waits for the Sign-in choices when it opens before the OAuth answer ([5e2f738](https://github.com/postalsys/imapkit-desktop/commit/5e2f738488829828b472594286624103c6f0cd2d))
+* **windows:** dark scroll bars on the lists, the remove question as a heading, Show accounts padding ([99b4661](https://github.com/postalsys/imapkit-desktop/commit/99b4661ed56b778cb4f40c7e17ed873a5401be3d))
+* **windows:** the Accounts review: own remove dialog, aligned headings, restart bar under the title, search glyph ([36b3f83](https://github.com/postalsys/imapkit-desktop/commit/36b3f8327a0d1836bd073991f917895ffab69715))
+* **windows:** the item forms name their action: Add, or Save for changes ([3efe926](https://github.com/postalsys/imapkit-desktop/commit/3efe926b9fdfb68d20b1886c9d6c523aea962138))
+
 ## [1.0.1](https://github.com/postalsys/imapkit-desktop/compare/v1.0.0...v1.0.1) (2026-12-08)
 
 
