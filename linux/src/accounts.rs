@@ -17,7 +17,7 @@ use crate::forms::{self, Values};
 use crate::generated::{Command, SECTIONS, Section, words};
 use crate::keys::{accel, detailed_action, info};
 use crate::sections::{Field, button, dialog_frame, edit_dialog};
-use crate::sidecar::Reply;
+use crate::sidecar::{Reply, Sidecar};
 use crate::window::SectionView;
 
 /// An account as `accountList` gives it
@@ -383,6 +383,10 @@ impl AccountsView {
         self.app.upgrade()
     }
 
+    fn sidecar(&self) -> Option<Sidecar> {
+        self.app().and_then(|app| app.sidecar().cloned())
+    }
+
     fn wire(self: &Rc<Self>, needle: Rc<RefCell<String>>) {
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |search| {
@@ -454,7 +458,7 @@ impl AccountsView {
 
     /// Asks for the list again, one request at a time; a change while one is out asks again when it is back
     fn load(self: &Rc<Self>) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         if !self.requests.start() {
@@ -622,7 +626,7 @@ impl AccountsView {
     /// Calls a change method; an error shows as the sidecar says it, a result's `text` as a toast
     /// The table follows the sidecar's `accounts` event of the change
     fn change(self: &Rc<Self>, method: &str, params: Value, failed: &'static str) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         let weak = Rc::downgrade(self);
@@ -683,17 +687,17 @@ impl AccountsView {
             move |values| forms::check_account(&users, index, values),
             move |values| {
                 let Some(view) = weak.upgrade() else { return };
-                let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+                let (username, password) = (forms::text(&values, "username"), forms::text(&values, "password"));
                 match &account {
                     None => view.change(
                         "addAccount",
-                        json!({ "username": text("username"), "password": text("password") }),
+                        json!({ "username": username, "password": password }),
                         "Could not add the account",
                     ),
                     Some(account) => {
-                        let mut params = json!({ "user": account.user, "password": text("password") });
-                        if text("username") != account.user {
-                            params["username"] = json!(text("username"));
+                        let mut params = json!({ "user": account.user, "password": password });
+                        if username != account.user {
+                            params["username"] = json!(username);
                         }
                         view.change("updateAccount", params, "Could not change the account");
                     }
@@ -709,7 +713,7 @@ impl AccountsView {
         if users.is_empty() || users.len() >= self.store.n_items() as usize {
             return;
         }
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         let weak = Rc::downgrade(self);
@@ -735,8 +739,12 @@ impl AccountsView {
                 remove();
                 return;
             }
-            let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-            app.confirm(&text("title"), &text("text"), words::REMOVE_ACTION, remove);
+            app.confirm(
+                forms::text(&answer, "title"),
+                forms::text(&answer, "text"),
+                words::REMOVE_ACTION,
+                remove,
+            );
         });
     }
 
@@ -753,7 +761,7 @@ impl AccountsView {
 
     /// `user:password` lines of the selection, or of every account without one
     pub fn copy_credentials(self: &Rc<Self>) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         let users = self.selected_users();
@@ -1123,16 +1131,25 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
     let (dialog, accept) = dialog_frame(words::ADD_SEVERAL_TITLE, words::ADD_SEVERAL_ACTION, &scroll, 460);
     dialog.set_widget_name("add-several");
 
+    // the closures that the dialog's widgets keep hold them weakly, so the dialog goes away once it is closed
     let params = {
         let (pattern, count, first, pad, same, password) = (
-            pattern.clone(),
-            count.clone(),
-            first.clone(),
-            pad.clone(),
-            same.clone(),
-            password.clone(),
+            pattern.downgrade(),
+            count.downgrade(),
+            first.downgrade(),
+            pad.downgrade(),
+            same.downgrade(),
+            password.downgrade(),
         );
         move || {
+            let (pattern, count, first, pad, same, password) = (
+                pattern.upgrade()?,
+                count.upgrade()?,
+                first.upgrade()?,
+                pad.upgrade()?,
+                same.upgrade()?,
+                password.upgrade()?,
+            );
             let mut params = json!({
                 "pattern": pattern.text().trim(),
                 "count": count.value() as u64,
@@ -1142,7 +1159,7 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
             if same.is_active() {
                 params["password"] = json!(password.text().as_str());
             }
-            params
+            Some(params)
         }
     };
     let params = Rc::new(params);
@@ -1152,34 +1169,33 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
         let (view, params, preview, accept, asked) = (
             view.clone(),
             params.clone(),
-            preview.clone(),
-            accept.clone(),
+            preview.downgrade(),
+            accept.downgrade(),
             asked.clone(),
         );
         Rc::new(move || {
-            let Some(sidecar) = view
-                .upgrade()
-                .and_then(|view| view.app())
-                .and_then(|app| app.sidecar().cloned())
-            else {
+            let Some(sidecar) = view.upgrade().and_then(|view| view.sidecar()) else {
                 return;
             };
+            let Some(params) = params() else { return };
             let request = asked.get() + 1;
             asked.set(request);
             let (preview, accept, asked) = (preview.clone(), accept.clone(), asked.clone());
-            sidecar.send("previewAccounts", params(), move |reply| {
+            sidecar.send("previewAccounts", params, move |reply| {
                 if asked.get() != request {
                     return;
                 }
+                let (Some(preview), Some(accept)) = (preview.upgrade(), accept.upgrade()) else {
+                    return;
+                };
                 match reply {
                     Ok(answer) => {
-                        let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("").to_string();
                         let range = preview_words(
                             answer.get("count").and_then(Value::as_u64).unwrap_or(0),
-                            &text("first"),
-                            &text("last"),
+                            forms::text(&answer, "first"),
+                            forms::text(&answer, "last"),
                         );
-                        let note = text("text");
+                        let note = forms::text(&answer, "text");
                         preview.set_label(&if note.is_empty() {
                             range
                         } else {
@@ -1215,28 +1231,25 @@ fn add_several_dialog(view: Weak<AccountsView>) -> adw::Dialog {
         })
     };
     // every field asks for the preview again
-    let again = || {
-        let soon = soon.clone();
-        move || soon()
-    };
-    let changed = again();
+    let changed = soon.clone();
     pattern.connect_changed(move |_| changed());
-    let changed = again();
+    let changed = soon.clone();
     password.connect_changed(move |_| changed());
     for spin in [&count, &first] {
-        let changed = again();
+        let changed = soon.clone();
         spin.connect_value_notify(move |_| changed());
     }
-    let changed = again();
-    pad.connect_active_notify(move |_| changed());
+    pad.connect_active_notify(move |_| soon());
     update();
 
-    let closing = dialog.clone();
+    let closing = dialog.downgrade();
     accept.connect_clicked(move |_| {
-        if let Some(view) = view.upgrade() {
-            view.change("addAccounts", params(), "Could not add the accounts");
+        if let (Some(view), Some(params)) = (view.upgrade(), params()) {
+            view.change("addAccounts", params, "Could not add the accounts");
         }
-        closing.close();
+        if let Some(dialog) = closing.upgrade() {
+            dialog.close();
+        }
     });
     dialog
 }

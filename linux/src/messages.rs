@@ -18,10 +18,11 @@ use crate::app::{App, OneAtATime, local_date};
 use crate::generated::{SORT_KEYS, SortInfo, messages_layout as layout, words};
 use crate::mail::{self, Folder, OUTBOX, Summary};
 use crate::sections::{Field, edit_dialog, icon_button};
-use crate::sidecar::Reply;
+use crate::sidecar::{Reply, Sidecar};
 use crate::state::ReadingPane;
 use crate::structure_view::StructureEditor;
 use crate::web::DocumentView;
+use crate::widgets::{descendant, descendants};
 use crate::window::{SectionView, icon_name};
 
 /// What Messages shows, kept by the app so the section comes back where it was
@@ -810,6 +811,10 @@ impl MessagesView {
         self.app.upgrade()
     }
 
+    fn sidecar(&self) -> Option<Sidecar> {
+        self.app().and_then(|app| app.sidecar().cloned())
+    }
+
     /// The account and folder the view works on
     fn account(&self) -> Option<String> {
         self.app().and_then(|app| app.messages.borrow().account.clone())
@@ -821,7 +826,7 @@ impl MessagesView {
 
     /// Calls a mailbox method of the sidecar for the account picked
     fn call(&self, method: &str, mut params: Value, reply: impl FnOnce(Reply) + 'static) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         if let (Some(account), Some(object)) = (self.account(), params.as_object_mut()) {
@@ -1731,7 +1736,7 @@ impl MessagesView {
     }
 
     fn load_accounts(self: &Rc<Self>) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         // the rows of the Accounts table, which open no mailboxes (the picker of 1,000 accounts opens none)
@@ -2878,35 +2883,6 @@ type MessageKey = (String, String, u64);
 
 /// What an item of the folder list's menu (or an attachment's) does
 type FolderAction = Box<dyn Fn(&Rc<MessagesView>)>;
-
-/// The first widget of a type in `root`
-fn descendant<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Option<T> {
-    if let Some(found) = root.downcast_ref::<T>() {
-        return Some(found.clone());
-    }
-    let mut child = root.first_child();
-    while let Some(at) = child {
-        if let Some(found) = descendant::<T>(&at) {
-            return Some(found);
-        }
-        child = at.next_sibling();
-    }
-    None
-}
-
-/// Every widget of type `T` inside `root`
-fn descendants<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
-    let mut found = Vec::new();
-    let mut child = root.first_child();
-    while let Some(widget) = child {
-        if let Some(widget) = widget.downcast_ref::<T>() {
-            found.push(widget.clone());
-        }
-        found.extend(descendants::<T>(&widget));
-        child = widget.next_sibling();
-    }
-    found
-}
 
 impl SectionView for MessagesView {
     fn widget(&self) -> gtk::Widget {

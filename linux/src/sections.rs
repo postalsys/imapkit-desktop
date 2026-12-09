@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::forms::{self, Values};
 use crate::generated::{PAGES, Section, SectionInfo, words};
 use crate::rows::SettingRow;
+use crate::sidecar::Sidecar;
 use crate::state::ServerState;
 use crate::window::SectionView;
 
@@ -419,6 +420,10 @@ impl SectionContent {
         self.app.upgrade()
     }
 
+    fn sidecar(&self) -> Option<Sidecar> {
+        self.app().and_then(|app| app.sidecar().cloned())
+    }
+
     /// Runs `refresh` with this section on every refresh
     fn on_refresh(&self, refresh: impl Fn(&SectionContent) + 'static) {
         self.refreshers.borrow_mut().push(Box::new(refresh));
@@ -764,7 +769,7 @@ impl SectionContent {
     // OAuth
 
     fn oauth_call(self: &Rc<Self>, method: &str, params: Value) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         let weak = Rc::downgrade(self);
@@ -778,7 +783,7 @@ impl SectionContent {
     }
 
     fn reload_oauth(self: &Rc<Self>) {
-        let Some(sidecar) = self.app().and_then(|app| app.sidecar().cloned()) else {
+        let Some(sidecar) = self.sidecar() else {
             return;
         };
         let weak = Rc::downgrade(self);
