@@ -794,6 +794,11 @@ final class ClosureTarget: NSObject {
         objc_setAssociatedObject(owner, &key, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return target
     }
+
+    /// Lets go of the closure attached to `owner`
+    static func detach(from owner: AnyObject) {
+        objc_setAssociatedObject(owner, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
 }
 
 extension NSButton {
@@ -801,6 +806,13 @@ extension NSButton {
     func onClick(_ handler: @escaping () -> Void) {
         target = ClosureTarget.attached(to: self, handler)
         action = #selector(ClosureTarget.run)
+    }
+
+    /// Lets go of the closure of onClick, which may hold the button and its window
+    func removeClick() {
+        target = nil
+        action = nil
+        ClosureTarget.detach(from: self)
     }
 
     /// Shows other words for a moment, Copied after Copy
@@ -813,14 +825,6 @@ extension NSButton {
     }
 }
 
-/// Removes a notification observer when the sheet that keeps it goes away
-private final class SheetObserver {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) { self.token = token }
-    deinit { NotificationCenter.default.removeObserver(token) }
-}
-
-private var sheetObserverKey: UInt8 = 0
 @MainActor private var keptSheets: Set<NSWindow> = []
 
 extension NSWindow {
@@ -879,7 +883,7 @@ extension NSWindow {
             return result
         }
         // the button follows the typing: off while `ready` says no, and off while the reason a click got shows, until
-        // the values change; the observer goes with the sheet
+        // the values change; the observer goes when the sheet ends
         let update = {
             button.isEnabled = (ready?(read()) ?? true) && error.isHidden
         }
@@ -892,7 +896,6 @@ extension NSWindow {
                 update()
             }
         }
-        objc_setAssociatedObject(sheet, &sheetObserverKey, SheetObserver(observer), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // the primary button checks the values first and keeps the sheet open with the reason when they do not do
         func show(_ problem: String) {
             error.stringValue = problem
@@ -913,7 +916,15 @@ extension NSWindow {
                 }
             }
         }
-        beginKept(sheet)
+        // the buttons' closures hold the buttons and the sheet: let go of them when it ends, after the click that
+        // ended it returned, so the sheet goes away
+        beginKept(sheet) {
+            NotificationCenter.default.removeObserver(observer)
+            DispatchQueue.main.async {
+                button.removeClick()
+                cancel.removeClick()
+            }
+        }
     }
 
     /// A sheet in the layout of a Mac dialog: the title at the top left, the views under it, then Cancel and the
