@@ -163,7 +163,7 @@ final class AccountPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     /// The accounts whose user name holds the search (any case), the chosen one selected, else the first
     func filter() {
-        shown = accountsMatching(all, search.stringValue) { $0 }
+        shown = accountsMatching(all, search.stringValue.trimmingCharacters(in: .whitespaces)) { $0 }
         table.reloadData()
         fit()
         select(shown.firstIndex { $0 == chosen } ?? 0)
@@ -225,8 +225,8 @@ final class AccountPicker: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = tableView.makeView(withIdentifier: PickerAccountCell.identifier, owner: nil) as? PickerAccountCell ?? PickerAccountCell()
-        cell.show(shown[row], current: shown[row] == chosen, isDefault: shown[row] == defaultAccount)
+        let cell = tableView.makeView(withIdentifier: AccountCell.pickerIdentifier, owner: nil) as? AccountCell ?? AccountCell(checkmark: true)
+        cell.show(shown[row], isDefault: shown[row] == defaultAccount, current: shown[row] == chosen)
         return cell
     }
 }
@@ -246,52 +246,5 @@ final class EmphasizedRowView: NSTableRowView {
     override var isEmphasized: Bool {
         get { true }
         set {}
-    }
-}
-
-/// A row of the picker: a checkmark on the account that shows, the name, and the Default tag
-final class PickerAccountCell: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("picker.account")
-    private let check = NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Current") ?? NSImage())
-    private let name = NSTextField(labelWithString: "")
-    private let badge = TagView(Words.defaultBadge)
-
-    init() {
-        super.init(frame: .zero)
-        identifier = Self.identifier
-        check.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
-        check.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        name.lineBreakMode = .byTruncatingMiddle
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        textField = name
-        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let stack = NSStackView(views: [check, name, badge])
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(_ account: String, current: Bool, isDefault: Bool) {
-        name.stringValue = account
-        // the mark keeps its place, so the names line up
-        check.alphaValue = current ? 1 : 0
-        badge.isHidden = !isDefault
-        setAccessibilityName([account, isDefault ? Words.defaultBadge : nil, current ? "current" : nil].compactMap { $0 }.joined(separator: ", "))
-    }
-
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            let selected = backgroundStyle == .emphasized
-            badge.emphasized = selected
-            check.contentTintColor = selected ? .alternateSelectedControlTextColor : .controlAccentColor
-        }
     }
 }

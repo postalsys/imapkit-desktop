@@ -100,10 +100,9 @@ final class AccountsStore {
     func row(_ user: String) -> AccountRow? { index[user].map { rows[$0] } }
 }
 
-/// The user names that hold the search, any case; all of them for an empty search (the table and the picker)
+/// The user names that hold the search (trimmed), any case; all of them for an empty search (the table and the picker)
 func accountsMatching<Row>(_ rows: [Row], _ query: String, name: (Row) -> String) -> [Row] {
-    let query = query.trimmingCharacters(in: .whitespaces)
-    return query.isEmpty ? rows : rows.filter { name($0).range(of: query, options: .caseInsensitive) != nil }
+    query.isEmpty ? rows : rows.filter { name($0).range(of: query, options: .caseInsensitive) != nil }
 }
 
 /// How the table sorts: a column and its direction; the user name by default, in natural order (user2 before user10)
@@ -142,11 +141,7 @@ func accountsCountText(shown: Int, total: Int, filtering: Bool, locale: Locale =
 
 /// A number with the digit groups of the locale: "1,000" in English
 func groupedNumber(_ number: Int, locale: Locale) -> String {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .decimal
-    formatter.usesGroupingSeparator = true
-    formatter.locale = locale
-    return formatter.string(from: NSNumber(value: number)) ?? String(number)
+    number.formatted(.number.locale(locale))
 }
 
 /// The table: Return edits the selected account, Delete and Backspace remove the selection (keys of the table, so
@@ -187,7 +182,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
     private var shownIndex: [String: Int] = [:]
     private var statusTask: Task<Void, Never>?
 
-    let addItem = AccountsView.toolbarItem("add", "Add", symbol: "plus", tip: "Add a test account")
+    let addItem = AccountsView.toolbarItem("add", Words.addItem, symbol: "plus", tip: "Add a test account")
     let removeItem = AccountsView.toolbarItem("remove", Words.removeAction, symbol: "minus", tip: AccountsView.removeTip)
     let moreItem = NSMenuToolbarItem(itemIdentifier: NSToolbarItem.Identifier("accounts.more"))
     let searchItem = NSSearchToolbarItem(itemIdentifier: NSToolbarItem.Identifier("accounts.search"))
@@ -381,8 +376,8 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         guard let id = tableColumn?.identifier.rawValue, row < shown.count else { return nil }
         let account = shown[row]
         if id == "user" {
-            let cell = tableView.makeView(withIdentifier: AccountUserCell.identifier, owner: nil) as? AccountUserCell ?? AccountUserCell()
-            cell.show(account)
+            let cell = tableView.makeView(withIdentifier: AccountCell.userIdentifier, owner: nil) as? AccountCell ?? AccountCell()
+            cell.show(account.user, isDefault: account.isDefault)
             return cell
         }
         let identifier = NSUserInterfaceItemIdentifier("account.\(id)")
@@ -438,7 +433,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
         }
         if menu === table.menu {
             guard clicked >= 0 else { return }
-            add(menu, "Edit\u{2026}", enabled: selectedUsers.count == 1) { [weak self] in self?.editSelected() }
+            add(menu, Words.edit, enabled: selectedUsers.count == 1) { [weak self] in self?.editSelected() }
             addCommand(menu, .makeDefault)
             addCommand(menu, .copyCredentials)
             menu.addItem(.separator())
@@ -503,7 +498,7 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
 
     func editSelected() {
         guard selectedUsers.count == 1, let user = selectedUsers.first else { return }
-        editAccount(store.rows.first { $0.user == user })
+        editAccount(store.row(user))
     }
 
     /// Add (nil) or edit an account in a sheet; the sidecar's answer to the change shows in the sheet
@@ -631,27 +626,38 @@ final class AccountsView: NSObject, FullSectionView, NSTableViewDataSource, NSTa
     }
 }
 
-/// The user name cell: the name, and the Default tag of the account that gets the mail naming none
-final class AccountUserCell: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("account.user")
+/// An account's cell: the name and the Default tag of the account that gets the mail naming none; in the picker also a
+/// checkmark before the name on the account that shows
+final class AccountCell: NSTableCellView {
+    /// the cell of the Accounts table
+    static let userIdentifier = NSUserInterfaceItemIdentifier("account.user")
+    /// the cell of the picker, with the checkmark
+    static let pickerIdentifier = NSUserInterfaceItemIdentifier("picker.account")
+    private let check: NSImageView?
     private let name = NSTextField(labelWithString: "")
     let badge = TagView(Words.defaultBadge)
 
-    init() {
+    init(checkmark: Bool = false) {
+        check = checkmark ? NSImageView(image: NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Current") ?? NSImage()) : nil
         super.init(frame: .zero)
-        identifier = Self.identifier
+        identifier = checkmark ? Self.pickerIdentifier : Self.userIdentifier
+        if let check {
+            check.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+            check.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        }
         name.lineBreakMode = .byTruncatingMiddle
         name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField = name
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
-        badge.toolTip = Words.defaultAccount
-        let stack = NSStackView(views: [name, badge])
+        if !checkmark { badge.toolTip = Words.defaultAccount }
+        let stack = NSStackView(views: [check, name, badge].compactMap { $0 })
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        let inset: CGFloat = checkmark ? 4 : 2
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -2),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -659,15 +665,22 @@ final class AccountUserCell: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ account: AccountRow) {
-        name.stringValue = account.user
-        badge.isHidden = !account.isDefault
-        setAccessibilityName(account.isDefault ? "\(account.user), \(Words.defaultBadge)" : account.user)
+    /// Shows an account; `current` puts the checkmark on it (the picker's cell)
+    func show(_ user: String, isDefault: Bool, current: Bool = false) {
+        name.stringValue = user
+        // the mark keeps its place, so the names line up
+        check?.alphaValue = current ? 1 : 0
+        badge.isHidden = !isDefault
+        setAccessibilityName([user, isDefault ? Words.defaultBadge : nil, current ? "current" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 
-    /// The tag is a quiet pill, white on the selection
+    /// The tag is a quiet pill, white on the selection, and so is the checkmark
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { badge.emphasized = backgroundStyle == .emphasized }
+        didSet {
+            let selected = backgroundStyle == .emphasized
+            badge.emphasized = selected
+            check?.contentTintColor = selected ? .alternateSelectedControlTextColor : .controlAccentColor
+        }
     }
 }
 
@@ -708,8 +721,6 @@ final class TagView: NSView {
 /// Add several: a user name pattern with {n}, how many, from which number, padded or not, and one password for all or
 /// a generated one each. The preview under the fields (previewAccounts) says the first and last names and how many
 /// exist already; creating them is one call (addAccounts)
-private var addSeveralOwnerKey: UInt8 = 0
-
 @MainActor
 final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
     private unowned let app: AppController
@@ -789,9 +800,8 @@ final class AddSeveralSheet: NSObject, NSTextFieldDelegate {
         sheet.initialFirstResponder = pattern
         choiceChanged()
         sheet.identifier = Self.identifier
-        // the sheet keeps this alive until it ends, as beginKept keeps the sheet
-        objc_setAssociatedObject(sheet, &addSeveralOwnerKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        window.beginKept(sheet) { [sheet] in objc_setAssociatedObject(sheet, &addSeveralOwnerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        // kept alive until the sheet ends, as beginKept keeps the sheet
+        window.beginKept(sheet) { withExtendedLifetime(self) {} }
     }
 
     private func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text + ":") }

@@ -476,7 +476,7 @@ final class SectionContainerController: NSViewController {
     private let contentStack = NSStackView()
     /// the restart bar: on a settings section under the title's description, above the forms and as wide (the title
     /// is the window's, in the toolbar, so the bar does not come between the two); at the top of the sections that
-    /// fill the area (Accounts, Connections, Messages, Client), which start under it (fullTop)
+    /// fill the area (Accounts, Connections, Messages, Client), which start under it (fullTopToSafeArea, fullTopToBar)
     private var barOverForms: [NSLayoutConstraint] = []
     private var barOverArea: [NSLayoutConstraint] = []
     private var content: SectionContent?
@@ -559,7 +559,8 @@ final class SectionContainerController: NSViewController {
         fullView?.stop()
         fullView?.view.removeFromSuperview()
         fullView = nil
-        fullTop = []
+        fullTopToSafeArea = nil
+        fullTopToBar = nil
         // Accounts, Connections, Messages and Client fill the section, without the line under the title
         let full: FullSectionView? =
             switch info.id {
@@ -575,9 +576,9 @@ final class SectionContainerController: NSViewController {
             scroll.isHidden = true
             full.view.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(full.view)
-            // under the restart bar while it shows, never under it: the bar takes its own place (fullTop)
-            fullTop = [full.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)]
-            if let bar = restartBar { fullTop.append(full.view.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8)) }
+            // under the restart bar while it shows, never under it: the bar takes its own place (placeFullView)
+            fullTopToSafeArea = full.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
+            fullTopToBar = restartBar.map { full.view.topAnchor.constraint(equalTo: $0.bottomAnchor, constant: 8) }
             placeFullView()
             NSLayoutConstraint.activate([
                 full.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -638,13 +639,13 @@ final class SectionContainerController: NSViewController {
     }
 
     /// the top of a section that fills the area: under the toolbar, or under the restart bar while it shows
-    private var fullTop: [NSLayoutConstraint] = []
+    private var fullTopToSafeArea: NSLayoutConstraint?
+    private var fullTopToBar: NSLayoutConstraint?
 
     private func placeFullView() {
-        guard fullTop.count == 2 else { return }
-        let underBar = !(restartBar?.isHidden ?? true)
-        fullTop[0].isActive = !underBar
-        fullTop[1].isActive = underBar
+        let underBar = fullTopToBar != nil && !(restartBar?.isHidden ?? true)
+        fullTopToSafeArea?.isActive = !underBar
+        fullTopToBar?.isActive = underBar
     }
 
     override func viewDidLayout() {
