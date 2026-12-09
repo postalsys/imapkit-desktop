@@ -18,12 +18,16 @@ Add-Type -ReferencedAssemblies Accessibility -Namespace Native -Name Win -Member
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
 public struct POINT { public int X, Y; }
 [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object obj);
-// the names of the items of a control as screen readers get them (MSAA, its client object)
-public static string[] AccessibleNames(IntPtr hwnd) {
+// the MSAA client object of a control (OBJID_CLIENT, IID_IAccessible), null when it has none
+static Accessibility.IAccessible Accessible(IntPtr hwnd) {
     Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
     object found;
-    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
-    var accessible = (Accessibility.IAccessible)found;
+    return AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) == 0 ? (Accessibility.IAccessible)found : null;
+}
+// the names of the items of a control as screen readers get them (MSAA, its client object)
+public static string[] AccessibleNames(IntPtr hwnd) {
+    var accessible = Accessible(hwnd);
+    if (accessible == null) { return new string[0]; }
     var names = new string[accessible.accChildCount];
     for (int i = 0; i < names.Length; i++) { names[i] = accessible.get_accName(i + 1); }
     return names;
@@ -31,10 +35,8 @@ public static string[] AccessibleNames(IntPtr hwnd) {
 // the names and descriptions of the first `count` items of a control (a list view's rows: their first column, then
 // the others), all of them with AccessibleItems
 public static string[] AccessibleFirst(IntPtr hwnd, int count) {
-    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-    object found;
-    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
-    var accessible = (Accessibility.IAccessible)found;
+    var accessible = Accessible(hwnd);
+    if (accessible == null) { return new string[0]; }
     var items = new string[Math.Min(count, accessible.accChildCount)];
     for (int i = 0; i < items.Length; i++) {
         try { items[i] = accessible.get_accName(i + 1) + " " + accessible.get_accDescription(i + 1); } catch (ArgumentException) { items[i] = ""; }
@@ -45,10 +47,8 @@ public static string[] AccessibleItems(IntPtr hwnd) { return AccessibleFirst(hwn
 [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
 // the names of the selected items of a control (MSAA's selection: one child, or an enumeration of several)
 public static string[] AccessibleSelection(IntPtr hwnd) {
-    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-    object found;
-    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return new string[0]; }
-    var accessible = (Accessibility.IAccessible)found;
+    var accessible = Accessible(hwnd);
+    if (accessible == null) { return new string[0]; }
     object selection = accessible.accSelection;
     var names = new System.Collections.Generic.List<string>();
     if (selection is int) { names.Add(accessible.get_accName(selection)); }
@@ -61,10 +61,8 @@ public static string[] AccessibleSelection(IntPtr hwnd) {
 }
 // the name of a control as screen readers get it (a field's comes from the label before it)
 public static string AccessibleName(IntPtr hwnd) {
-    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
-    object found;
-    if (AccessibleObjectFromWindow(hwnd, 0xFFFFFFFC, ref iid, out found) != 0) { return ""; }
-    return ((Accessibility.IAccessible)found).get_accName(0) ?? "";
+    var accessible = Accessible(hwnd);
+    return accessible == null ? "" : accessible.get_accName(0) ?? "";
 }
 public delegate bool EnumProc(IntPtr hwnd, IntPtr param);
 [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr param);

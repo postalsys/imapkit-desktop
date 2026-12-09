@@ -360,9 +360,7 @@ private:
         static int width = 0;
         if (!width) {
             HFONT font = look::MakeFont(10.5, FW_NORMAL, 96);
-            HDC dc = GetDC(nullptr);
-            width = std::max(72, look::TextWidth(dc, font, gen::words::ShowAccounts) + 24) + 2 * 3;
-            ReleaseDC(nullptr, dc);
+            width = ui::ButtonWidthFor(gen::words::ShowAccounts, font, 96);
             DeleteObject(font);
         }
         return width;
