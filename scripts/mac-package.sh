@@ -7,6 +7,8 @@
 #
 #   scripts/mac-package.sh
 #   UNSIGNED=yes scripts/mac-package.sh   signed ad hoc and not notarized, to look at
+#   PREBUILT=yes scripts/mac-package.sh   the app that scripts/mac-build.sh left in build/mac, not built again
+#   NO_BOOT_TEST=yes                      leaves scripts/mac-check.sh out, for a Mac the app does not run on
 #
 # Needs the certificate and the notarytool credential profile of scripts/mac-env.sh.
 set -euo pipefail
@@ -24,7 +26,7 @@ else
 fi
 
 # a release build without the UI test, with THIRD-PARTY-NOTICES.txt
-TEST= scripts/mac-build.sh
+[ "${PREBUILT:-}" = yes ] || TEST="" scripts/mac-build.sh
 [ -f "$APP/Contents/Resources/THIRD-PARTY-NOTICES.txt" ] || fail "The bundle has no THIRD-PARTY-NOTICES.txt"
 
 sign() {
@@ -41,23 +43,14 @@ sign --entitlements mac/Resources/node.entitlements "$NODE"
 sign --entitlements mac/Resources/ImapKitDesktop.entitlements "$APP/Contents/MacOS/ImapKit Desktop"
 sign --entitlements mac/Resources/ImapKitDesktop.entitlements "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
-# node under the hardened runtime with only allow-jit: hot JavaScript (optimized by V8's compilers) and WebAssembly
-"$NODE" -e '
-let sum = 0;
-for (let i = 0; i < 5e7; i++) sum = (sum + i * 7) % 1000003;
-const wasm = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);
-const add = new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports.add;
-if (add(2, 3) !== 5) process.exit(1);
-console.log("node " + process.version + " runs JIT and WebAssembly code as signed");
-' || fail "The signed node does not run"
 
 notarize() {
     [ "$IDENTITY" = "-" ] && return
     local result id
-    result=$(xcrun notarytool submit --keychain-profile "$NOTARY_PROFILE" --team-id "$TEAM_ID" --wait --output-format json "$1")
+    result=$(xcrun notarytool submit "${NOTARY[@]}" --wait --output-format json "$1")
     id=$(printf '%s' "$result" | sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p')
     if ! printf '%s' "$result" | grep -q '"status" *: *"Accepted"'; then
-        xcrun notarytool log --keychain-profile "$NOTARY_PROFILE" "$id" >&2 || true
+        xcrun notarytool log "${NOTARY[@]}" "$id" >&2 || true
         fail "Notarization of $1 was not accepted: $result"
     fi
     echo "Notarized $1 ($id)"
@@ -81,15 +74,6 @@ if [ "$IDENTITY" != "-" ]; then
     codesign --force --timestamp --sign "$IDENTITY" "$DMG"
     notarize "$DMG"
     xcrun stapler staple "$DMG"
-    # as Gatekeeper sees it on a user's Mac
-    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
-    xcrun stapler validate "$DMG"
 fi
 
-# the boot test: the app as it is in the image
-mount=$(mktemp -d)
-hdiutil attach -nobrowse -readonly -mountpoint "$mount" -quiet "$DMG"
-said=$("$mount/ImapKit Desktop.app/Contents/MacOS/ImapKit Desktop" --version)
-[ "$IDENTITY" = "-" ] || spctl --assess --type execute --verbose=2 "$mount/ImapKit Desktop.app"
-hdiutil detach -quiet "$mount"
-expect_version "The app in ${DMG}" "$said"
+[ "${NO_BOOT_TEST:-}" = yes ] || scripts/mac-check.sh "$DMG"

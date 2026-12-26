@@ -128,25 +128,7 @@ for platform in "${platforms[@]}"; do
 done
 
 if [ ${#missing[@]} -eq 0 ]; then
-    (
-        cd dist
-        {
-            echo "ImapKit Desktop ${VERSION} (https://github.com/${REPO})"
-            echo ""
-            echo "Signed with ${GPG_KEY}"
-            echo "https://api.github.com/users/andris9/gpg_keys"
-            echo ""
-            echo "Built from $(git rev-parse --short HEAD)"
-            echo ""
-            for platform in $ALL_PLATFORMS; do
-                for asset in $(assets "$platform"); do openssl sha256 "$asset"; done
-            done
-        } >hashes.txt
-        gpg --clearsign --default-key "$GPG_KEY" hashes.txt
-        mv hashes.txt.asc hashes.txt
-        # hashes.txt is what users verify, check that it carries a good signature of the release key in particular
-        gpg --verify --status-fd 1 hashes.txt 2>/dev/null | grep -q "^\[GNUPG:\] VALIDSIG [0-9A-F]*${GPG_KEY} " || fail "hashes.txt is not signed with ${GPG_KEY}"
-    )
+    GPG_KEY=$GPG_KEY scripts/hashes.sh
 fi
 
 built=()

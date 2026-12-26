@@ -131,15 +131,17 @@ The version comes from `package.json`; `sidecar/package.json` has to match it. C
 
 Commits use Conventional Commit messages (`feat:`, `fix:` ...), and release-please keeps a release PR up to date on master (`release-please-config.json`, `.github/workflows/release.yaml`). Merging the PR bumps the version in `package.json`, `sidecar/package.json`, `linux/Cargo.toml`, `linux/Cargo.lock` and the AppStream metainfo, writes the changelog, pushes the `v<version>` tag and drafts the release.
 
-Then, on the release Mac, check out the tag and run `scripts/release.sh`. It checks that CI passed for the tag and that every signing tool is there, then builds every package and starts each one once as its boot test (`--version`):
+Everything after that is automatic: once CI of the merge has passed, `.github/workflows/binaries.yml` builds, signs and tests every asset, uploads them to the draft with `hashes.txt`, and the release is published. When a job fails the release stays a draft, and "Re-run failed jobs" continues it.
 
-| Platform | Built by                                                   | Assets                                                                                                                                                                            |
-| -------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Windows  | `scripts/build-installer.sh`, on the Windows build machine | `ImapKitDesktop-Setup.exe`: the exe, the uninstaller and the setup signed with Azure Artifact Signing; the signed exe is started on the build machine                             |
-| Mac      | `scripts/mac-package.sh`, here                             | `ImapKitDesktop.dmg`: the app signed with the Developer ID and the hardened runtime, notarized and stapled, in a signed, notarized image; the app is started from the image       |
-| Linux    | `scripts/linux-package.sh`, in Docker here                 | `ImapKitDesktop-amd64.deb`, `ImapKitDesktop-arm64.deb`, `ImapKitDesktop-linux-x86_64.tar.gz`, `ImapKitDesktop-linux-arm64.tar.gz`, each installed and started in clean containers |
+| Platform | Assets                                                                                                                                                                                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows  | `ImapKitDesktop-Setup.exe`: the exe, the uninstaller and the setup signed with Azure Artifact Signing (`scripts/build-installer.sh`), then installed, started and uninstalled (`scripts/win-check.ps1`)                               |
+| Mac      | `ImapKitDesktop.dmg`: the app signed with the Developer ID and the hardened runtime, notarized and stapled, in a signed, notarized image (`scripts/mac-package.sh`), then checked and started from the image (`scripts/mac-check.sh`) |
+| Linux    | `ImapKitDesktop-amd64.deb`, `ImapKitDesktop-arm64.deb`, `ImapKitDesktop-linux-x86_64.tar.gz`, `ImapKitDesktop-linux-arm64.tar.gz` (`scripts/linux-package.sh`), each installed and started in clean containers                        |
 
-Then it writes `hashes.txt` over every asset, signed with the release GPG key, uploads everything to the draft and publishes it only when it has every asset. The names carry no version, they are the ones `downloadName()` in `sidecar/src/update.js` gives. `PLATFORMS=mac` (any of `windows`, `mac`, `linux`, comma separated) builds only those and takes the others from the draft, to finish a release whose build failed on one platform. `BUILD_ONLY=yes` builds, signs and checks without uploading, and needs no tag.
+The signing credentials are in the `release-signing` environment of the repository, which only master can use; `setup-github-signing.sh` of emailengine-api fills it. Only the jobs that sign see them, and those run nothing from npm.
+
+`scripts/release.sh` does the same from the release Mac, with the Windows build machine, for when GitHub Actions can not: check out the tag and run it. It writes `hashes.txt` over every asset, signed with the release GPG key, uploads everything to the draft and publishes it only when it has every asset. The names carry no version, they are the ones `downloadName()` in `sidecar/src/update.js` gives. `PLATFORMS=mac` (any of `windows`, `mac`, `linux`, comma separated) builds only those and takes the others from the draft, to finish a release whose build failed on one platform. `BUILD_ONLY=yes` builds, signs and checks without uploading, and needs no tag.
 
 ## Testing
 

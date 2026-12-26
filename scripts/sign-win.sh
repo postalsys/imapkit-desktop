@@ -6,7 +6,8 @@
 # SIGN_WIN_ACCOUNT and SIGN_WIN_PROFILE name the signing account and certificate profile, SIGN_WIN_ENDPOINT its
 # region. Without them the files stay unsigned and this says so. The credentials of the signing service principal
 # (tenantId, clientId, clientSecret) are read from the login keychain item "azure-artifact-signing", so no secret is
-# passed on a command line. Needs jsign and jq (brew install jsign jq).
+# passed on a command line. In GitHub Actions .github/release/with-azure-token.sh gives the token in
+# AZURE_CODESIGNING_TOKEN instead. Needs jsign and jq (brew install jsign jq).
 set -euo pipefail
 
 SIGN_WIN_ACCOUNT="${SIGN_WIN_ACCOUNT:-}"
@@ -32,7 +33,7 @@ token() {
         jq -er '.access_token'
 }
 
-if ! AZURE_CODESIGNING_TOKEN=$(token); then
+if [ -z "${AZURE_CODESIGNING_TOKEN:-}" ] && ! AZURE_CODESIGNING_TOKEN=$(token); then
     echo "Cannot get an Azure Artifact Signing token for ${SIGN_WIN_ACCOUNT}/${SIGN_WIN_PROFILE}." >&2
     echo "Check the '${SIGN_WIN_KEYCHAIN}' keychain item (is the screen locked?) and that its client secret has not expired." >&2
     exit 1
